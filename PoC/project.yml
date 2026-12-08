@@ -3,8 +3,8 @@ name: GymPoC
 options:
   bundleIdPrefix: com.atmrjames.gympoc
   deploymentTarget:
-    iOS: "18.0"
-    watchOS: "11.0"
+    iOS: "27.0"
+    watchOS: "27.0"
 settings:
   base:
     DEVELOPMENT_TEAM: ""   # set your team ID here, or pick it in Xcode
