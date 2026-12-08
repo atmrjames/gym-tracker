@@ -17,7 +17,7 @@ Round 2 (later): Live Activity Log Set (4) and SwiftData + CloudKit with a Watch
 
 | # | Result |
 |---|--------|
-| 1 | Folder picking **fails** for OneDrive (and Google Drive): greyed out in the picker. Single-file fallback added; pending test. |
+| 1 | Folder picking **fails** for OneDrive (and Google Drive): greyed out in the picker. **Single-file fallback works**: picking an existing OneDrive file and overwriting it in place via a bookmark succeeded (manual and on foreground). Pending: still works days later, and ChatGPT sees new rows. Implication: the app can update existing files in OneDrive but not create new ones there, so each export file (WorkoutExport.csv, GymApp_History_v1.csv, GymApp_Context.md) is picked once. |
 | 2 | **Pass.** startWatchApp launched the Watch app; mirrored session reached iPhone in 28 s; 4 sets (2 each side) on both devices, each once; resend ignored as duplicate; one Health workout. Live HR showed 0 on both devices (Watch wasn't authorised to share HR/energy; fixed). Crash recovery not yet confirmed. |
 | 3 | **Pass.** `relateWorkoutEffortSample` alone (no separate save) works on the Watch-recorded workout; re-relating replaces it (5 then 7 showed as 7 Hard in Fitness). |
 | 6 | **Pass.** 13 readings in 67 s: median gap 5 s, max 8 s (about 12/min), so a 1 to 3 minute set window gets 12 to 36 readings. The test sets were seconds apart, hence 3 of 4 under 3 readings. |
