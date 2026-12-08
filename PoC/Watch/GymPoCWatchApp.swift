@@ -1,4 +1,5 @@
 import HealthKit
+import SwiftData
 import SwiftUI
 import WatchKit
 
@@ -20,7 +21,11 @@ struct GymPoCWatchApp: App {
 
     var body: some Scene {
         WindowGroup {
-            WatchView().environmentObject(WatchWorkout.shared)
+            TabView {
+                WatchView().environmentObject(WatchWorkout.shared)
+                WatchSyncView()
+            }
+            .modelContainer(SyncStore.container)
         }
     }
 }

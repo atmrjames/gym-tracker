@@ -1,3 +1,4 @@
+import SwiftData
 import SwiftUI
 
 @main
@@ -16,6 +17,7 @@ struct GymPoCApp: App {
                 .environmentObject(export)
                 .environmentObject(PhoneWorkout.shared)
         }
+        .modelContainer(SyncStore.container)
         .onChange(of: scenePhase) { _, phase in
             // Every foreground writes, to test that the bookmark still works days later.
             if phase == .active { export.write(reason: "foreground") }

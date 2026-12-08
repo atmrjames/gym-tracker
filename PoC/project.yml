@@ -16,8 +16,10 @@ targets:
   GymPoC:
     type: application
     platform: iOS
-    sources: [iOS, Shared]
+    sources: [iOS, Shared, SharedPhone]
     dependencies:
+      - target: GymPoCWidget
+        embed: true
       - target: GymPoCWatch
         embed: true
         copy:
@@ -28,7 +30,8 @@ targets:
       properties:
         CFBundleDisplayName: Gym PoC
         UILaunchScreen: {}
-        UIBackgroundModes: [workout-processing]
+        UIBackgroundModes: [workout-processing, remote-notification]
+        NSSupportsLiveActivities: true
         NSHealthShareUsageDescription: Reads workouts and heart rate to test effort score and HR density.
         NSHealthUpdateUsageDescription: Saves workout effort scores.
     entitlements:
@@ -36,6 +39,10 @@ targets:
       properties:
         com.apple.developer.healthkit: true
         com.apple.developer.healthkit.access: []
+        com.apple.security.application-groups: [group.com.atmrjames.gympoc]
+        com.apple.developer.icloud-container-identifiers: [iCloud.com.atmrjames.gympoc]
+        com.apple.developer.icloud-services: [CloudKit]
+        aps-environment: development
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.atmrjames.gympoc
@@ -58,7 +65,28 @@ targets:
       properties:
         com.apple.developer.healthkit: true
         com.apple.developer.healthkit.access: []
+        com.apple.developer.icloud-container-identifiers: [iCloud.com.atmrjames.gympoc]
+        com.apple.developer.icloud-services: [CloudKit]
+        aps-environment: development
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.atmrjames.gympoc.watchkitapp
         SKIP_INSTALL: YES
+  GymPoCWidget:
+    type: app-extension
+    platform: iOS
+    sources: [Widget, Shared, SharedPhone]
+    info:
+      path: Widget/Info.plist
+      properties:
+        CFBundleDisplayName: Gym PoC
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    entitlements:
+      path: Widget/GymPoCWidget.entitlements
+      properties:
+        com.apple.security.application-groups: [group.com.atmrjames.gympoc]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.atmrjames.gympoc.widget
+        TARGETED_DEVICE_FAMILY: "1"

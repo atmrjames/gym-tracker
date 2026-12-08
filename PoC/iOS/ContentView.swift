@@ -38,6 +38,7 @@ struct ContentView: View {
                 Section("6. HR density (latest workout)") {
                     Button("Analyse heart rate") { Task { await workout.analyseHeartRate() } }
                 }
+                RoundTwoSections()
                 Section("Events") {
                     ForEach(workout.events, id: \.self) { Text($0).font(.caption) }
                 }

@@ -11,7 +11,12 @@ Round 1 covers the three riskiest proofs plus HR density, which falls out of the
 | 3 | Effort score | After ending, iPhone: set effort, Relate effort to latest workout. Open Fitness on iPhone. | Effort shows on the workout in Fitness. Note which path worked (relate only, or save then relate). |
 | 6 | HR density | iPhone: Analyse heart rate after the workout. | Readings roughly every 5 s or better; few or no sets with < 3 readings. |
 
-Round 2 (later): Live Activity Log Set (4) and SwiftData + CloudKit with a Watch target (5).
+Round 2:
+
+| # | Proof | How to run | Pass when |
+|---|-------|-----------|-----------|
+| 4 | Live Activity Log Set | iPhone: Start Live Activity. Lock the phone; tap Log Set on the Lock Screen a few times, twice quickly once. Unlock and check section 5. | Each tap logs one set while locked; rest countdown ticks; the quick double tap raises dupes, not sets. |
+| 5 | SwiftData + CloudKit with Watch | Add a set on the Watch (second page) and on the iPhone; note how long each takes to appear on the other. Then put both in flight mode, edit the newest set on each, reconnect. | Sets appear on both within a minute or so; the conflict resolves to one value (note which) with no duplicate rows. |
 
 ## Results (9 Dec 2026, iPhone 18 Pro Max + Watch Series 12, iOS/watchOS 27)
 
