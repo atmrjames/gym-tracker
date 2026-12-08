@@ -24,7 +24,7 @@ final class WatchWorkout: NSObject, ObservableObject {
     }
 
     func requestAuthorisation() async {
-        let share: Set<HKSampleType> = [HKObjectType.workoutType()]
+        let share: Set<HKSampleType> = [HKObjectType.workoutType(), HKQuantityType(.heartRate), HKQuantityType(.activeEnergyBurned)]
         let read: Set<HKObjectType> = [HKQuantityType(.heartRate), HKQuantityType(.activeEnergyBurned),
                                        HKObjectType.workoutType()]
         do { try await store.requestAuthorization(toShare: share, read: read) }
