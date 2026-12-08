@@ -52,11 +52,13 @@ final class FolderExport: ObservableObject {
                 // Blank files made by other apps may hold a BOM or a newline.
                 let current = raw.trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: "\u{FEFF}")))
                 // Never overwrite a real file (e.g. WorkoutExport.csv): only a blank file or one this PoC wrote.
-                guard current.isEmpty || current.hasPrefix("WrittenAt") else {
+                // A small RTF file is the blank test file TextEdit made; replace it.
+                let blankRTF = current.hasPrefix("{\\rtf") && raw.utf8.count < 1024
+                guard current.isEmpty || blankRTF || current.hasPrefix("WrittenAt") else {
                     append("Refused: \(folder.lastPathComponent) isn't a PoC test file (\(raw.utf8.count) bytes, starts \(String(raw.prefix(40)).debugDescription))")
                     return
                 }
-                let existing = current.isEmpty ? "WrittenAt,Reason\n" : current + "\n"
+                let existing = current.hasPrefix("WrittenAt") ? current + "\n" : "WrittenAt,Reason\n"
                 try coordinatedWrite(existing + row, to: folder)
                 append("Wrote \(now) to file (\(reason))")
             } catch {
