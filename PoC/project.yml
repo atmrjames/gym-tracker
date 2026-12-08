@@ -7,7 +7,7 @@ options:
     watchOS: "27.0"
 settings:
   base:
-    DEVELOPMENT_TEAM: ""   # set your team ID here, or pick it in Xcode
+    DEVELOPMENT_TEAM: ZAGZPD36YG
     CODE_SIGN_STYLE: Automatic
     SWIFT_VERSION: "5.0"
     MARKETING_VERSION: "0.1"
