@@ -48,13 +48,15 @@ final class FolderExport: ObservableObject {
         // Fallback when the provider can't hand over a folder: a single picked file, overwritten in place.
         if !folder.hasDirectoryPath {
             do {
-                let current = coordinatedRead(folder) ?? ""
-                // Never overwrite a real file (e.g. WorkoutExport.csv): only an empty file or one this PoC wrote.
+                let raw = coordinatedRead(folder) ?? ""
+                // Blank files made by other apps may hold a BOM or a newline.
+                let current = raw.trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: "\u{FEFF}")))
+                // Never overwrite a real file (e.g. WorkoutExport.csv): only a blank file or one this PoC wrote.
                 guard current.isEmpty || current.hasPrefix("WrittenAt") else {
-                    append("Refused: \(folder.lastPathComponent) isn't a PoC test file")
+                    append("Refused: \(folder.lastPathComponent) isn't a PoC test file (\(raw.utf8.count) bytes, starts \(String(raw.prefix(40)).debugDescription))")
                     return
                 }
-                let existing = current.isEmpty ? "WrittenAt,Reason\n" : current
+                let existing = current.isEmpty ? "WrittenAt,Reason\n" : current + "\n"
                 try coordinatedWrite(existing + row, to: folder)
                 append("Wrote \(now) to file (\(reason))")
             } catch {
