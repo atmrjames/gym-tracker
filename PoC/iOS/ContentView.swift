@@ -5,6 +5,7 @@ struct ContentView: View {
     @EnvironmentObject var export: FolderExport
     @EnvironmentObject var workout: PhoneWorkout
     @State private var pickingFolder = false
+    @State private var pickingFile = false
     @State private var effort = 7.0
 
     var body: some View {
@@ -13,6 +14,7 @@ struct ContentView: View {
                 Section("1. Export folder (OneDrive)") {
                     Text(export.folderName.map { "Folder: \($0)" } ?? "No folder chosen")
                     Button("Choose folder") { pickingFolder = true }
+                    Button("Choose existing file instead") { pickingFile = true }
                     Button("Write now") { export.write(reason: "manual") }
                     ForEach(export.log.prefix(10), id: \.self) { Text($0).font(.caption) }
                 }
@@ -44,6 +46,9 @@ struct ContentView: View {
             .fileImporter(isPresented: $pickingFolder, allowedContentTypes: [.folder]) { result in
                 if case .success(let url) = result { export.choose(url) }
             }
+            .background(EmptyView().fileImporter(isPresented: $pickingFile, allowedContentTypes: [.item]) { result in
+                if case .success(let url) = result { export.choose(url) }
+            })
         }
     }
 }

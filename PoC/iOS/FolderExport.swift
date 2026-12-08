@@ -19,7 +19,7 @@ final class FolderExport: ObservableObject {
         defer { url.stopAccessingSecurityScopedResource() }
         do {
             try saveBookmark(for: url)
-            append("Bookmarked \(url.lastPathComponent)")
+            append("Bookmarked \(url.lastPathComponent)\(url.hasDirectoryPath ? " (folder)" : " (file)")")
             write(reason: "chosen")
         } catch {
             append("Bookmark failed: \(error.localizedDescription)")
@@ -45,6 +45,23 @@ final class FolderExport: ObservableObject {
 
         let now = Date().formatted(.iso8601)
         let row = "\(now),\(reason)\n"
+        // Fallback when the provider can't hand over a folder: a single picked file, overwritten in place.
+        if !folder.hasDirectoryPath {
+            do {
+                let current = coordinatedRead(folder) ?? ""
+                // Never overwrite a real file (e.g. WorkoutExport.csv): only an empty file or one this PoC wrote.
+                guard current.isEmpty || current.hasPrefix("WrittenAt") else {
+                    append("Refused: \(folder.lastPathComponent) isn't a PoC test file")
+                    return
+                }
+                let existing = current.isEmpty ? "WrittenAt,Reason\n" : current
+                try coordinatedWrite(existing + row, to: folder)
+                append("Wrote \(now) to file (\(reason))")
+            } catch {
+                append("File write failed (\(reason)): \(error.localizedDescription)")
+            }
+            return
+        }
         do {
             // Snapshot file, replaced each time.
             try coordinatedWrite("WrittenAt,Reason\n" + row, to: folder.appendingPathComponent("GymApp_PoC_latest.csv"))
