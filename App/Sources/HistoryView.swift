@@ -6,11 +6,13 @@ import GymStore
 struct HistoryView: View {
     @Environment(\.modelContext) private var context
     @State private var deleting: Workout?
+    @State private var path = NavigationPath()
+    @State private var added: UUID?
     @Query(filter: #Predicate<Workout> { $0.statusRaw == "completed" }, sort: [SortDescriptor(\Workout.startedAt, order: .reverse)])
     private var workouts: [Workout]
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             List {
                 ForEach(workouts) { w in
                     NavigationLink(value: w) { WorkoutRow(workout: w) }
@@ -27,17 +29,45 @@ struct HistoryView: View {
                 if workouts.isEmpty { ContentUnavailableView("No workouts yet", systemImage: "calendar") }
             }
             .navigationTitle("History (\(workouts.count))")
-            .navigationDestination(for: Workout.self) { WorkoutDetailView(workout: $0) }
+            .toolbar {
+                Button("Add a past workout", systemImage: "plus") {
+                    let w = WorkoutEdit.newWorkout(context)
+                    added = w.uid
+                    path.append(w)
+                }
+            }
+            .navigationDestination(for: Workout.self) { WorkoutDetailView(workout: $0, startEditing: $0.uid == added) }
         }
     }
 }
 
 struct WorkoutDetailView: View {
     let workout: Workout
+    var startEditing = false
     @Environment(\.dismiss) private var dismiss
     @State private var deleting: Workout?
+    @State private var editing = false
 
     var body: some View {
+        Group {
+            if editing { WorkoutEditForm(workout: workout) } else { details }
+        }
+        .onAppear { if startEditing { editing = true } }
+        .navigationTitle(workout.displayDate.map { $0.formatted(.dateTime.day().month().year()) } ?? workout.name)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            Button(editing ? "Done" : "Edit") { editing.toggle() }
+            if !editing {
+                NavigationLink { WorkoutSummaryView(workout: workout) } label: { Label("Summary", systemImage: "list.bullet.clipboard") }
+            }
+            Menu {
+                Button("Delete workout", systemImage: "trash", role: .destructive) { deleting = workout }
+            } label: { Image(systemName: "ellipsis") }
+        }
+        .deleteConfirmation($deleting) { dismiss() }
+    }
+
+    private var details: some View {
         List {
             ForEach(workout.orderedBlocks) { block in
                 Section(block.kindRaw == BlockType.single.rawValue ? "" : "\(block.kindRaw.capitalized) · \(block.rounds) rounds") {
@@ -58,15 +88,6 @@ struct WorkoutDetailView: View {
                 }
             }
         }
-        .navigationTitle(workout.displayDate.map { $0.formatted(.dateTime.day().month().year()) } ?? workout.name)
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            NavigationLink { WorkoutSummaryView(workout: workout) } label: { Label("Summary", systemImage: "list.bullet.clipboard") }
-            Menu {
-                Button("Delete workout", systemImage: "trash", role: .destructive) { deleting = workout }
-            } label: { Image(systemName: "ellipsis") }
-        }
-        .deleteConfirmation($deleting) { dismiss() }
     }
 }
 
