@@ -30,7 +30,8 @@ Round 2:
 | 4 | **Pass.** Five Lock Screen Log Set taps while locked wrote five sets to the app-group SwiftData store via a LiveActivityIntent; no extras. |
 | 5 | **Pass with lag.** CloudKit sync works both ways. iPhone to Watch arrived only after the Watch app reopened (the Watch fetches on push or launch), so live workout data must go over the mirrored session, as planned; CloudKit is for history. Offline conflict test not run. |
 | 2 (recovery) | Gym test: a user force-quit of the Watch app ended and saved the workout early, and sets logged before it were lost to the phone. After the fix (reclaim the session on launch, resend kept sets): **pass.** "Recovered after relaunch (2 sets kept)", one Health workout with all 4 sets, phone ignored all 4 resends as duplicates. Retest 20:21 after 2677b3a: **pass.** Force-quit and reopen ("Recovered after relaunch (0 sets kept)"), then a set logged on the Watch reached the phone (received 1); one Health workout with 1 set. Live HR on the phone now matches the Watch (75). |
-| 1 (update) | Writes kept working about 11 hours later after relaunches with no re-pick. Days-later and ChatGPT visibility still pending. |
+| 1 (update) | Writes kept working about 11 hours later after relaunches with no re-pick. Days-later still pending. |
+| 1 (ChatGPT) | **Pass.** ChatGPT (work account, OneDrive connector) read the live file at 20:25, about a minute after the 20:24:19 write: all 23 rows, newest included. Searching OneDrive by filename found nothing, but browsing to the folder did, so the AI prompt should give the folder path. |
 
 ## Build
 
