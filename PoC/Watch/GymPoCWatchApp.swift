@@ -26,6 +26,8 @@ struct GymPoCWatchApp: App {
                 WatchSyncView()
             }
             .modelContainer(SyncStore.container)
+            // Also look for an active session on every launch, not only when the system calls the delegate.
+            .task { WatchWorkout.shared.recover() }
         }
     }
 }

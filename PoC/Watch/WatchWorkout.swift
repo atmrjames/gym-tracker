@@ -58,16 +58,20 @@ final class WatchWorkout: NSObject, ObservableObject {
     }
 
     func recover() {
+        guard session == nil else { return }
         store.recoverActiveWorkoutSession { session, error in
             Task { @MainActor in
                 guard let session else {
+                    if error == nil { return }  // nothing to recover
                     self.note("Recovery failed: \(error?.localizedDescription ?? "no session")")
                     return
                 }
                 self.attach(session, session.associatedWorkoutBuilder())
-                self.status = "Recovered after relaunch (\(self.ledger.sets.count) sets kept)"
+                self.note("Recovered after relaunch (\(self.ledger.sets.count) sets kept)")
                 do { try await session.startMirroringToCompanionDevice() }
                 catch { self.note("Re-mirror after recovery: \(error.localizedDescription)") }
+                // Sets logged while the iPhone wasn't listening: send them all again; the iPhone dedupes by ID.
+                for log in self.ledger.sets { self.send(log) }
             }
         }
     }

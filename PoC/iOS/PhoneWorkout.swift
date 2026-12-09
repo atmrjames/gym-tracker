@@ -27,12 +27,14 @@ final class PhoneWorkout: NSObject, ObservableObject {
         store.workoutSessionMirroringStartHandler = { session in
             Task { @MainActor in
                 let me = PhoneWorkout.shared
+                // A re-mirror after the Watch app recovers keeps the sets; only a fresh workout starts clean.
+                let isNew = me.state == .ended || me.state == .notStarted
                 me.session = session
                 session.delegate = me
                 session.associatedWorkoutBuilder().delegate = me
                 me.state = session.state
-                me.ledger.reset()
-                me.note("Mirrored session received")
+                if isNew { me.ledger.reset() }
+                me.note(isNew ? "Mirrored session received" : "Mirrored session re-attached after Watch recovery")
             }
         }
     }
@@ -126,7 +128,7 @@ final class PhoneWorkout: NSObject, ObservableObject {
         guard dates.count > 1 else { note("HR: \(dates.count) samples"); return }
         let gaps = zip(dates.dropFirst(), dates).map { $0.timeIntervalSince($1) }.sorted()
         let minutes = workout.duration / 60
-        var summary = String(format: "HR: %d readings over %.0f min (%.1f/min), median gap %.0f s, max gap %.0f s",
+        var summary = "Workout \(workout.startDate.formatted(date: .omitted, time: .shortened)) to \(workout.endDate.formatted(date: .omitted, time: .shortened)). " + String(format: "HR: %d readings over %.0f min (%.1f/min), median gap %.0f s, max gap %.0f s",
                              dates.count, minutes, Double(dates.count) / max(minutes, 1),
                              gaps[gaps.count / 2], gaps.last ?? 0)
         // Per-set windows as in spec section 14: previous LoggedAt (or start) to this LoggedAt; < 3 readings = unknown.
