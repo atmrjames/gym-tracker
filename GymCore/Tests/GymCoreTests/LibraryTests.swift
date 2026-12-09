@@ -94,3 +94,26 @@ import Testing
         if let out = ProcessInfo.processInfo.environment["GYM_LIBRARY_OUT"] { try csv.write(toFile: out, atomically: true, encoding: .utf8) }
     }
 }
+
+extension Library {
+    /// Checks an AI-filled library file against the real history. Run with GYM_FITBOD_EXPORT and GYM_LIBRARY_FILLED.
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["GYM_LIBRARY_FILLED"] != nil
+                   && ProcessInfo.processInfo.environment["GYM_FITBOD_EXPORT"] != nil))
+    func realFilledLibraryImports() throws {
+        let env = ProcessInfo.processInfo.environment
+        let rows = try FitBod.parse(try String(contentsOfFile: try #require(env["GYM_FITBOD_EXPORT"]), encoding: .utf8))
+        let seed = ExerciseLibrary.seed(fromFitBod: rows)
+        let result = LibraryCSV.parse(try String(contentsOfFile: try #require(env["GYM_LIBRARY_FILLED"]), encoding: .utf8), into: seed)
+        for issue in result.issues { print("LIBRARY", issue) }
+        let missing = seed.exercises.map(\.name).filter { n in !result.updated.contains(n) }
+        print("LIBRARY added:", result.added, "updated:", result.updated.count, "not updated:", missing)
+        for e in result.library.exercises {
+            let s = seed.match(e.name)!
+            if s.measurement != e.measurement || s.weightMode != e.weightMode {
+                print("LIBRARY changed", e.name, "\(s.measurement)/\(s.weightMode.map(\.rawValue) ?? "-")", "->",
+                      "\(e.measurement)/\(e.weightMode.map(\.rawValue) ?? "-")")
+            }
+        }
+        #expect(result.errors.isEmpty && result.added.isEmpty)
+    }
+}
