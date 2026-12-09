@@ -85,6 +85,12 @@ import Testing
         #expect(workouts.reduce(0) { $0 + $1.allSets.count } == rows.count)
         #expect(Set(workouts.flatMap { $0.allSets.map(\.id) }).count == rows.count)
         #expect(FitBod.rows(from: workouts, library: library) == rows)
+        // Milestone 3 acceptance: the app's WorkoutExport.csv holds FitBod's rows exactly, in FitBod's order and layout
+        // (FitBod's own file also has a few stray blank lines, which aren't kept).
+        let legacy = FitBod.legacyExport(workouts, library: library)
+        #expect(try FitBod.parse(legacy) == rows)
+        #expect(legacy == text.split(separator: "\n", omittingEmptySubsequences: true).joined(separator: "\n"))
+        #expect(FitBod.missingSessions(in: rows, from: rows).isEmpty)
         #expect(library.exercises.count == 210)
         // The seed library knows ChatGPT's bike name through its alias.
         #expect(library.match("Upright Bike")?.name == "Cycling - Stationary")

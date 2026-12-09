@@ -97,6 +97,7 @@ struct WorkoutSummaryView: View {
                 Button("\(n)") {
                     workout.sessionRPE = chosen ? nil : Double(n)
                     try? context.save()
+                    Exporter.shared.schedule()
                     copied = false
                 }
                 .buttonStyle(.bordered).tint(chosen ? Color.accentColor : Color.gray)
@@ -111,6 +112,7 @@ struct WorkoutSummaryView: View {
         guard value != workout.notes else { return }
         workout.notes = value
         try? context.save()
+        Exporter.shared.schedule()
         copied = false
     }
 }

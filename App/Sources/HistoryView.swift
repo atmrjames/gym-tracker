@@ -4,6 +4,8 @@ import GymCore
 import GymStore
 
 struct HistoryView: View {
+    @Environment(\.modelContext) private var context
+    @State private var deleting: Workout?
     @Query(filter: #Predicate<Workout> { $0.statusRaw == "completed" }, sort: [SortDescriptor(\Workout.startedAt, order: .reverse)])
     private var workouts: [Workout]
 
@@ -11,7 +13,9 @@ struct HistoryView: View {
         NavigationStack {
             List(workouts) { w in
                 NavigationLink(value: w) { WorkoutRow(workout: w) }
+                    .swipeActions { Button("Delete", systemImage: "trash", role: .destructive) { deleting = w } }
             }
+            .deleteConfirmation($deleting)
             .overlay {
                 if workouts.isEmpty { ContentUnavailableView("No workouts yet", systemImage: "calendar") }
             }
@@ -23,6 +27,8 @@ struct HistoryView: View {
 
 struct WorkoutDetailView: View {
     let workout: Workout
+    @Environment(\.dismiss) private var dismiss
+    @State private var deleting: Workout?
 
     var body: some View {
         List {
@@ -49,6 +55,41 @@ struct WorkoutDetailView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             NavigationLink { WorkoutSummaryView(workout: workout) } label: { Label("Summary", systemImage: "list.bullet.clipboard") }
+            Menu {
+                Button("Delete workout", systemImage: "trash", role: .destructive) { deleting = workout }
+            } label: { Image(systemName: "ellipsis") }
+        }
+        .deleteConfirmation($deleting) { dismiss() }
+    }
+}
+
+extension View {
+    /// Asks before deleting a workout, then deletes it and refreshes the exports.
+    func deleteConfirmation(_ workout: Binding<Workout?>, then done: @escaping () -> Void = {}) -> some View {
+        modifier(DeleteWorkout(workout: workout, done: done))
+    }
+}
+
+private struct DeleteWorkout: ViewModifier {
+    @Binding var workout: Workout?
+    let done: () -> Void
+    @Environment(\.modelContext) private var context
+
+    func body(content: Content) -> some View {
+        content.confirmationDialog("Delete this workout?", isPresented: Binding(get: { workout != nil }, set: { if !$0 { workout = nil } }),
+                                   titleVisibility: .visible, presenting: workout) { w in
+            Button("Delete workout", role: .destructive) {
+                workout = nil
+                done()
+                // Let a detail screen close before its workout disappears.
+                Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(600))
+                    try? GymStore(context).delete(w)
+                    Exporter.shared.schedule()
+                }
+            }
+        } message: { w in
+            Text("\(w.title), \(w.completedSets.count) sets. This can't be undone, and the exports will drop it too.")
         }
     }
 }
