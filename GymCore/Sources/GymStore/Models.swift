@@ -1,0 +1,172 @@
+#if canImport(SwiftData)
+import Foundation
+import SwiftData
+import GymCore
+
+// The app's store (spec section 5). CloudKit rules: every property has a default or is optional, no unique
+// constraints, every relationship optional with an inverse. Identity is `uid`, matched on upsert, never unique.
+// Enums are stored as raw strings so old rows survive new cases. Child order lives in `order`, not array order.
+
+@Model public final class Gym {
+    public var uid: UUID = UUID()
+    public var name: String = ""
+    public var latitude: Double?
+    public var longitude: Double?
+    public var radiusM: Double?
+    @Relationship(deleteRule: .cascade, inverse: \GymEquipment.gym) public var equipment: [GymEquipment]? = []
+    @Relationship(inverse: \Workout.gym) public var workouts: [Workout]? = []
+
+    public init(name: String) { self.name = name }
+}
+
+@Model public final class GymEquipment {
+    public var uid: UUID = UUID()
+    public var name: String = ""
+    public var kind: String = ""
+    public var availableKg: [Double] = []
+    public var perSide: Bool = false
+    public var notes: String?
+    public var gym: Gym?
+    /// Exercises done on this piece (many to many: a cable station serves many exercises, and an exercise
+    /// such as Dumbbell Bench Press uses dumbbells and the bench).
+    @Relationship(inverse: \Exercise.equipment) public var exercises: [Exercise]? = []
+
+    public init(name: String, kind: String, availableKg: [Double], perSide: Bool) {
+        self.name = name; self.kind = kind; self.availableKg = availableKg; self.perSide = perSide
+    }
+}
+
+@Model public final class Exercise {
+    public var uid: UUID = UUID()
+    public var name: String = ""
+    public var aliases: [String] = []
+    /// Equipment names as written in the library, kept even for pieces this gym doesn't have.
+    public var equipmentNames: [String] = []
+    public var equipment: [GymEquipment]? = []
+    public var measurementRaw: String = GymCore.Measurement.repsWeight.rawValue
+    public var weightModeRaw: String?
+    public var sideModeRaw: String?
+    public var needsConfirmation: Bool = false
+    public var primaryMuscles: [String] = []
+    public var secondaryMuscles: [String] = []
+    public var tertiaryMuscles: [String] = []
+    public var preferenceRaw: String?
+    public var defaultRestS: Int?
+    public var precautions: String?
+    public var notes: String?
+    public var link: String?
+    @Relationship(inverse: \WorkoutExercise.exercise) public var uses: [WorkoutExercise]? = []
+
+    public init(name: String) { self.name = name }
+}
+
+@Model public final class Workout {
+    public var uid: UUID = UUID()
+    public var planID: String?
+    public var name: String = ""
+    public var statusRaw: String = WorkoutStatus.planned.rawValue
+    public var sourceRaw: String = WorkoutSource.app.rawValue
+    public var plannedFor: String?
+    public var startedAt: Date?
+    public var endedAt: Date?
+    public var estimatedMinutes: Int?
+    public var sessionRPE: Double?
+    public var notes: String?
+    /// FitBod's session timestamp exactly as written (identity and legacy export).
+    public var legacyDate: String?
+    public var healthKitWorkoutID: UUID?
+    public var gym: Gym?
+    @Relationship(deleteRule: .cascade, inverse: \WorkoutBlock.workout) public var blocks: [WorkoutBlock]? = []
+
+    public init(uid: UUID, name: String) { self.uid = uid; self.name = name }
+
+    public var orderedBlocks: [WorkoutBlock] { (blocks ?? []).sorted { $0.order < $1.order } }
+}
+
+@Model public final class WorkoutBlock {
+    public var order: Int = 0
+    public var kindRaw: String = BlockType.single.rawValue
+    public var rounds: Int = 1
+    /// Order of the block a ramp-only block belongs to.
+    public var linkedToOrder: Int?
+    public var label: String?
+    public var restBetweenExercisesS: Int?
+    public var restAfterRoundS: Int?
+    public var workout: Workout?
+    @Relationship(deleteRule: .cascade, inverse: \WorkoutExercise.block) public var exercises: [WorkoutExercise]? = []
+
+    public init(order: Int) { self.order = order }
+
+    public var orderedExercises: [WorkoutExercise] { (exercises ?? []).sorted { $0.order < $1.order } }
+}
+
+@Model public final class WorkoutExercise {
+    public var order: Int = 0
+    /// Name as planned or imported, kept even if the library entry is renamed or removed.
+    public var exerciseName: String = ""
+    public var exercise: Exercise?
+    public var weightModeRaw: String?
+    public var sideModeRaw: String?
+    public var cue: String?
+    public var progression: String?
+    public var notes: String?
+    public var effortRPE: Double?
+    public var block: WorkoutBlock?
+    @Relationship(deleteRule: .cascade, inverse: \WorkoutSet.workoutExercise) public var sets: [WorkoutSet]? = []
+
+    public init(order: Int, exerciseName: String) { self.order = order; self.exerciseName = exerciseName }
+
+    public var orderedSets: [WorkoutSet] { (sets ?? []).sorted { $0.order < $1.order } }
+}
+
+@Model public final class WorkoutSet {
+    public var uid: UUID = UUID()
+    public var order: Int = 0
+    public var roundNo: Int = 1
+    public var kindRaw: String = SetType.working.rawValue
+    public var statusRaw: String = SetStatus.planned.rawValue
+    public var targetRepsMin: Int?
+    public var targetRepsMax: Int?
+    public var targetWeightKg: Double?
+    public var targetDurationS: Double?
+    public var targetRIR: Int?
+    public var restS: Int?
+    public var reps: Int?
+    public var weightKg: Double?
+    public var durationS: Double?
+    public var distanceM: Double?
+    public var note: String?
+    public var startedAt: Date?
+    public var loggedAt: Date?
+    public var avgHR: Double?
+    public var maxHR: Double?
+    public var legacyMultiplier: Double?
+    public var legacyIncline: Double?
+    public var legacyResistance: Double?
+    public var workoutExercise: WorkoutExercise?
+
+    public init(uid: UUID, order: Int) { self.uid = uid; self.order = order }
+}
+
+public enum GymSchema {
+    public static var models: [any PersistentModel.Type] {
+        [Gym.self, GymEquipment.self, Exercise.self, Workout.self, WorkoutBlock.self, WorkoutExercise.self, WorkoutSet.self]
+    }
+
+    /// `cloudKitContainer` nil keeps the store local (tests, previews); the app passes its iCloud container.
+    public static func container(inMemory: Bool = false, cloudKitContainer: String? = nil,
+                                 appGroup: String? = nil) throws -> ModelContainer {
+        let schema = Schema(models)
+        let database: ModelConfiguration.CloudKitDatabase = cloudKitContainer.map { .private($0) } ?? .none
+        let config: ModelConfiguration
+        if inMemory {
+            config = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true, cloudKitDatabase: .none)
+        } else if let appGroup {
+            config = ModelConfiguration(schema: schema, groupContainer: .identifier(appGroup), cloudKitDatabase: database)
+        } else {
+            config = ModelConfiguration(schema: schema, cloudKitDatabase: database)
+        }
+        return try ModelContainer(for: schema, configurations: config)
+    }
+}
+#endif

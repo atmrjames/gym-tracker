@@ -2,6 +2,8 @@
 xcuserdata/
 DerivedData/
 *.xcodeproj/
+.build/
+.swiftpm/
 PoC/iOS/Info.plist
 PoC/Watch/Info.plist
 PoC/**/*.entitlements
