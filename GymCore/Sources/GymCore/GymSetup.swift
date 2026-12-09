@@ -28,6 +28,10 @@ public struct Equipment: Equatable, Sendable {
     public static let dumbbells = Equipment(
         name: "Dumbbells", availableKg: Array(stride(from: 1.0, through: 10, by: 1)) + [12.5, 15], perSide: true)
     public static let kettlebells = Equipment(name: "Kettlebells", availableKg: [8], perSide: false)
+
+    public static let gym: [Equipment] = [.stack, .dumbbells, .kettlebells]
+    /// Names the library file may use for equipment with no load list.
+    public static let otherKinds = ["Bodyweight", "Cardio machine", "Bench", "Mat", "Band", "Pull-up bar", "Other"]
 }
 
 public struct ExerciseRef: Equatable, Sendable {
@@ -38,16 +42,70 @@ public struct ExerciseRef: Equatable, Sendable {
     public var weightMode: WeightMode?
     /// Set when the weight mode was guessed from FitBod's multiplier and needs a once-only confirmation.
     public var needsConfirmation: Bool
+    /// Equipment name as written in the library file, kept even when it isn't one of the gym's known pieces.
+    public var equipmentName: String?
+    public var primaryMuscles: [Muscle] = []
+    public var secondaryMuscles: [Muscle] = []
+    public var tertiaryMuscles: [Muscle] = []
+    public var preference: ExercisePreference?
+    public var defaultRestS: Int?
+    public var precautions: String?
+    public var notes: String?
+    public var link: String?
 
     public init(name: String, aliases: [String] = [], equipment: Equipment? = nil, measurement: Measurement = .repsWeight,
                 weightMode: WeightMode? = nil, needsConfirmation: Bool = false) {
         self.name = name
         self.aliases = aliases
         self.equipment = equipment
+        self.equipmentName = equipment?.name
         self.measurement = measurement
         self.weightMode = weightMode
         self.needsConfirmation = needsConfirmation
     }
+}
+
+/// How the AI should treat an exercise when planning (spec section 11).
+public enum ExercisePreference: String, Sendable, CaseIterable { case preferred, occasional, avoid }
+
+/// Fixed muscle vocabulary, so filters and the recovery map later don't depend on free text.
+public enum Muscle: String, Sendable, CaseIterable {
+    case chest, frontDelts, sideDelts, rearDelts, lats, upperBack, traps, lowerBack, biceps, triceps, forearms,
+         abs, obliques, hipFlexors, glutes, quads, hamstrings, adductors, abductors, calves
+
+    public var displayName: String {
+        switch self {
+        case .chest: "Chest"
+        case .frontDelts: "Front delts"
+        case .sideDelts: "Side delts"
+        case .rearDelts: "Rear delts"
+        case .lats: "Lats"
+        case .upperBack: "Upper back"
+        case .traps: "Traps"
+        case .lowerBack: "Lower back"
+        case .biceps: "Biceps"
+        case .triceps: "Triceps"
+        case .forearms: "Forearms"
+        case .abs: "Abs"
+        case .obliques: "Obliques"
+        case .hipFlexors: "Hip flexors"
+        case .glutes: "Glutes"
+        case .quads: "Quads"
+        case .hamstrings: "Hamstrings"
+        case .adductors: "Adductors"
+        case .abductors: "Abductors"
+        case .calves: "Calves"
+        }
+    }
+
+    /// Accepts the display name or the raw value, ignoring case, spaces and hyphens ("Front delts", "front-delts").
+    public init?(text: String) {
+        let key = Self.key(text)
+        guard let m = Self.allCases.first(where: { Self.key($0.rawValue) == key || Self.key($0.displayName) == key }) else { return nil }
+        self = m
+    }
+
+    static func key(_ s: String) -> String { s.lowercased().filter { $0.isLetter } }
 }
 
 /// The app's exercise library as the importer sees it.
@@ -66,6 +124,13 @@ public struct ExerciseLibrary: Sendable {
             let key = Self.key(name)
             if lookup[key] == nil { lookup[key] = exercises.count - 1 }
         }
+    }
+
+    /// Replaces an exercise in place (its name and aliases stay matched to the same index), or adds it.
+    public mutating func upsert(_ exercise: ExerciseRef, matching name: String? = nil) {
+        guard let i = lookup[Self.key(name ?? exercise.name)] else { add(exercise); return }
+        exercises[i] = exercise
+        for n in [exercise.name] + exercise.aliases where lookup[Self.key(n)] == nil { lookup[Self.key(n)] = i }
     }
 
     /// Matched by name, then alias; case and spacing don't matter.
