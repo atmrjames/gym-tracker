@@ -78,10 +78,10 @@ struct SetEditor: View {
         NavigationStack {
             Form {
                 Section {
-                    number("Reps", value: Binding(get: { set.reps.map(Double.init) }, set: { set.reps = $0.map { Int($0) } }))
-                    number("Weight (kg)", value: $set.weightKg)
-                    number("Time (seconds)", value: $set.durationS)
-                    number("Distance (km)", value: Binding(get: { set.distanceM.map { $0 / 1000 } }, set: { set.distanceM = $0.map { $0 * 1000 } }))
+                    NumberField(label: "Reps", digits: 0, value: Binding(get: { set.reps.map(Double.init) }, set: { set.reps = $0.map { Int($0.rounded()) } }))
+                    NumberField(label: "Weight (kg)", digits: 2, value: $set.weightKg)
+                    NumberField(label: "Time (seconds)", digits: 0, value: $set.durationS)
+                    NumberField(label: "Distance (km)", digits: 2, value: Binding(get: { set.distanceM.map { $0 / 1000 } }, set: { set.distanceM = $0.map { $0 * 1000 } }))
                 }
                 Section {
                     Picker("Kind", selection: $set.kindRaw) {
@@ -116,11 +116,32 @@ struct SetEditor: View {
         .presentationDetents([.medium, .large])
     }
 
-    private func number(_ label: String, value: Binding<Double?>) -> some View {
+}
+
+/// A number typed as text and written back on every keystroke. TextField(value:format:) only writes back when
+/// the field loses focus, which a decimal pad (no return key) and a dismissed sheet can skip, losing the edit.
+struct NumberField: View {
+    let label: String
+    let digits: Int
+    @Binding var value: Double?
+    @State private var text = ""
+
+    var body: some View {
         LabeledContent(label) {
-            TextField("–", value: value, format: .number)
-                .keyboardType(.decimalPad).multilineTextAlignment(.trailing).frame(maxWidth: 120)
+            TextField("–", text: $text)
+                .keyboardType(digits == 0 ? .numberPad : .decimalPad)
+                .multilineTextAlignment(.trailing)
+                .frame(maxWidth: 140)
         }
+        .onAppear { text = value.map(Self.format(digits)) ?? "" }
+        .onChange(of: text) { _, new in
+            let cleaned = new.replacingOccurrences(of: ",", with: ".").trimmingCharacters(in: .whitespaces)
+            if cleaned.isEmpty { value = nil } else if let v = Double(cleaned) { value = v }
+        }
+    }
+
+    static func format(_ digits: Int) -> (Double) -> String {
+        { $0.formatted(.number.precision(.fractionLength(0...digits)).grouping(.never).locale(Locale(identifier: "en_AU"))) }
     }
 }
 

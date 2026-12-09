@@ -27,8 +27,9 @@ final class ActivityLog {
 
     private init() { healthConnected = UserDefaults.standard.bool(forKey: "health.connected") }
 
-    func refresh(_ workouts: [Workout]) {
-        gym = workouts.compactMap(\.activity)
+    /// Rebuilds the gym days off the main thread (840 workouts' sets take seconds to walk).
+    func refresh(_ container: ModelContainer) async {
+        if let days = try? await ActivityBuilder(modelContainer: container).gymDays() { gym = days }
     }
 
     /// Asks for read access to workouts. iOS shows the sheet once; after that the answer lives in Settings.
@@ -66,6 +67,13 @@ final class ActivityLog {
         } catch {
             healthProblem = "Couldn't read Apple Health: \(error.localizedDescription)"
         }
+    }
+}
+
+@ModelActor
+actor ActivityBuilder {
+    func gymDays() throws -> [Activity] {
+        try GymStore(modelContext).records().compactMap(Activity.init(workout:))
     }
 }
 
@@ -108,19 +116,5 @@ extension HKWorkoutActivityType {
         case .traditionalStrengthTraining, .functionalStrengthTraining: "Strength training"
         default: "Workout"
         }
-    }
-}
-
-extension Workout {
-    /// This workout as an active day, if it was completed with at least one completed set.
-    var activity: Activity? {
-        guard statusRaw == WorkoutStatus.completed.rawValue, let date = startedAt else { return nil }
-        let done = orderedBlocks.flatMap(\.orderedExercises)
-            .filter { ($0.sets ?? []).contains { $0.statusRaw == SetStatus.completed.rawValue } }
-        guard !done.isEmpty else { return nil }
-        let sets = done.flatMap { $0.sets ?? [] }.filter { $0.statusRaw == SetStatus.completed.rawValue }
-        let km = sets.compactMap(\.distanceM).reduce(0, +) / 1000
-        let minutes = endedAt.map { $0.timeIntervalSince(date) / 60 } ?? sets.compactMap(\.durationS).reduce(0, +) / 60
-        return .workout(date: date, name: name, exercises: done.map(\.exerciseName), minutes: minutes, km: km)
     }
 }

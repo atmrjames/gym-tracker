@@ -64,7 +64,7 @@ struct HomeView: View {
                 }
             }
             .navigationTitle("Gym")
-            .task(id: done.count) { activity.refresh(done) }
+            .task(id: done.count) { await activity.refresh(context.container) }
             .refreshable { await activity.loadHealth() }
             .toolbar {
                 Menu {

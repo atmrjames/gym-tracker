@@ -9,7 +9,7 @@ struct HistoryView: View {
     @State private var path = NavigationPath()
     @State private var added: UUID?
     @State private var activity = ActivityLog.shared
-    @State private var month = Calendar.current.dateInterval(of: .month, for: .now)!.start
+    @State private var month = HistoryView.thisMonth
     @State private var selectedDay: Date?
     @Query(filter: #Predicate<Workout> { $0.statusRaw == "completed" }, sort: [SortDescriptor(\Workout.startedAt, order: .reverse)])
     private var workouts: [Workout]
@@ -20,6 +20,9 @@ struct HistoryView: View {
                 Section {
                     MonthCalendar(month: $month, selected: $selectedDay, marks: activity.marks)
                 } footer: {
+                    if selectedDay == nil && !showingThisMonth {
+                        Button("Show all workouts") { month = Self.thisMonth }.font(.footnote)
+                    }
                     if let day = selectedDay {
                         let others = activity.health.filter { Calendar.current.isDate($0.date, inSameDayAs: day) }
                         VStack(alignment: .leading) {
@@ -28,7 +31,7 @@ struct HistoryView: View {
                                      + (others[i].km > 0 ? " · " + String(format: "%.1f km", others[i].km) : "")
                                      + (others[i].counts ? "" : " (doesn't count)"))
                             }
-                            Button("Show all workouts") { selectedDay = nil }.font(.footnote)
+                            Button("Show all workouts") { selectedDay = nil; month = Self.thisMonth }.font(.footnote)
                         }
                     }
                 }
@@ -55,13 +58,29 @@ struct HistoryView: View {
                 }
             }
             .navigationDestination(for: Workout.self) { WorkoutDetailView(workout: $0, startEditing: $0.uid == added) }
-            .task(id: workouts.count) { activity.refresh(workouts) }
+            .task(id: workouts.count) { await activity.refresh(context.container) }
+            .onChange(of: path.count) { _, count in
+                // A past workout added and left without any exercises isn't kept.
+                guard count == 0, let uid = added else { return }
+                added = nil
+                if let w = workouts.first(where: { $0.uid == uid }), (w.blocks ?? []).isEmpty {
+                    withAnimation { context.delete(w) }
+                    try? context.save()
+                }
+            }
         }
     }
 
+    static var thisMonth: Date { Calendar.current.dateInterval(of: .month, for: .now)!.start }
+    private var showingThisMonth: Bool { month == Self.thisMonth }
+
+    /// The tapped day's workouts; else, when browsing an earlier month, that month's; else everything.
     private var shown: [Workout] {
-        guard let day = selectedDay else { return workouts }
-        return workouts.filter { $0.startedAt.map { Calendar.current.isDate($0, inSameDayAs: day) } ?? false }
+        if let day = selectedDay {
+            return workouts.filter { $0.startedAt.map { Calendar.current.isDate($0, inSameDayAs: day) } ?? false }
+        }
+        if showingThisMonth { return workouts }
+        return workouts.filter { $0.startedAt.map { Calendar.current.isDate($0, equalTo: month, toGranularity: .month) } ?? false }
     }
 }
 
@@ -143,6 +162,7 @@ struct MonthCalendar: View {
 
     private func shift(_ months: Int) {
         month = cal.date(byAdding: .month, value: months, to: month)!
+        selected = nil
     }
 }
 
