@@ -35,8 +35,8 @@ struct DataView: View {
                     Text("Importing again is safe: nothing is duplicated, and corrected FitBod sets update in place.")
                 }
                 .disabled(model.progress != nil)
-                ExportsSection(pick: { picking = $0; showPicker = true }, create: { creating = $0; showCreator = true },
-                               message: $exportMessage)
+                ExportsSection(pick: { picking = $0; showPicker = true }, message: $exportMessage,
+                               create: { creating = $0; showCreator = true })
                 Section("Gym equipment") {
                     ForEach(equipment) { item in
                         VStack(alignment: .leading) {
