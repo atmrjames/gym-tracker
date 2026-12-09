@@ -4,3 +4,7 @@ DerivedData/
 *.xcodeproj/
 .build/
 .swiftpm/
+PoC/iOS/Info.plist
+PoC/Watch/Info.plist
+PoC/**/*.entitlements
+PoC/Widget/Info.plist
