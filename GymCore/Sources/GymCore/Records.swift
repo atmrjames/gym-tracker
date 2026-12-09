@@ -1,0 +1,189 @@
+import Foundation
+
+// Value types mirroring the app's data model (spec section 5). The SwiftData models are built from these,
+// so the conversion rules live here, where they can be tested on any platform.
+
+public enum WorkoutSource: String, Sendable { case app, plan, fitbod, manual }
+public enum WorkoutStatus: String, Sendable { case planned, active, completed }
+public enum SetStatus: String, Sendable { case planned, completed, skipped }
+public enum Measurement: String, Sendable { case repsWeight, repsOnly, duration, durationDistance }
+
+public struct SetRecord: Equatable, Sendable {
+    public var id: UUID
+    public var roundNo: Int
+    public var kind: SetType
+    public var targetReps: RepRange?
+    public var targetWeightKg: Double?
+    public var targetDurationS: Double?
+    public var targetRIR: Int?
+    public var restS: Int?
+    public var status: SetStatus
+    public var reps: Int?
+    public var weightKg: Double?
+    public var durationS: Double?
+    public var distanceM: Double?
+    public var note: String?
+    /// FitBod's multiplier, kept only so imported history writes back unchanged in the legacy export.
+    public var legacyMultiplier: Double?
+    public var legacyIncline: Double?
+    public var legacyResistance: Double?
+}
+
+public struct ExerciseEntry: Equatable, Sendable {
+    public var exercise: String
+    public var weightMode: WeightMode?
+    public var sideMode: SideMode?
+    public var cue: String?
+    public var progression: String?
+    public var sets: [SetRecord]
+}
+
+public struct BlockRecord: Equatable, Sendable {
+    public var kind: BlockType
+    public var rounds: Int
+    /// Index of the block this ramp-only block belongs to (shown together; one exercise in history).
+    public var linkedTo: Int?
+    public var exercises: [ExerciseEntry]
+}
+
+public struct WorkoutRecord: Equatable, Sendable {
+    public var id: UUID
+    public var planID: String?
+    public var name: String
+    public var status: WorkoutStatus
+    public var source: WorkoutSource
+    public var plannedFor: String?
+    public var startedAt: Date?
+    public var estimatedMinutes: Int?
+    /// FitBod's session timestamp exactly as written, for identity and the legacy export.
+    public var legacyDate: String?
+    public var blocks: [BlockRecord]
+
+    public var allSets: [SetRecord] { blocks.flatMap { $0.exercises.flatMap(\.sets) } }
+}
+
+/// Deterministic UUIDs from a key, so re-importing the same plan or FitBod set maps to the same record.
+public enum StableID {
+    public static func make(_ key: String) -> UUID {
+        func fnv(_ seed: UInt64) -> UInt64 {
+            var h = seed
+            for b in key.utf8 { h ^= UInt64(b); h = h &* 0x100000001b3 }
+            return h
+        }
+        let a = fnv(0xcbf29ce484222325), b = fnv(0x84222325cbf29ce4)
+        var bytes = [UInt8](repeating: 0, count: 16)
+        for i in 0..<8 { bytes[i] = UInt8(truncatingIfNeeded: a >> (8 * UInt64(i))); bytes[8 + i] = UInt8(truncatingIfNeeded: b >> (8 * UInt64(i))) }
+        bytes[6] = (bytes[6] & 0x0F) | 0x80   // version 8: custom
+        bytes[8] = (bytes[8] & 0x3F) | 0x80   // RFC 4122 variant
+        return UUID(uuid: (bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
+                           bytes[8], bytes[9], bytes[10], bytes[11], bytes[12], bytes[13], bytes[14], bytes[15]))
+    }
+}
+
+// MARK: Plan to workout
+
+public extension WorkoutRecord {
+    /// A saved plan: one block per CSV block, exercises in Order, sets across rounds in execution order.
+    init(plan: Plan) {
+        var blocks: [BlockRecord] = []
+        var blockIndex: [Int: Int] = [:]
+        for row in plan.rows {
+            if blockIndex[row.block] == nil {
+                blockIndex[row.block] = blocks.count
+                blocks.append(BlockRecord(kind: row.blockType, rounds: 0, linkedTo: nil, exercises: []))
+            }
+            let b = blockIndex[row.block]!
+            blocks[b].rounds = max(blocks[b].rounds, row.roundNo)
+            let e: Int
+            if let existing = blocks[b].exercises.firstIndex(where: { $0.exercise.lowercased() == row.exercise.lowercased() }) {
+                e = existing
+            } else {
+                blocks[b].exercises.append(ExerciseEntry(exercise: row.exercise, weightMode: row.weightMode, sideMode: row.sideMode,
+                                                         cue: row.cue, progression: row.progression, sets: []))
+                e = blocks[b].exercises.count - 1
+            }
+            var entry = blocks[b].exercises[e]
+            entry.weightMode = entry.weightMode ?? row.weightMode
+            entry.sideMode = entry.sideMode ?? row.sideMode
+            entry.cue = entry.cue ?? row.cue
+            entry.progression = entry.progression ?? row.progression
+            entry.sets.append(SetRecord(id: StableID.make("plan|\(plan.planID)|\(row.line)"), roundNo: row.roundNo, kind: row.setType,
+                                        targetReps: row.targetReps, targetWeightKg: row.targetWeightKg,
+                                        targetDurationS: row.targetDurationS, targetRIR: row.targetRIR, restS: row.restS,
+                                        status: .planned, note: row.planNote))
+            blocks[b].exercises[e] = entry
+        }
+        for (from, to) in plan.linkedBlocks { if let f = blockIndex[from], let t = blockIndex[to] { blocks[f].linkedTo = t } }
+        self.init(id: StableID.make("plan|\(plan.planID)"), planID: plan.planID, name: plan.workoutName, status: .planned,
+                  source: .plan, plannedFor: plan.workoutDate, startedAt: nil, estimatedMinutes: plan.estMinutes,
+                  legacyDate: nil, blocks: blocks)
+    }
+}
+
+// MARK: FitBod history
+
+public extension WorkoutRecord {
+    /// One FitBod session: each run of consecutive rows of one exercise becomes a single block.
+    init(fitbodSession date: String, rows: [FitBodRow], library: ExerciseLibrary = ExerciseLibrary()) {
+        var blocks: [BlockRecord] = []
+        for (row, identity) in zip(rows, FitBod.identities(rows)) {
+            if blocks.last?.exercises.first?.exercise != row.exercise {
+                blocks.append(BlockRecord(kind: .single, rounds: 1, linkedTo: nil, exercises: [
+                    ExerciseEntry(exercise: row.exercise, weightMode: library.entry(row.exercise)?.weightMode, sideMode: nil,
+                                  cue: nil, progression: nil, sets: []),
+                ]))
+            }
+            let kind: SetType = row.isWarmup ? (row.weightKg > 0 ? .ramp : .warmup) : .working
+            let set = SetRecord(id: StableID.make("fitbod|\(identity)"), roundNo: 1, kind: kind, status: .completed,
+                                reps: row.reps == 0 ? nil : row.reps, weightKg: row.weightKg == 0 ? nil : row.weightKg,
+                                durationS: row.durationS == 0 ? nil : row.durationS,
+                                distanceM: row.distanceM == 0 ? nil : row.distanceM,
+                                note: row.note.isEmpty ? nil : row.note, legacyMultiplier: row.multiplier,
+                                legacyIncline: row.incline, legacyResistance: row.resistance)
+            blocks[blocks.count - 1].exercises[0].sets.append(set)
+        }
+        self.init(id: StableID.make("fitbod|\(date)"), planID: nil, name: "FitBod workout", status: .completed, source: .fitbod,
+                  plannedFor: nil, startedAt: FitBod.date(date), estimatedMinutes: nil, legacyDate: date, blocks: blocks)
+    }
+
+    static func fromFitBod(_ rows: [FitBodRow], library: ExerciseLibrary = ExerciseLibrary()) -> [WorkoutRecord] {
+        FitBod.sessions(rows).map { WorkoutRecord(fitbodSession: $0.date, rows: $0.rows, library: library) }
+    }
+}
+
+// MARK: Legacy export
+
+public extension FitBod {
+    /// Completed sets only (planned and skipped are excluded); warm-up flag true for warm-up, mobility and ramps.
+    static func rows(from workouts: [WorkoutRecord], library: ExerciseLibrary = ExerciseLibrary()) -> [FitBodRow] {
+        workouts.flatMap { w -> [FitBodRow] in
+            let date = w.legacyDate ?? w.startedAt.map(legacyDateString) ?? ""
+            return w.blocks.flatMap { b in
+                b.exercises.flatMap { e in
+                    e.sets.filter { $0.status == .completed }.map { s in
+                        let mode = e.weightMode ?? library.entry(e.exercise)?.weightMode
+                        let multiplier = s.legacyMultiplier ?? {
+                            switch mode {
+                            case .perSide: return 2
+                            case .bodyweight: return 0
+                            default: return (s.durationS != nil || s.distanceM != nil) && s.reps == nil ? 0 : 1
+                            }
+                        }()
+                        return FitBodRow(date: date, exercise: e.exercise, reps: s.reps ?? 0, weightKg: s.weightKg ?? 0,
+                                         durationS: s.durationS ?? 0, distanceM: s.distanceM ?? 0, incline: s.legacyIncline ?? 0,
+                                         resistance: s.legacyResistance ?? 0, isWarmup: s.kind != .working,
+                                         note: s.note ?? "", multiplier: multiplier)
+                    }
+                }
+            }
+        }
+    }
+
+    static func legacyDateString(_ date: Date) -> String {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = TimeZone(identifier: "UTC")
+        f.dateFormat = "yyyy-MM-dd HH:mm:ss Z"
+        return f.string(from: date)
+    }
+}
