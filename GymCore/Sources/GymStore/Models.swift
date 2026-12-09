@@ -75,6 +75,8 @@ import GymCore
     /// FitBod's session timestamp exactly as written (identity and legacy export).
     public var legacyDate: String?
     public var healthKitWorkoutID: UUID?
+    /// When the current rest ends; persisted so the timer survives the app being killed.
+    public var restEndsAt: Date?
     public var gym: Gym?
     @Relationship(deleteRule: .cascade, inverse: \WorkoutBlock.workout) public var blocks: [WorkoutBlock]? = []
 
@@ -111,6 +113,8 @@ import GymCore
     public var progression: String?
     public var notes: String?
     public var effortRPE: Double?
+    /// Quick feedback (spec section 11): pain, reduced range, compensation, stopped early, good technique.
+    public var feedbackTags: [String] = []
     public var block: WorkoutBlock?
     @Relationship(deleteRule: .cascade, inverse: \WorkoutSet.workoutExercise) public var sets: [WorkoutSet]? = []
 

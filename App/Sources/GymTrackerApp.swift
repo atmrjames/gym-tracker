@@ -1,4 +1,5 @@
 import SwiftUI
+import UserNotifications
 import SwiftData
 import GymStore
 
@@ -7,8 +8,24 @@ enum AppConfig {
     static let cloudKitContainer = "iCloud.com.atmrjames.gymtracker"
 }
 
+/// Shows the rest-done notification even while the app is open.
+final class NotificationDelegate: NSObject, UNUserNotificationCenterDelegate {
+    func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async
+        -> UNNotificationPresentationOptions { [.banner, .sound] }
+}
+
+final class AppDelegate: NSObject, UIApplicationDelegate {
+    let notifications = NotificationDelegate()
+    func application(_ application: UIApplication,
+                     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+        UNUserNotificationCenter.current().delegate = notifications
+        return true
+    }
+}
+
 @main
 struct GymTrackerApp: App {
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     let container: ModelContainer?
     let startupError: String?
 
