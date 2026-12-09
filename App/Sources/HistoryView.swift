@@ -11,11 +11,12 @@ struct HistoryView: View {
 
     var body: some View {
         NavigationStack {
-            List(workouts) { w in
-                NavigationLink(value: w) { WorkoutRow(workout: w) }
-                    .swipeActions(allowsFullSwipe: false) {
-                        Button("Delete", systemImage: "trash", role: .destructive) { deleting = w }
-                    }
+            List {
+                ForEach(workouts) { w in
+                    NavigationLink(value: w) { WorkoutRow(workout: w) }
+                }
+                // The standard delete: the row closes its swipe at once, then the dialog asks.
+                .onDelete { offsets in deleting = offsets.first.map { workouts[$0] } }
             }
             .deleteConfirmation($deleting, fromList: true)
             .overlay {
@@ -84,9 +85,14 @@ private struct DeleteWorkout: ViewModifier {
             Button("Delete workout", role: .destructive) {
                 workout = nil
                 if fromList {
-                    // Straight away and animated, so the list's row count changes in step with its animation.
-                    withAnimation { try? GymStore(context).delete(w) }
-                    Exporter.shared.schedule()
+                    // As in Apple's SwiftData template: delete in an animation, and save a moment later, so the
+                    // list sees one change rather than two overlapping updates.
+                    withAnimation { context.delete(w) }
+                    Task { @MainActor in
+                        try? await Task.sleep(for: .seconds(1))
+                        try? context.save()
+                        Exporter.shared.schedule()
+                    }
                 } else {
                     done()
                     // Let the detail screen close before its workout disappears.

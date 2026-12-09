@@ -51,7 +51,7 @@ struct DataView: View {
                           contentType: creating?.contentType ?? .plainText, defaultFilename: creating?.fileName) { result in
                 guard let file = creating else { return }
                 switch result {
-                case .success(let url): exportMessage = Exporter.shared.choose(file, url: url)
+                case .success(let url): exportMessage = Exporter.shared.choose(file, url: url, created: true)
                 case .failure(let error): exportMessage = "Couldn't create \(file.fileName): \(error.localizedDescription)"
                 }
             }

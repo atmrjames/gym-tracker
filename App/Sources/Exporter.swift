@@ -56,12 +56,14 @@ final class Exporter {
     // MARK: Choosing files
 
     /// Remembers a picked existing file, if it's blank or one this app may overwrite.
-    func choose(_ file: ExportFile, url: URL) -> String? {
+    func choose(_ file: ExportFile, url: URL, created: Bool = false) -> String? {
         // A file just made with Create new file may not need (or allow) security-scoped access; try anyway.
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
         let text: String
         do { text = try Self.coordinatedRead(url) } catch {
+            // OneDrive doesn't let the app read a file it has only just saved through the save screen.
+            if created { return "Created \(url.lastPathComponent). Now tap \(file.fileName) and use Choose existing file… to link it." }
             return "Can't read \(url.lastPathComponent): \(error.localizedDescription)"
         }
         guard file.isOwnContent(text) else {
@@ -149,7 +151,8 @@ final class Exporter {
             guard let url = try resolve(file.rawValue) else { return "Pick the file again." }
             guard url.startAccessingSecurityScopedResource() else { return "No access to \(url.lastPathComponent). Pick it again." }
             defer { url.stopAccessingSecurityScopedResource() }
-            let existing = (try? Self.coordinatedRead(url)) ?? ""
+            // A file that can't be read is never overwritten: it might hold FitBod sessions the app doesn't have.
+            let existing = try Self.coordinatedRead(url)
             guard file.isOwnContent(existing) else {
                 return "\(url.lastPathComponent) now holds other content, so it wasn't overwritten."
             }
