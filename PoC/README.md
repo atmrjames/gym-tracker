@@ -29,6 +29,7 @@ Round 2:
 
 | 4 | **Pass.** Five Lock Screen Log Set taps while locked wrote five sets to the app-group SwiftData store via a LiveActivityIntent; no extras. |
 | 5 | **Pass with lag.** CloudKit sync works both ways. iPhone to Watch arrived only after the Watch app reopened (the Watch fetches on push or launch), so live workout data must go over the mirrored session, as planned; CloudKit is for history. Offline conflict test not run. |
+| 2 (recovery) | Gym test: a user force-quit of the Watch app ended and saved the workout early, and sets logged before it were lost to the phone. After the fix (reclaim the session on launch, resend kept sets): **pass.** "Recovered after relaunch (2 sets kept)", one Health workout with all 4 sets, phone ignored all 4 resends as duplicates. Still to check: a set logged on the Watch after reopening, and live HR on the phone (fix 2677b3a installed). |
 | 1 (update) | Writes kept working about 11 hours later after relaunches with no re-pick. Days-later and ChatGPT visibility still pending. |
 
 ## Build
