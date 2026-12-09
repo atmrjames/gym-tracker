@@ -173,11 +173,13 @@ public enum ContextPack {
         public var library: ExerciseLibrary
         public var workouts: [WorkoutRecord]
         public var contextLog: (name: String, modified: Date?)?
+        /// Workouts from Apple Health other than the app's own; nil when Health isn't connected.
+        public var cardio: [Activity]?
 
         public init(exportedAt: Date, equipment: [Equipment], library: ExerciseLibrary, workouts: [WorkoutRecord],
-                    contextLog: (name: String, modified: Date?)? = nil) {
+                    contextLog: (name: String, modified: Date?)? = nil, cardio: [Activity]? = nil) {
             self.exportedAt = exportedAt; self.equipment = equipment; self.library = library; self.workouts = workouts
-            self.contextLog = contextLog
+            self.contextLog = contextLog; self.cardio = cardio
         }
     }
 
@@ -259,9 +261,24 @@ public enum ContextPack {
             out += s.text(calendar: c).split(separator: "\n").enumerated().map { i, l in i == 0 ? "- \(l)" : "  - \(l)" }
         }
 
-        out += ["", "## Known gaps", "",
-                "- Cardio from Apple Health and heart rate per set are not in the app yet.",
-                "- The 3-on/1-off cycle position and streak are not tracked yet.",
+        let activities = done.compactMap(Activity.init(workout:)) + (input.cardio ?? [])
+        let cycle = CycleStatus.compute(activities, today: now, calendar: c)
+        out += ["", "## 3-on/1-off cycle", "",
+                "Three active days, then a rest day; up to two extra rest days fit in a cycle before the streak breaks. "
+                + "Active = a gym workout, any run, swim or football, a walk over 10 km, or other exercise from 20 minutes.", "",
+                "- Now: \(cycle.summary).",
+                "- Streak: \(cycle.streak) complete \(cycle.streak == 1 ? "cycle" : "cycles") in a row (longest \(cycle.longest))."]
+        if let cardio = input.cardio {
+            let twoWeeks = c.date(byAdding: .day, value: -14, to: now)!
+            let recentCardio = cardio.filter { $0.date >= twoWeeks && $0.kind != .gym }.sorted { $0.date > $1.date }
+            out += ["", "## Cardio from Apple Health, last 14 days", ""]
+            out += recentCardio.isEmpty ? ["None."] : recentCardio.map { "- " + $0.line(calendar: c) }
+        }
+
+        out += ["", "## Known gaps", ""]
+        if input.cardio == nil { out.append("- Apple Health isn't connected, so the cycle counts gym days (and FitBod runs and walks) only.") }
+        out += [
+                "- Heart rate per set isn't in the app yet.",
                 "- FitBod history has no gym, effort or feedback, and its supersets show as separate exercises.",
                 "", "## Plan format", "",
                 "Plans are CSV FormatVersion 1, one row per set, with these columns: " + PlanWriter.columns.joined(separator: ", ") + ".",

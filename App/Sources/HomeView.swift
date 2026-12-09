@@ -9,6 +9,8 @@ struct HomeView: View {
     @Environment(\.modelContext) private var context
     @State private var pickingFile = false
     @State private var exporter = Exporter.shared
+    @State private var activity = ActivityLog.shared
+    @Query(filter: #Predicate<Workout> { $0.statusRaw == "completed" }) private var done: [Workout]
     @Query(filter: #Predicate<Workout> { $0.statusRaw == "planned" }, sort: [SortDescriptor(\Workout.plannedFor)]) private var planned: [Workout]
     @Query private var recent: [Workout]
     @Query(filter: #Predicate<Workout> { $0.statusRaw == "active" }) private var inProgress: [Workout]
@@ -23,6 +25,7 @@ struct HomeView: View {
     var body: some View {
         NavigationStack {
             List {
+                CycleSection(log: activity)
                 if !inProgress.isEmpty {
                     Section("In progress") {
                         ForEach(inProgress) { w in
@@ -61,6 +64,8 @@ struct HomeView: View {
                 }
             }
             .navigationTitle("Gym")
+            .task(id: done.count) { await activity.refresh(context.container) }
+            .refreshable { await activity.loadHealth() }
             .toolbar {
                 Menu {
                     Button("Paste plan", systemImage: "doc.on.clipboard") {
@@ -76,6 +81,39 @@ struct HomeView: View {
             .navigationDestination(for: Workout.self) { w in
                 if w.statusRaw == WorkoutStatus.completed.rawValue { WorkoutDetailView(workout: w) } else { WorkoutSessionView(workout: w) }
             }
+        }
+    }
+}
+
+/// Where the 3-on/1-off cycle is, and the streak of complete cycles.
+struct CycleSection: View {
+    let log: ActivityLog
+
+    var body: some View {
+        let status = log.status
+        Section {
+            HStack(spacing: 6) {
+                ForEach(0..<3, id: \.self) { i in
+                    Image(systemName: i < status.active ? "circle.fill" : "circle")
+                }
+                Image(systemName: status.restDue ? "moon.zzz.fill" : "moon.zzz").foregroundStyle(status.restDue ? .indigo : .secondary)
+                Spacer()
+                VStack(alignment: .trailing) {
+                    Text("\(status.streak)").font(.title2.bold().monospacedDigit())
+                    Text(status.streak == 1 ? "cycle" : "cycles").font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            .foregroundStyle(.tint)
+            Text(status.summary.prefix(1).uppercased() + status.summary.dropFirst() + ". Longest streak \(status.longest).")
+                .font(.subheadline).foregroundStyle(.secondary)
+            if !log.healthConnected {
+                Button("Count runs, swims and football from Apple Health", systemImage: "heart.text.square") {
+                    Task { await log.connectHealth() }
+                }
+            }
+            if let problem = log.healthProblem { Text(problem).font(.caption).foregroundStyle(.orange) }
+        } header: {
+            Text("3-on/1-off cycle")
         }
     }
 }

@@ -17,6 +17,7 @@ struct DataView: View {
 
     enum Picking: Hashable { case fitbod, library, restore, export(ExportFile), contextLog }
     @State private var pendingRestore: Backup?
+    @State private var activity = ActivityLog.shared
 
     var body: some View {
         NavigationStack {
@@ -39,6 +40,19 @@ struct DataView: View {
                 .disabled(model.progress != nil)
                 ExportsSection(pick: { picking = $0; showPicker = true }, message: $exportMessage,
                                create: { creating = $0; showCreator = true })
+                Section {
+                    if activity.healthConnected {
+                        LabeledContent("Workouts from Health, last year", value: "\(activity.health.count)")
+                        Button("Stop reading Apple Health") { activity.disconnectHealth() }
+                    } else {
+                        Button("Read workouts from Apple Health") { Task { await activity.connectHealth() } }
+                    }
+                    if let problem = activity.healthProblem { Text(problem).font(.caption).foregroundStyle(.orange) }
+                } header: {
+                    Text("Apple Health")
+                } footer: {
+                    Text("Runs, swims, football, long walks and other workouts count towards the 3-on/1-off cycle and go in the context pack. If none show, allow Workouts in Settings > Health > Data Access > Gym.")
+                }
                 Section("Gym equipment") {
                     ForEach(equipment) { item in
                         VStack(alignment: .leading) {

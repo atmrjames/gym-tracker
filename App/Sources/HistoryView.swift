@@ -8,13 +8,34 @@ struct HistoryView: View {
     @State private var deleting: Workout?
     @State private var path = NavigationPath()
     @State private var added: UUID?
+    @State private var activity = ActivityLog.shared
+    @State private var month = HistoryView.thisMonth
+    @State private var selectedDay: Date?
     @Query(filter: #Predicate<Workout> { $0.statusRaw == "completed" }, sort: [SortDescriptor(\Workout.startedAt, order: .reverse)])
     private var workouts: [Workout]
 
     var body: some View {
         NavigationStack(path: $path) {
             List {
-                ForEach(workouts) { w in
+                Section {
+                    MonthCalendar(month: $month, selected: $selectedDay, marks: activity.marks)
+                } footer: {
+                    if selectedDay == nil && !showingThisMonth {
+                        Button("Show all workouts") { month = Self.thisMonth }.font(.footnote)
+                    }
+                    if let day = selectedDay {
+                        let others = activity.health.filter { Calendar.current.isDate($0.date, inSameDayAs: day) }
+                        VStack(alignment: .leading) {
+                            ForEach(others.indices, id: \.self) { i in
+                                Text(others[i].name + " · \(Int(others[i].minutes.rounded())) min"
+                                     + (others[i].km > 0 ? " · " + String(format: "%.1f km", others[i].km) : "")
+                                     + (others[i].counts ? "" : " (doesn't count)"))
+                            }
+                            Button("Show all workouts") { selectedDay = nil; month = Self.thisMonth }.font(.footnote)
+                        }
+                    }
+                }
+                ForEach(shown) { w in
                     NavigationLink(value: w) { WorkoutRow(workout: w) }
                         // Not .onDelete or a .destructive swipe button: both remove the row from the list at once
                         // and expect the data to go with it, so a confirmation first leaves the list a row short
@@ -37,7 +58,111 @@ struct HistoryView: View {
                 }
             }
             .navigationDestination(for: Workout.self) { WorkoutDetailView(workout: $0, startEditing: $0.uid == added) }
+            .task(id: workouts.count) { await activity.refresh(context.container) }
+            .onChange(of: path.count) { _, count in
+                // A past workout added and left without any exercises isn't kept.
+                guard count == 0, let uid = added else { return }
+                added = nil
+                if let w = workouts.first(where: { $0.uid == uid }), (w.blocks ?? []).isEmpty {
+                    withAnimation { context.delete(w) }
+                    try? context.save()
+                }
+            }
         }
+    }
+
+    static var thisMonth: Date { Calendar.current.dateInterval(of: .month, for: .now)!.start }
+    private var showingThisMonth: Bool { month == Self.thisMonth }
+
+    /// The tapped day's workouts; else, when browsing an earlier month, that month's; else everything.
+    private var shown: [Workout] {
+        if let day = selectedDay {
+            return workouts.filter { $0.startedAt.map { Calendar.current.isDate($0, inSameDayAs: day) } ?? false }
+        }
+        if showingThisMonth { return workouts }
+        return workouts.filter { $0.startedAt.map { Calendar.current.isDate($0, equalTo: month, toGranularity: .month) } ?? false }
+    }
+}
+
+/// A month of days: filled = gym, green = other active day, ring = a workout that doesn't count. Tap a day to
+/// show only its workouts.
+struct MonthCalendar: View {
+    @Binding var month: Date
+    @Binding var selected: Date?
+    let marks: [Date: ActivityCalendar.Mark]
+    private let cal = Calendar.current
+
+    var body: some View {
+        VStack(spacing: 8) {
+            HStack {
+                Button { shift(-1) } label: { Image(systemName: "chevron.left") }
+                Spacer()
+                Text(month, format: .dateTime.month(.wide).year()).font(.headline)
+                Spacer()
+                Button { shift(1) } label: { Image(systemName: "chevron.right") }
+            }
+            .buttonStyle(.borderless)
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 7), spacing: 6) {
+                ForEach(weekdays.indices, id: \.self) { i in
+                    Text(weekdays[i]).font(.caption2).foregroundStyle(.secondary)
+                }
+                ForEach(cells.indices, id: \.self) { i in
+                    if let day = cells[i] { dayCell(day) } else { Color.clear.frame(height: 32) }
+                }
+            }
+            HStack(spacing: 12) {
+                legend(Circle().fill(.tint), "Gym")
+                legend(Circle().fill(.green), "Other active")
+                legend(Circle().stroke(.secondary), "Didn't count")
+            }
+            .font(.caption2).foregroundStyle(.secondary)
+        }
+        .padding(.vertical, 4)
+    }
+
+    private func dayCell(_ day: Date) -> some View {
+        let mark = marks[day]
+        let isSelected = selected.map { cal.isDate($0, inSameDayAs: day) } ?? false
+        return Button {
+            selected = isSelected ? nil : day
+        } label: {
+            Text("\(cal.component(.day, from: day))")
+                .font(.callout.monospacedDigit())
+                .frame(maxWidth: .infinity, minHeight: 32)
+                .foregroundStyle(mark == .gym || mark == .other ? Color.white : cal.isDateInToday(day) ? Color.accentColor : Color.primary)
+                .background {
+                    switch mark {
+                    case .gym: Circle().fill(.tint)
+                    case .other: Circle().fill(.green)
+                    case .notCounted: Circle().stroke(.secondary)
+                    case nil: EmptyView()
+                    }
+                }
+                .overlay { if isSelected { Circle().stroke(.primary, lineWidth: 2) } }
+        }
+        .buttonStyle(.plain)
+        .disabled(mark == nil)
+    }
+
+    private func legend(_ dot: some View, _ text: String) -> some View {
+        HStack(spacing: 4) { dot.frame(width: 8, height: 8); Text(text) }
+    }
+
+    private var weekdays: [String] {
+        let symbols = cal.veryShortStandaloneWeekdaySymbols
+        return Array(symbols[(cal.firstWeekday - 1)...] + symbols[..<(cal.firstWeekday - 1)])
+    }
+
+    /// Leading blanks, then each day of the month at the start of the day.
+    private var cells: [Date?] {
+        let range = cal.range(of: .day, in: .month, for: month)!
+        let lead = (cal.component(.weekday, from: month) - cal.firstWeekday + 7) % 7
+        return Array(repeating: nil, count: lead) + range.map { cal.date(byAdding: .day, value: $0 - 1, to: month)! }
+    }
+
+    private func shift(_ months: Int) {
+        month = cal.date(byAdding: .month, value: months, to: month)!
+        selected = nil
     }
 }
 

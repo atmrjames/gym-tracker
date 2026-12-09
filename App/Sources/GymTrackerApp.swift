@@ -66,6 +66,7 @@ struct RootView: View {
         .task {
             _ = try? GymStore(context).seedGym()
             Exporter.shared.attach(context.container)
+            await ActivityLog.shared.loadHealth()
             Exporter.shared.schedule()   // catch up on anything changed since the last export
         }
         .onOpenURL { router.open($0) }
