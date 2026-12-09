@@ -55,6 +55,11 @@ enum Fmt {
         let t = Int(s.rounded())
         return t >= 3600 ? String(format: "%d:%02d:%02d", t / 3600, t / 60 % 60, t % 60) : String(format: "%d:%02d", t / 60, t % 60)
     }
+    /// Workout length: "43 min", "1 h 05 min".
+    static func minutes(_ s: Double) -> String {
+        let m = Int((s / 60).rounded())
+        return m >= 60 ? String(format: "%d h %02d min", m / 60, m % 60) : "\(m) min"
+    }
     static func muscles(_ raw: [String]) -> String {
         raw.compactMap { Muscle(rawValue: $0)?.displayName }.joined(separator: ", ")
     }

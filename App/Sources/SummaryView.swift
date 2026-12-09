@@ -42,7 +42,7 @@ struct WorkoutSummaryView: View {
         let s = workout.summary
         List {
             Section {
-                LabeledContent("Duration", value: s.durationS.map(Fmt.duration) ?? "–")
+                LabeledContent("Duration", value: s.durationS.map(Fmt.minutes) ?? "–")
                 LabeledContent("Sets", value: "\(s.completedSets)" + (s.skippedSets > 0 ? " (\(s.skippedSets) skipped)" : ""))
                 if s.volumeKg > 0 { LabeledContent("Volume", value: Fmt.kg(s.volumeKg.rounded())) }
                 if !s.musclesWorked.isEmpty {

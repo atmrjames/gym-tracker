@@ -29,7 +29,6 @@ struct WorkoutSessionView: View {
                     }
                 }
             }
-            if active, let ends = workout.restEndsAt { RestBanner(ends: ends, workout: workout) }
             ForEach(workout.orderedBlocks) { block in
                 Section {
                     ForEach(block.orderedExercises) { entry in
@@ -41,6 +40,10 @@ struct WorkoutSessionView: View {
                     }
                 }
             }
+        }
+        // The rest timer floats above the list, so starting or ending a rest never shifts what you're looking at.
+        .safeAreaInset(edge: .bottom) {
+            if active, let ends = workout.restEndsAt { RestBanner(ends: ends, workout: workout) }
         }
         .navigationTitle(workout.title)
         .navigationBarTitleDisplayMode(.inline)
@@ -65,7 +68,7 @@ struct RestBanner: View {
     @Environment(\.modelContext) private var context
 
     var body: some View {
-        Section {
+        VStack(alignment: .leading, spacing: 6) {
             TimelineView(.periodic(from: .now, by: 1)) { timeline in
                 let remaining = ends.timeIntervalSince(timeline.date)
                 HStack {
@@ -79,9 +82,13 @@ struct RestBanner: View {
             }
             if let next = workout.nextSet {
                 Text("Next: \(next.workoutExercise?.exerciseName ?? "") \(next.marker) \(SetRow.target(next))")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
         }
+        .padding(12)
+        .background(.regularMaterial, in: .rect(cornerRadius: 16))
+        .padding(.horizontal)
+        .padding(.bottom, 4)
     }
 }
 
@@ -114,13 +121,16 @@ struct ExerciseCard: View {
             ForEach(entry.orderedSets) { set in
                 SetRow(set: set, workout: workout, isNext: set === next, active: active)
             }
-            if active && entry.orderedSets.allSatisfy({ $0.status != .planned }) { feedback }
+            if active && entry.orderedSets.allSatisfy({ $0.status != .planned })
+                && entry.orderedSets.contains(where: { $0.status == .completed }) { feedback }
         }
         .padding(.vertical, 4)
     }
 
     private var feedback: some View {
         VStack(alignment: .leading, spacing: 6) {
+            // Effort only means something for working sets, not a warm-up spin or mobility drill.
+            if entry.orderedSets.contains(where: { $0.status == .completed && $0.kind == .working }) {
             HStack {
                 Text("RIR").font(.caption)
                 ForEach(0...4, id: \.self) { rir in
@@ -128,6 +138,7 @@ struct ExerciseCard: View {
                     Button("\(rir)\(rir == 4 ? "+" : "")") { Session.setEffort(rir: chosen ? nil : rir, entry, context) }
                         .buttonStyle(.bordered).tint(chosen ? Color.accentColor : Color.gray)
                 }
+            }
             }
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack {

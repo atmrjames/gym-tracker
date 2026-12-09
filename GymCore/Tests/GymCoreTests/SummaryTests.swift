@@ -32,7 +32,7 @@ import Testing
         #expect(s.musclesWorked == [.chest, .triceps, .abs])
         var utc = Calendar(identifier: .gregorian); utc.timeZone = TimeZone(identifier: "UTC")!
         let lines = s.text(calendar: utc).split(separator: "\n").map(String.init)
-        #expect(lines[0] == "Sat 6 Dec 2025 · Push A · 58 min · volume 4900 kg · session RPE 7")
+        #expect(lines[0] == "Sat 6 Dec 2025 · Push A · 58 min · volume 4900 kg · session effort 7/10")
         #expect(lines[2] == "Plank: 1:00 | 1 skipped")
         #expect(lines.last == "Notes: Felt strong")
     }
@@ -62,5 +62,20 @@ import Testing
         let e = WorkoutSummary.Exercise(name: "Cable Row", sets: [set(10, 65, target: (8, 10, 70)), set(7, 65, target: (8, 10, 70))],
                                         lastTime: [set(10, 70)])
         #expect(WorkoutSummary.line(e) == "Cable Row: 65 x 10, 7 | plan 70 kg, 1 below rep range | −5 kg vs last")
+    }
+
+    @Test func repsVersusLastCompareOnlySetsDoneBothTimes() {
+        let e = WorkoutSummary.Exercise(name: "Cable Row", sets: [set(10, 125), set(nil, 115, .skipped), set(nil, 115, .skipped)],
+                                        lastTime: [set(12, 125), set(12, 115), set(12, 115)])
+        #expect(WorkoutSummary.line(e) == "Cable Row: 125 x 10 | 2 skipped | −2 reps vs last")
+    }
+
+    @Test func anExerciseInTwoBlocksIsOneLine() {
+        let s = WorkoutSummary(name: "", startedAt: nil, endedAt: nil, exercises: [
+            .init(name: "Hammer Curls", sets: [set(6, 10, kind: .ramp)]),
+            .init(name: "Hammer Curls", sets: [set(12, 15), set(12, 15)], effortRPE: 8),
+            .init(name: "Dead Bug", sets: [set(10, nil), set(10, nil)])])
+        #expect(s.exercises.map(\.name) == ["Hammer Curls", "Dead Bug"])
+        #expect(WorkoutSummary.line(s.exercises[0]) == "Hammer Curls: ramps 10 x 6 | 15 x 12, 12 | RPE 8 (RIR 2)")
     }
 }

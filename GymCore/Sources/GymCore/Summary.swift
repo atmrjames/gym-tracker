@@ -51,7 +51,21 @@ public struct WorkoutSummary: Equatable, Sendable {
     public init(name: String, startedAt: Date?, endedAt: Date?, sessionRPE: Double? = nil, notes: String? = nil,
                 exercises: [Exercise]) {
         self.name = name; self.startedAt = startedAt; self.endedAt = endedAt; self.sessionRPE = sessionRPE
-        self.notes = notes; self.exercises = exercises
+        self.notes = notes; self.exercises = Self.merged(exercises)
+    }
+
+    /// One entry per exercise: a ramp-only block and its superset, or an exercise repeated later, read as one line.
+    static func merged(_ exercises: [Exercise]) -> [Exercise] {
+        var result: [Exercise] = []
+        for e in exercises {
+            guard let i = result.firstIndex(where: { $0.name == e.name }) else { result.append(e); continue }
+            result[i].sets += e.sets
+            result[i].effortRPE = e.effortRPE ?? result[i].effortRPE
+            result[i].tags += e.tags.filter { !result[i].tags.contains($0) }
+            result[i].notes = [result[i].notes, e.notes].compactMap { $0 }.joined(separator: "; ").nilIfEmpty
+            if result[i].primaryMuscles.isEmpty { result[i].primaryMuscles = e.primaryMuscles }
+        }
+        return result
     }
 
     public var durationS: Double? {
@@ -112,7 +126,7 @@ public struct WorkoutSummary: Equatable, Sendable {
         if !name.isEmpty { header.append(name) }
         if let d = durationS { header.append("\(Int((d / 60).rounded())) min") }
         if volumeKg > 0 { header.append("volume \(Self.number(volumeKg.rounded())) kg") }
-        if let sessionRPE { header.append("session RPE \(Self.number(sessionRPE))") }
+        if let sessionRPE { header.append("session effort \(Self.number(sessionRPE))/10") }
         var lines = [header.joined(separator: " · ")]
         for e in exercises where !e.done.isEmpty || !e.sets.isEmpty {
             lines.append(Self.line(e))
@@ -179,13 +193,16 @@ public struct WorkoutSummary: Equatable, Sendable {
         return notes.isEmpty ? nil : notes.joined(separator: ", ")
     }
 
-    /// Heavier or lighter top weight than last time; at the same weight, the change in total working reps.
+    /// Heavier or lighter top weight than last time; at the same weight, the change in reps over the sets done
+    /// both times, matched in order (so skipped sets don't count as lost reps).
     static func versusLast(_ e: Exercise) -> String? {
         guard !e.working.isEmpty, !e.lastTime.isEmpty else { return nil }
         let top = e.working.compactMap(\.weightKg).max() ?? 0
         let lastTop = e.lastTime.compactMap(\.weightKg).max() ?? 0
         if top != lastTop { return (top > lastTop ? "+" : "−") + number(abs(top - lastTop)) + " kg vs last" }
-        let reps = e.working.compactMap(\.reps).reduce(0, +), lastReps = e.lastTime.compactMap(\.reps).reduce(0, +)
+        let n = min(e.working.count, e.lastTime.count)
+        let reps = e.working.prefix(n).compactMap(\.reps).reduce(0, +)
+        let lastReps = e.lastTime.prefix(n).compactMap(\.reps).reduce(0, +)
         guard reps > 0 || lastReps > 0 else { return nil }
         let d = reps - lastReps
         return d == 0 ? "same as last" : "\(d > 0 ? "+" : "−")\(abs(d)) rep\(abs(d) == 1 ? "" : "s") vs last"
@@ -199,4 +216,8 @@ public struct WorkoutSummary: Equatable, Sendable {
         let t = Int(s.rounded())
         return String(format: "%d:%02d", t / 60, t % 60)
     }
+}
+
+extension String {
+    var nilIfEmpty: String? { isEmpty ? nil : self }
 }
