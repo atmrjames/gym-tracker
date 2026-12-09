@@ -92,7 +92,8 @@ final class WatchWorkout: NSObject, ObservableObject {
     }
 
     private func send(_ log: SetLog) {
-        guard let session, let data = try? JSONEncoder().encode(log) else { return }
+        guard let session else { note("Not sent: no active workout session (set kept on Watch)"); return }
+        guard let data = try? JSONEncoder().encode(log) else { return }
         Task {
             do { try await session.sendToRemoteWorkoutSession(data: data) }
             catch { note("Send failed: \(error.localizedDescription)") }
