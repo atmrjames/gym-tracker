@@ -5,7 +5,7 @@ import GymCore
 
 /// Loads and reads the store through GymCore's value types, so the rules stay in tested, platform-free code.
 /// Every write is an upsert keyed by stable IDs: running an import twice changes nothing the second time.
-@MainActor
+/// Use it on the actor that owns the context: the main context on the main actor, or inside a ModelActor.
 public struct GymStore {
     public let context: ModelContext
     /// A ModelContext doesn't keep its container alive; holding it here stops the store crashing
@@ -23,6 +23,12 @@ public struct GymStore {
         public var setsAdded = 0
         public var setsUpdated = 0
         public var setsUnchanged = 0
+
+        public static func + (a: LoadResult, b: LoadResult) -> LoadResult {
+            LoadResult(workoutsAdded: a.workoutsAdded + b.workoutsAdded, workoutsUpdated: a.workoutsUpdated + b.workoutsUpdated,
+                       setsAdded: a.setsAdded + b.setsAdded, setsUpdated: a.setsUpdated + b.setsUpdated,
+                       setsUnchanged: a.setsUnchanged + b.setsUnchanged)
+        }
     }
 
     // MARK: Gym
@@ -108,7 +114,7 @@ public struct GymStore {
 
     /// Upserts workouts by uid and sets by uid. Sets the record doesn't mention are left alone (never deleted here).
     @discardableResult
-    public func upsert(_ records: [WorkoutRecord]) throws -> LoadResult {
+    public func upsert(_ records: [WorkoutRecord], progress: ((Double) -> Void)? = nil) throws -> LoadResult {
         var result = LoadResult()
         var workouts: [UUID: Workout] = [:]
         for w in try context.fetch(FetchDescriptor<Workout>()) { workouts[w.uid] = w }
@@ -117,7 +123,11 @@ public struct GymStore {
         var exercises: [String: Exercise] = [:]
         for e in try context.fetch(FetchDescriptor<Exercise>()) { for n in [e.name] + e.aliases { exercises[Self.key(n)] = exercises[Self.key(n)] ?? e } }
 
-        for record in records {
+        for (index, record) in records.enumerated() {
+            if index > 0 && index % 50 == 0 {
+                try context.save()
+                progress?(Double(index) / Double(records.count))
+            }
             let workout: Workout
             if let w = workouts[record.id] { workout = w; result.workoutsUpdated += 1 } else {
                 workout = Workout(uid: record.id, name: record.name)
@@ -170,16 +180,17 @@ public struct GymStore {
             }
         }
         try context.save()
+        progress?(1)
         return result
     }
 
     /// FitBod history into the store: library seeded from it first (existing entries keep their edits), then workouts.
     @discardableResult
-    public func importFitBod(_ rows: [FitBodRow]) throws -> LoadResult {
+    public func importFitBod(_ rows: [FitBodRow], progress: ((Double) -> Void)? = nil) throws -> LoadResult {
         var library = try library()
         for e in ExerciseLibrary.seed(fromFitBod: rows).exercises where library.match(e.name) == nil { library.add(e) }
         try upsert(library: library)
-        return try upsert(WorkoutRecord.fromFitBod(rows, library: library))
+        return try upsert(WorkoutRecord.fromFitBod(rows, library: library), progress: progress)
     }
 
     /// Workouts back as records, oldest first, for exports and the legacy WorkoutExport.csv.

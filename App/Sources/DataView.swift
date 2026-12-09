@@ -1,0 +1,74 @@
+import SwiftUI
+import SwiftData
+import UniformTypeIdentifiers
+import GymCore
+import GymStore
+
+struct DataView: View {
+    @Environment(\.modelContext) private var context
+    @Query(sort: \GymEquipment.name) private var equipment: [GymEquipment]
+    @State private var model = ImportModel()
+    @State private var picking: Picking?
+    @State private var counts = (workouts: 0, sets: 0, exercises: 0)
+
+    enum Picking: Identifiable { case fitbod, library; var id: Self { self } }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section {
+                    LabeledContent("Workouts", value: "\(counts.workouts)")
+                    LabeledContent("Sets", value: "\(counts.sets)")
+                    LabeledContent("Exercises", value: "\(counts.exercises)")
+                }
+                Section {
+                    Button("Import FitBod history (WorkoutExport.csv)") { picking = .fitbod }
+                    Button("Import exercise library (GymApp_Library_v1.csv)") { picking = .library }
+                    if let progress = model.progress { ProgressView(value: progress) }
+                    if let status = model.status { Text(status).font(.callout) }
+                    ForEach(model.issues, id: \.self) { Text($0).font(.caption).foregroundStyle(.secondary) }
+                } footer: {
+                    Text("Importing again is safe: nothing is duplicated, and corrected FitBod sets update in place.")
+                }
+                .disabled(model.progress != nil)
+                Section("Gym equipment") {
+                    ForEach(equipment) { item in
+                        VStack(alignment: .leading) {
+                            Text(item.name)
+                            Text(loads(item)).font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            }
+            .navigationTitle("Data")
+            .task { refreshCounts() }
+            .fileImporter(isPresented: Binding(get: { picking != nil }, set: { if !$0 { picking = nil } }),
+                          allowedContentTypes: [.commaSeparatedText, .plainText, .text]) { result in
+                let kind = picking
+                picking = nil
+                guard case .success(let url) = result else { return }
+                Task {
+                    if kind == .fitbod {
+                        await model.importFitBod(from: url, container: context.container)
+                    } else {
+                        model.importLibrary(from: url, context: context)
+                    }
+                    refreshCounts()
+                }
+            }
+        }
+    }
+
+    private func loads(_ item: GymEquipment) -> String {
+        let exercises = (item.exercises ?? []).count
+        let kg = item.availableKg
+        let range = kg.isEmpty ? "" : "\(Fmt.kg(kg.first!)) to \(Fmt.kg(kg.last!))\(item.perSide ? " each" : "") · "
+        return range + "\(exercises) exercises"
+    }
+
+    private func refreshCounts() {
+        counts = ((try? context.fetchCount(FetchDescriptor<Workout>())) ?? 0,
+                  (try? context.fetchCount(FetchDescriptor<WorkoutSet>())) ?? 0,
+                  (try? context.fetchCount(FetchDescriptor<Exercise>())) ?? 0)
+    }
+}

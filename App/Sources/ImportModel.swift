@@ -1,0 +1,65 @@
+import Foundation
+import SwiftData
+import GymCore
+import GymStore
+
+/// Loads FitBod history off the main thread, saving in batches so progress can be shown.
+@ModelActor
+actor HistoryImporter {
+    func importFitBod(text: String, progress: @escaping @Sendable (Double) -> Void) throws -> GymStore.LoadResult {
+        let rows = try FitBod.parse(text)
+        return try GymStore(modelContext).importFitBod(rows, progress: progress)
+    }
+}
+
+@MainActor @Observable
+final class ImportModel {
+    var progress: Double?
+    var status: String?
+    var issues: [String] = []
+
+    func importFitBod(from url: URL, container: ModelContainer) async {
+        progress = 0
+        status = "Reading the file…"
+        issues = []
+        do {
+            let text = try Self.read(url)
+            status = "Importing your history…"
+            let result = try await HistoryImporter(modelContainer: container).importFitBod(text: text) { [weak self] p in
+                Task { @MainActor in self?.progress = p }
+            }
+            status = "FitBod history: \(result.workoutsAdded) workouts and \(result.setsAdded) sets added, "
+                + "\(result.setsUpdated) sets corrected, \(result.setsUnchanged) already here."
+        } catch {
+            status = "Import failed: \(error.localizedDescription)"
+        }
+        progress = nil
+    }
+
+    func importLibrary(from url: URL, context: ModelContext) {
+        issues = []
+        do {
+            let text = try Self.read(url)
+            let store = GymStore(context)
+            let result = LibraryCSV.parse(text, into: try store.library())
+            try store.upsert(library: result.library)
+            status = "Exercise library: \(result.added.count) added, \(result.updated.count) updated, \(result.merged.count) merged."
+            issues = result.merged.map { "Merged \($0)" } + result.issues.map(\.description)
+        } catch {
+            status = "Import failed: \(error.localizedDescription)"
+        }
+    }
+
+    /// Reads a picked file, downloading it first if it lives in a file provider such as OneDrive.
+    static func read(_ url: URL) throws -> String {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        var result: Result<String, Error> = .failure(CocoaError(.fileReadUnknown))
+        var coordinationError: NSError?
+        NSFileCoordinator().coordinate(readingItemAt: url, options: [], error: &coordinationError) { readURL in
+            result = Result { try String(contentsOf: readURL, encoding: .utf8) }
+        }
+        if let coordinationError { throw coordinationError }
+        return try result.get()
+    }
+}
