@@ -128,11 +128,12 @@ struct NumberField: View {
     @State private var shown = ""
 
     var body: some View {
-        LabeledContent(label) {
+        HStack {
+            Text(label)
+            // Fills the rest of the row, so a tap anywhere after the label brings up the keyboard.
             TextField("–", text: $text)
                 .keyboardType(digits == 0 ? .numberPad : .decimalPad)
                 .multilineTextAlignment(.trailing)
-                .frame(maxWidth: 140)
         }
         .onAppear { shown = value.map(Self.format(digits)) ?? ""; text = shown }
         .onChange(of: text) { _, new in
