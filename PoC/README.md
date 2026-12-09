@@ -27,6 +27,10 @@ Round 2:
 | 3 | **Pass.** `relateWorkoutEffortSample` alone (no separate save) works on the Watch-recorded workout; re-relating replaces it (5 then 7 showed as 7 Hard in Fitness). |
 | 6 | **Pass.** 13 readings in 67 s: median gap 5 s, max 8 s (about 12/min), so a 1 to 3 minute set window gets 12 to 36 readings. The test sets were seconds apart, hence 3 of 4 under 3 readings. |
 
+| 4 | **Pass.** Five Lock Screen Log Set taps while locked wrote five sets to the app-group SwiftData store via a LiveActivityIntent; no extras. |
+| 5 | **Pass with lag.** CloudKit sync works both ways. iPhone to Watch arrived only after the Watch app reopened (the Watch fetches on push or launch), so live workout data must go over the mirrored session, as planned; CloudKit is for history. Offline conflict test not run. |
+| 1 (update) | Writes kept working about 11 hours later after relaunches with no re-pick. Days-later and ChatGPT visibility still pending. |
+
 ## Build
 
 ```sh
