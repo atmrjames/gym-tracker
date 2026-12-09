@@ -14,15 +14,16 @@ enum LiveWorkout {
         let id = workout.uid.uuidString
         let existing = Activity<GymActivityAttributes>.activities.first { $0.attributes.workoutID == id }
         guard workout.status == .active else {
-            if let existing { Task { await existing.end(nil, dismissalPolicy: .immediate) } }
+            if let existing { end(existing.id) }
             return
         }
         let content = ActivityContent(state: state(workout), staleDate: nil)
         if let existing {
-            Task { await existing.update(content) }
+            let activityID = existing.id
+            Task { await updateActivity(activityID, content) }
         } else {
             // One workout at a time: close any left over from a workout that ended while the app wasn't running.
-            for old in Activity<GymActivityAttributes>.activities { Task { await old.end(nil, dismissalPolicy: .immediate) } }
+            for old in Activity<GymActivityAttributes>.activities { end(old.id) }
             let attributes = GymActivityAttributes(workoutID: id, workoutName: workout.title, startedAt: workout.startedAt ?? .now)
             _ = try? Activity.request(attributes: attributes, content: content)
         }
@@ -32,7 +33,26 @@ enum LiveWorkout {
     static func resume(_ context: ModelContext) {
         let active = try? context.fetch(FetchDescriptor<Workout>(predicate: #Predicate { $0.statusRaw == "active" })).first
         if let active { update(active) } else {
-            for old in Activity<GymActivityAttributes>.activities { Task { await old.end(nil, dismissalPolicy: .immediate) } }
+            for old in Activity<GymActivityAttributes>.activities { end(old.id) }
+        }
+    }
+
+    /// Activity isn't Sendable, so it can't be captured by a task or passed out of the main actor. These look the
+    /// activity up by ID off the main actor and act on it there.
+    private static func end(_ activityID: String) {
+        Task { await endActivity(activityID) }
+    }
+
+    private nonisolated static func endActivity(_ activityID: String) async {
+        if let a = Activity<GymActivityAttributes>.activities.first(where: { $0.id == activityID }) {
+            await a.end(nil, dismissalPolicy: .immediate)
+        }
+    }
+
+    private nonisolated static func updateActivity(_ activityID: String,
+                                                   _ content: ActivityContent<GymActivityAttributes.ContentState>) async {
+        if let a = Activity<GymActivityAttributes>.activities.first(where: { $0.id == activityID }) {
+            await a.update(content)
         }
     }
 
