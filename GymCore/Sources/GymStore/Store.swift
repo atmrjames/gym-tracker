@@ -1,0 +1,228 @@
+#if canImport(SwiftData)
+import Foundation
+import SwiftData
+import GymCore
+
+/// Loads and reads the store through GymCore's value types, so the rules stay in tested, platform-free code.
+/// Every write is an upsert keyed by stable IDs: running an import twice changes nothing the second time.
+@MainActor
+public struct GymStore {
+    public let context: ModelContext
+
+    public init(_ context: ModelContext) { self.context = context }
+
+    public struct LoadResult: Equatable, Sendable {
+        public var workoutsAdded = 0
+        public var workoutsUpdated = 0
+        public var setsAdded = 0
+        public var setsUpdated = 0
+        public var setsUnchanged = 0
+    }
+
+    // MARK: Gym
+
+    /// The one gym with its real equipment (spec round 2). Existing equipment is left as the user edited it.
+    @discardableResult
+    public func seedGym(name: String = "My gym") throws -> Gym {
+        let gym = try context.fetch(FetchDescriptor<Gym>()).first ?? { let g = Gym(name: name); context.insert(g); return g }()
+        let have = Set((gym.equipment ?? []).map(\.name))
+        for e in Equipment.gym where !have.contains(e.name) {
+            let item = GymEquipment(name: e.name, kind: e.perSide ? "fixed weights" : "selectorised stack",
+                                    availableKg: e.availableKg, perSide: e.perSide)
+            if e == .kettlebells { item.kind = "fixed weights" }
+            item.gym = gym
+            context.insert(item)
+        }
+        try context.save()
+        return gym
+    }
+
+    // MARK: Library
+
+    /// Upserts every exercise by name (or alias), keeping user-only fields the library doesn't carry.
+    public func upsert(library: ExerciseLibrary) throws {
+        let existing = try context.fetch(FetchDescriptor<Exercise>())
+        var byKey: [String: Exercise] = [:]
+        for e in existing { for n in [e.name] + e.aliases { byKey[Self.key(n)] = byKey[Self.key(n)] ?? e } }
+        for ref in library.exercises {
+            let model = ([ref.name] + ref.aliases).lazy.compactMap { byKey[Self.key($0)] }.first ?? {
+                let m = Exercise(name: ref.name); context.insert(m); return m
+            }()
+            model.name = ref.name
+            model.aliases = ref.aliases
+            model.equipmentName = ref.equipmentName
+            model.measurementRaw = ref.measurement.rawValue
+            model.weightModeRaw = ref.weightMode?.rawValue
+            model.needsConfirmation = ref.needsConfirmation
+            model.primaryMuscles = ref.primaryMuscles.map(\.rawValue)
+            model.secondaryMuscles = ref.secondaryMuscles.map(\.rawValue)
+            model.tertiaryMuscles = ref.tertiaryMuscles.map(\.rawValue)
+            model.preferenceRaw = ref.preference?.rawValue
+            model.defaultRestS = ref.defaultRestS
+            model.precautions = ref.precautions
+            model.notes = ref.notes
+            model.link = ref.link
+            for n in [ref.name] + ref.aliases { byKey[Self.key(n)] = model }
+        }
+        try context.save()
+    }
+
+    public func library() throws -> ExerciseLibrary {
+        ExerciseLibrary(try context.fetch(FetchDescriptor<Exercise>(sortBy: [SortDescriptor(\.name)])).map { m in
+            var r = ExerciseRef(name: m.name, aliases: m.aliases,
+                                equipment: Equipment.gym.first { $0.name == m.equipmentName },
+                                measurement: GymCore.Measurement(rawValue: m.measurementRaw) ?? .repsWeight,
+                                weightMode: m.weightModeRaw.flatMap(WeightMode.init), needsConfirmation: m.needsConfirmation)
+            r.equipmentName = m.equipmentName
+            r.primaryMuscles = m.primaryMuscles.compactMap(Muscle.init(rawValue:))
+            r.secondaryMuscles = m.secondaryMuscles.compactMap(Muscle.init(rawValue:))
+            r.tertiaryMuscles = m.tertiaryMuscles.compactMap(Muscle.init(rawValue:))
+            r.preference = m.preferenceRaw.flatMap(ExercisePreference.init)
+            r.defaultRestS = m.defaultRestS
+            r.precautions = m.precautions
+            r.notes = m.notes
+            r.link = m.link
+            return r
+        })
+    }
+
+    // MARK: Workouts
+
+    /// Upserts workouts by uid and sets by uid. Sets the record doesn't mention are left alone (never deleted here).
+    @discardableResult
+    public func upsert(_ records: [WorkoutRecord]) throws -> LoadResult {
+        var result = LoadResult()
+        var workouts: [UUID: Workout] = [:]
+        for w in try context.fetch(FetchDescriptor<Workout>()) { workouts[w.uid] = w }
+        var sets: [UUID: WorkoutSet] = [:]
+        for s in try context.fetch(FetchDescriptor<WorkoutSet>()) { sets[s.uid] = s }
+        var exercises: [String: Exercise] = [:]
+        for e in try context.fetch(FetchDescriptor<Exercise>()) { for n in [e.name] + e.aliases { exercises[Self.key(n)] = exercises[Self.key(n)] ?? e } }
+
+        for record in records {
+            let workout: Workout
+            if let w = workouts[record.id] { workout = w; result.workoutsUpdated += 1 } else {
+                workout = Workout(uid: record.id, name: record.name)
+                context.insert(workout)
+                workouts[record.id] = workout
+                result.workoutsAdded += 1
+            }
+            workout.name = record.name
+            workout.planID = record.planID
+            workout.statusRaw = record.status.rawValue
+            workout.sourceRaw = record.source.rawValue
+            workout.plannedFor = record.plannedFor
+            workout.startedAt = record.startedAt
+            workout.estimatedMinutes = record.estimatedMinutes
+            workout.legacyDate = record.legacyDate
+
+            let blocks = workout.orderedBlocks
+            for (bi, b) in record.blocks.enumerated() {
+                let block = blocks.first { $0.order == bi } ?? {
+                    let nb = WorkoutBlock(order: bi); context.insert(nb); nb.workout = workout; return nb
+                }()
+                block.kindRaw = b.kind.rawValue
+                block.rounds = b.rounds
+                block.linkedToOrder = b.linkedTo
+                let entries = block.orderedExercises
+                for (ei, e) in b.exercises.enumerated() {
+                    let we = entries.first { $0.order == ei } ?? {
+                        let n = WorkoutExercise(order: ei, exerciseName: e.exercise); context.insert(n); n.block = block; return n
+                    }()
+                    we.exerciseName = e.exercise
+                    we.exercise = exercises[Self.key(e.exercise)]
+                    we.weightModeRaw = e.weightMode?.rawValue
+                    we.sideModeRaw = e.sideMode?.rawValue
+                    we.cue = e.cue
+                    we.progression = e.progression
+                    for (si, s) in e.sets.enumerated() {
+                        if let existing = sets[s.id] {
+                            if Self.apply(s, order: si, to: existing) { result.setsUpdated += 1 } else { result.setsUnchanged += 1 }
+                            if existing.workoutExercise !== we { existing.workoutExercise = we }
+                        } else {
+                            let n = WorkoutSet(uid: s.id, order: si)
+                            context.insert(n)
+                            _ = Self.apply(s, order: si, to: n)
+                            n.workoutExercise = we
+                            sets[s.id] = n
+                            result.setsAdded += 1
+                        }
+                    }
+                }
+            }
+        }
+        try context.save()
+        return result
+    }
+
+    /// FitBod history into the store: library seeded from it first (existing entries keep their edits), then workouts.
+    @discardableResult
+    public func importFitBod(_ rows: [FitBodRow]) throws -> LoadResult {
+        var library = try library()
+        for e in ExerciseLibrary.seed(fromFitBod: rows).exercises where library.match(e.name) == nil { library.add(e) }
+        try upsert(library: library)
+        return try upsert(WorkoutRecord.fromFitBod(rows, library: library))
+    }
+
+    /// Workouts back as records, oldest first, for exports and the legacy WorkoutExport.csv.
+    public func records(source: WorkoutSource? = nil) throws -> [WorkoutRecord] {
+        try context.fetch(FetchDescriptor<Workout>())
+            .filter { source == nil || $0.sourceRaw == source!.rawValue }
+            .sorted { ($0.startedAt ?? .distantFuture, $0.legacyDate ?? "") < ($1.startedAt ?? .distantFuture, $1.legacyDate ?? "") }
+            .map(Self.record)
+    }
+
+    static func record(_ w: Workout) -> WorkoutRecord {
+        WorkoutRecord(id: w.uid, planID: w.planID, name: w.name, status: WorkoutStatus(rawValue: w.statusRaw) ?? .completed,
+                      source: WorkoutSource(rawValue: w.sourceRaw) ?? .app, plannedFor: w.plannedFor, startedAt: w.startedAt,
+                      estimatedMinutes: w.estimatedMinutes, legacyDate: w.legacyDate,
+                      blocks: w.orderedBlocks.map { b in
+            BlockRecord(kind: BlockType(rawValue: b.kindRaw) ?? .single, rounds: b.rounds, linkedTo: b.linkedToOrder,
+                        exercises: b.orderedExercises.map { e in
+                ExerciseEntry(exercise: e.exerciseName, weightMode: e.weightModeRaw.flatMap(WeightMode.init),
+                              sideMode: e.sideModeRaw.flatMap(SideMode.init), cue: e.cue, progression: e.progression,
+                              sets: e.orderedSets.map { s in
+                    SetRecord(id: s.uid, roundNo: s.roundNo, kind: SetType(rawValue: s.kindRaw) ?? .working,
+                              targetReps: s.targetRepsMin.map { RepRange(min: $0, max: s.targetRepsMax ?? $0) },
+                              targetWeightKg: s.targetWeightKg, targetDurationS: s.targetDurationS, targetRIR: s.targetRIR,
+                              restS: s.restS, status: SetStatus(rawValue: s.statusRaw) ?? .planned, reps: s.reps,
+                              weightKg: s.weightKg, durationS: s.durationS, distanceM: s.distanceM, note: s.note,
+                              legacyMultiplier: s.legacyMultiplier, legacyIncline: s.legacyIncline,
+                              legacyResistance: s.legacyResistance)
+                })
+            })
+        })
+    }
+
+    /// Copies a record's values onto a stored set; true if anything changed.
+    static func apply(_ s: SetRecord, order: Int, to m: WorkoutSet) -> Bool {
+        var changed = false
+        func update<T: Equatable>(_ path: ReferenceWritableKeyPath<WorkoutSet, T>, _ value: T) {
+            if m[keyPath: path] != value { m[keyPath: path] = value; changed = true }
+        }
+        update(\.order, order)
+        update(\.roundNo, s.roundNo)
+        update(\.kindRaw, s.kind.rawValue)
+        update(\.statusRaw, s.status.rawValue)
+        update(\.targetRepsMin, s.targetReps?.min)
+        update(\.targetRepsMax, s.targetReps?.max)
+        update(\.targetWeightKg, s.targetWeightKg)
+        update(\.targetDurationS, s.targetDurationS)
+        update(\.targetRIR, s.targetRIR)
+        update(\.restS, s.restS)
+        update(\.reps, s.reps)
+        update(\.weightKg, s.weightKg)
+        update(\.durationS, s.durationS)
+        update(\.distanceM, s.distanceM)
+        update(\.note, s.note)
+        update(\.legacyMultiplier, s.legacyMultiplier)
+        update(\.legacyIncline, s.legacyIncline)
+        update(\.legacyResistance, s.legacyResistance)
+        return changed
+    }
+
+    static func key(_ name: String) -> String {
+        name.lowercased().split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
+    }
+}
+#endif

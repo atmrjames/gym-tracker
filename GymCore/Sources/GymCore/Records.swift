@@ -27,6 +27,17 @@ public struct SetRecord: Equatable, Sendable {
     public var legacyMultiplier: Double?
     public var legacyIncline: Double?
     public var legacyResistance: Double?
+
+    public init(id: UUID, roundNo: Int, kind: SetType, targetReps: RepRange? = nil, targetWeightKg: Double? = nil,
+                targetDurationS: Double? = nil, targetRIR: Int? = nil, restS: Int? = nil, status: SetStatus, reps: Int? = nil,
+                weightKg: Double? = nil, durationS: Double? = nil, distanceM: Double? = nil, note: String? = nil,
+                legacyMultiplier: Double? = nil, legacyIncline: Double? = nil, legacyResistance: Double? = nil) {
+        self.id = id; self.roundNo = roundNo; self.kind = kind; self.targetReps = targetReps
+        self.targetWeightKg = targetWeightKg; self.targetDurationS = targetDurationS; self.targetRIR = targetRIR
+        self.restS = restS; self.status = status; self.reps = reps; self.weightKg = weightKg; self.durationS = durationS
+        self.distanceM = distanceM; self.note = note; self.legacyMultiplier = legacyMultiplier
+        self.legacyIncline = legacyIncline; self.legacyResistance = legacyResistance
+    }
 }
 
 public struct ExerciseEntry: Equatable, Sendable {
@@ -36,6 +47,12 @@ public struct ExerciseEntry: Equatable, Sendable {
     public var cue: String?
     public var progression: String?
     public var sets: [SetRecord]
+
+    public init(exercise: String, weightMode: WeightMode? = nil, sideMode: SideMode? = nil, cue: String? = nil,
+                progression: String? = nil, sets: [SetRecord]) {
+        self.exercise = exercise; self.weightMode = weightMode; self.sideMode = sideMode; self.cue = cue
+        self.progression = progression; self.sets = sets
+    }
 }
 
 public struct BlockRecord: Equatable, Sendable {
@@ -44,6 +61,10 @@ public struct BlockRecord: Equatable, Sendable {
     /// Index of the block this ramp-only block belongs to (shown together; one exercise in history).
     public var linkedTo: Int?
     public var exercises: [ExerciseEntry]
+
+    public init(kind: BlockType, rounds: Int, linkedTo: Int? = nil, exercises: [ExerciseEntry]) {
+        self.kind = kind; self.rounds = rounds; self.linkedTo = linkedTo; self.exercises = exercises
+    }
 }
 
 public struct WorkoutRecord: Equatable, Sendable {
@@ -58,6 +79,14 @@ public struct WorkoutRecord: Equatable, Sendable {
     /// FitBod's session timestamp exactly as written, for identity and the legacy export.
     public var legacyDate: String?
     public var blocks: [BlockRecord]
+
+    public init(id: UUID, planID: String? = nil, name: String, status: WorkoutStatus, source: WorkoutSource,
+                plannedFor: String? = nil, startedAt: Date? = nil, estimatedMinutes: Int? = nil, legacyDate: String? = nil,
+                blocks: [BlockRecord]) {
+        self.id = id; self.planID = planID; self.name = name; self.status = status; self.source = source
+        self.plannedFor = plannedFor; self.startedAt = startedAt; self.estimatedMinutes = estimatedMinutes
+        self.legacyDate = legacyDate; self.blocks = blocks
+    }
 
     public var allSets: [SetRecord] { blocks.flatMap { $0.exercises.flatMap(\.sets) } }
 }
