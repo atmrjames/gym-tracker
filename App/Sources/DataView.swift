@@ -8,7 +8,8 @@ struct DataView: View {
     @Environment(\.modelContext) private var context
     @Query(sort: \GymEquipment.name) private var equipment: [GymEquipment]
     @State private var model = ImportModel()
-    @State private var picking: Picking?
+    @State private var picking: Picking = .fitbod
+    @State private var showPicker = false
     @State private var counts = (workouts: 0, sets: 0, exercises: 0)
 
     enum Picking: Identifiable { case fitbod, library; var id: Self { self } }
@@ -22,8 +23,8 @@ struct DataView: View {
                     LabeledContent("Exercises", value: "\(counts.exercises)")
                 }
                 Section {
-                    Button("Import FitBod history (WorkoutExport.csv)") { picking = .fitbod }
-                    Button("Import exercise library (GymApp_Library_v1.csv)") { picking = .library }
+                    Button("Import FitBod history (WorkoutExport.csv)") { picking = .fitbod; showPicker = true }
+                    Button("Import exercise library (GymApp_Library_v1.csv)") { picking = .library; showPicker = true }
                     if let progress = model.progress { ProgressView(value: progress) }
                     if let status = model.status { Text(status).font(.callout) }
                     ForEach(model.issues, id: \.self) { Text($0).font(.caption).foregroundStyle(.secondary) }
@@ -42,10 +43,9 @@ struct DataView: View {
             }
             .navigationTitle("Data")
             .task { refreshCounts() }
-            .fileImporter(isPresented: Binding(get: { picking != nil }, set: { if !$0 { picking = nil } }),
-                          allowedContentTypes: [.commaSeparatedText, .plainText, .text]) { result in
+            // The picker's binding is cleared before this runs, so the button's choice is kept in `picking`.
+            .fileImporter(isPresented: $showPicker, allowedContentTypes: [.commaSeparatedText, .plainText, .text]) { result in
                 let kind = picking
-                picking = nil
                 guard case .success(let url) = result else { return }
                 Task {
                     if kind == .fitbod {
