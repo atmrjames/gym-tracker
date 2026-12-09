@@ -33,9 +33,7 @@ public struct GymStore {
         let gym = try context.fetch(FetchDescriptor<Gym>()).first ?? { let g = Gym(name: name); context.insert(g); return g }()
         let have = Set((gym.equipment ?? []).map(\.name))
         for e in Equipment.gym where !have.contains(e.name) {
-            let item = GymEquipment(name: e.name, kind: e.perSide ? "fixed weights" : "selectorised stack",
-                                    availableKg: e.availableKg, perSide: e.perSide)
-            if e == .kettlebells { item.kind = "fixed weights" }
+            let item = GymEquipment(name: e.name, kind: e.kind.rawValue, availableKg: e.availableKg, perSide: e.perSide)
             item.gym = gym
             context.insert(item)
         }
@@ -47,7 +45,10 @@ public struct GymStore {
 
     /// Upserts every exercise by name (or alias), keeping user-only fields the library doesn't carry.
     public func upsert(library: ExerciseLibrary) throws {
+        try seedGym()   // so exercises can link to the gym's equipment
         let existing = try context.fetch(FetchDescriptor<Exercise>())
+        var equipment: [String: GymEquipment] = [:]
+        for item in try context.fetch(FetchDescriptor<GymEquipment>()) { equipment[Self.key(item.name)] = item }
         var byKey: [String: Exercise] = [:]
         for e in existing { for n in [e.name] + e.aliases { byKey[Self.key(n)] = byKey[Self.key(n)] ?? e } }
         for ref in library.exercises {
@@ -64,7 +65,8 @@ public struct GymStore {
             }
             model.name = ref.name
             model.aliases = ref.aliases
-            model.equipmentName = ref.equipmentName
+            model.equipmentNames = ref.equipmentNames
+            model.equipment = ref.equipmentNames.compactMap { equipment[Self.key($0)] }
             model.measurementRaw = ref.measurement.rawValue
             model.weightModeRaw = ref.weightMode?.rawValue
             model.sideModeRaw = ref.sideMode?.rawValue
@@ -85,10 +87,10 @@ public struct GymStore {
     public func library() throws -> ExerciseLibrary {
         ExerciseLibrary(try context.fetch(FetchDescriptor<Exercise>(sortBy: [SortDescriptor(\.name)])).map { m in
             var r = ExerciseRef(name: m.name, aliases: m.aliases,
-                                equipment: Equipment.gym.first { $0.name == m.equipmentName },
+                                equipment: m.equipmentNames.compactMap(Equipment.named).first { !$0.availableKg.isEmpty },
                                 measurement: GymCore.Measurement(rawValue: m.measurementRaw) ?? .repsWeight,
                                 weightMode: m.weightModeRaw.flatMap(WeightMode.init), needsConfirmation: m.needsConfirmation)
-            r.equipmentName = m.equipmentName
+            r.equipmentNames = m.equipmentNames
             r.sideMode = m.sideModeRaw.flatMap(SideMode.init)
             r.primaryMuscles = m.primaryMuscles.compactMap(Muscle.init(rawValue:))
             r.secondaryMuscles = m.secondaryMuscles.compactMap(Muscle.init(rawValue:))

@@ -24,7 +24,7 @@ public enum LibraryCSV {
             return a != b ? a > b : $0.name < $1.name
         }
         let body = sorted.map { e -> [String] in
-            ["\(formatVersion)", e.name, e.aliases.joined(separator: "; "), e.equipmentName ?? "", e.measurement.rawValue,
+            ["\(formatVersion)", e.name, e.aliases.joined(separator: "; "), e.equipmentNames.joined(separator: "; "), e.measurement.rawValue,
              e.weightMode?.rawValue ?? "", e.sideMode?.rawValue ?? "", list(e.primaryMuscles), list(e.secondaryMuscles), list(e.tertiaryMuscles),
              e.preference?.rawValue ?? "", e.defaultRestS.map(String.init) ?? "", e.precautions ?? "", e.notes ?? "",
              e.link ?? "", usage[e.name].map { "\($0.sets)" } ?? "0", usage[e.name]?.last ?? ""]
@@ -113,13 +113,15 @@ public enum LibraryCSV {
                 }
             }
             for name in absorbed { library.remove(named: name) }
-            let equipment = v("Equipment")
-            if !equipment.isEmpty {
-                e.equipmentName = equipment
-                e.equipment = Equipment.gym.first { ExerciseLibrary.key($0.name) == ExerciseLibrary.key(equipment) }
-                if e.equipment == nil && !Equipment.otherKinds.contains(where: { ExerciseLibrary.key($0) == ExerciseLibrary.key(equipment) }) {
-                    warn(line, "\(name): equipment '\(equipment)' isn't one of your gym's; kept as written.")
+            let equipment = v("Equipment").split(separator: ";").map { $0.trimmingCharacters(in: .whitespaces) }
+                .filter { !$0.isEmpty && !["bodyweight", "none"].contains($0.lowercased()) }
+            if !v("Equipment").isEmpty {
+                e.equipmentNames = equipment.map { Equipment.named($0)?.name ?? $0 }
+                for item in equipment where Equipment.named(item) == nil {
+                    warn(line, "\(name): equipment '\(item)' isn't in your gym; kept as written.")
                 }
+                // The piece that carries the load is the one checked against plan weights.
+                e.equipment = equipment.compactMap(Equipment.named).first { !$0.availableKg.isEmpty }
             }
             if let measurement { e.measurement = measurement }
             if let weightMode { e.weightMode = weightMode; e.needsConfirmation = false }

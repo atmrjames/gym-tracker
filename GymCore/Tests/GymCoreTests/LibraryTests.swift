@@ -24,9 +24,9 @@ import Testing
         let filled = """
         ```csv
         FormatVersion,Exercise,Aliases,Equipment,Measurement,WeightMode,PrimaryMuscles,SecondaryMuscles,TertiaryMuscles,Preference,DefaultRestS,Precautions,Notes,Link,TimesLogged,LastLogged
-        1,Lat Pulldown,Wide Grip Lat Pulldown,Selectorised stack,repsWeight,stack,Lats,Biceps; Rear delts; upper back,Forearms,preferred,120,"Don't pull behind the neck, shoulder",,,3,2026-11-30
+        1,Lat Pulldown,Wide Grip Lat Pulldown,High pulley,repsWeight,stack,Lats,Biceps; Rear delts; upper back,Forearms,preferred,120,"Don't pull behind the neck, shoulder",,,3,2026-11-30
         1,Upright Bike,,,,,,,,occasional,,,,,40,2026-12-01
-        1,Hip Thrust Machine,,Selectorised stack,repsWeight,stack,Glutes,Hamstrings,,,,,,,0,
+        1,Hip Thrust Machine,,Low pulley,repsWeight,stack,Glutes,Hamstrings,,,,,,,0,
         ```
         """
         let result = LibraryCSV.parse(filled, into: base)
@@ -39,7 +39,7 @@ import Testing
         #expect(lat.secondaryMuscles == [.biceps, .rearDelts, .upperBack])
         #expect(lat.preference == .preferred && lat.defaultRestS == 120 && !lat.needsConfirmation)
         #expect(lat.precautions == "Don't pull behind the neck, shoulder")
-        #expect(lat.equipment == .stack)
+        #expect(lat.equipment?.name == "High pulley" && lat.equipmentNames == ["High pulley"])
         // Matched by alias; blank cells leave the bike's fields alone.
         let bike = try #require(result.library.match("Cycling - Stationary"))
         #expect(bike.preference == .occasional && bike.measurement == .durationDistance)
@@ -95,7 +95,7 @@ import Testing
     }
 
     @Test func roundTripsThroughWriteAndParse() throws {
-        var e = ExerciseRef(name: "Seated Row", equipment: .stack, weightMode: .stack)
+        var e = ExerciseRef(name: "Seated Row", equipment: Equipment.named("mid PULLEY"), weightMode: .stack)
         e.primaryMuscles = [.upperBack, .lats]
         e.secondaryMuscles = [.biceps]
         e.preference = .avoid
@@ -105,6 +105,21 @@ import Testing
         let back = LibraryCSV.parse(LibraryCSV.write(lib), into: ExerciseLibrary())
         #expect(back.errors.isEmpty)
         #expect(back.library.exercises == [e])
+    }
+
+    @Test func exerciseCanUseSeveralPiecesOfEquipment() throws {
+        let text = """
+        FormatVersion,Exercise,Equipment,PrimaryMuscles
+        1,Dumbbell Bench Press,Adjustable bench; Dumbbells,Chest
+        1,Push Up,Bodyweight,Chest
+        1,Barbell Bench Press,Barbell; Bench rack,Chest
+        """
+        let result = LibraryCSV.parse(text, into: ExerciseLibrary())
+        let db = try #require(result.library.match("Dumbbell Bench Press"))
+        #expect(db.equipmentNames == ["Adjustable bench", "Dumbbells"] && db.equipment == .dumbbells)
+        #expect(result.library.match("Push Up")?.equipmentNames == [])
+        #expect(result.issues.filter { $0.message.contains("isn't in your gym") }.count == 2)
+        #expect(Muscle(text: "rotator cuff") == .rotatorCuff)
     }
 
     @Test func musclesAcceptDisplayAndRawNames() {

@@ -103,12 +103,29 @@ func legacyRows(_ store: GymStore, sessionOrder: [String]) throws -> [FitBodRow]
         #expect(try legacyRows(store, sessionOrder: FitBod.sessions(rows).map(\.date)) == rows)
     }
 
+    @Test func exercisesLinkToTheGymsEquipmentBothWays() throws {
+        let (_, store) = try makeStore()
+        let text = """
+        FormatVersion,Exercise,Equipment,PrimaryMuscles
+        1,Dumbbell Bench Press,Adjustable bench; Dumbbells,Chest
+        1,Lat Pulldown,High pulley,Lats
+        1,Cable Tricep Pushdown,High pulley,Triceps
+        """
+        try store.upsert(library: LibraryCSV.parse(text, into: ExerciseLibrary()).library)
+        let equipment = try store.context.fetch(FetchDescriptor<GymEquipment>())
+        let pulley = try #require(equipment.first { $0.name == "High pulley" })
+        #expect(Set((pulley.exercises ?? []).map(\.name)) == ["Lat Pulldown", "Cable Tricep Pushdown"])
+        let bench = try #require(try store.context.fetch(FetchDescriptor<Exercise>()).first { $0.name == "Dumbbell Bench Press" })
+        #expect(Set((bench.equipment ?? []).map(\.name)) == ["Adjustable bench", "Dumbbells"])
+        #expect(try store.library().match("Dumbbell Bench Press")?.equipment == .dumbbells)
+    }
+
     @Test func gymSeedIsIdempotent() throws {
         let (_, store) = try makeStore()
         try store.seedGym()
         let gym = try store.seedGym()
         #expect(try count(Gym.self, store) == 1)
-        #expect(gym.equipment?.count == 3)
+        #expect(gym.equipment?.count == Equipment.gym.count)
         #expect(gym.equipment?.first { $0.name == "Dumbbells" }?.availableKg.last == 15)
     }
 

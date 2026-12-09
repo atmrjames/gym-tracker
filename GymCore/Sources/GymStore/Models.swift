@@ -27,6 +27,9 @@ import GymCore
     public var perSide: Bool = false
     public var notes: String?
     public var gym: Gym?
+    /// Exercises done on this piece (many to many: a cable station serves many exercises, and an exercise
+    /// such as Dumbbell Bench Press uses dumbbells and the bench).
+    @Relationship(inverse: \Exercise.equipment) public var exercises: [Exercise]? = []
 
     public init(name: String, kind: String, availableKg: [Double], perSide: Bool) {
         self.name = name; self.kind = kind; self.availableKg = availableKg; self.perSide = perSide
@@ -37,7 +40,9 @@ import GymCore
     public var uid: UUID = UUID()
     public var name: String = ""
     public var aliases: [String] = []
-    public var equipmentName: String?
+    /// Equipment names as written in the library, kept even for pieces this gym doesn't have.
+    public var equipmentNames: [String] = []
+    public var equipment: [GymEquipment]? = []
     public var measurementRaw: String = GymCore.Measurement.repsWeight.rawValue
     public var weightModeRaw: String?
     public var sideModeRaw: String?

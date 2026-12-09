@@ -1,13 +1,17 @@
 import Foundation
 
+public enum EquipmentKind: String, Sendable, CaseIterable { case weightStack, freeWeights, station, cardio, accessory }
+
 /// A piece of equipment and the loads it really offers (never snapped silently).
 public struct Equipment: Equatable, Sendable {
     public var name: String
+    public var kind: EquipmentKind
     public var availableKg: [Double]
     public var perSide: Bool
 
-    public init(name: String, availableKg: [Double], perSide: Bool) {
+    public init(name: String, kind: EquipmentKind = .accessory, availableKg: [Double] = [], perSide: Bool = false) {
         self.name = name
+        self.kind = kind
         self.availableKg = availableKg.sorted()
         self.perSide = perSide
     }
@@ -19,19 +23,39 @@ public struct Equipment: Equatable, Sendable {
         (availableKg.last { $0 < kg }, availableKg.first { $0 > kg })
     }
 
-    /// James's gym (spec round 2): selectorised stack, dumbbells per side, kettlebells.
-    public static let stack = Equipment(
-        name: "Selectorised stack",
-        availableKg: Array(stride(from: 5.0, through: 35, by: 5)) + Array(stride(from: 45.0, through: 125, by: 10))
-            + Array(stride(from: 140.0, through: 200, by: 15)),
-        perSide: false)
-    public static let dumbbells = Equipment(
-        name: "Dumbbells", availableKg: Array(stride(from: 1.0, through: 10, by: 1)) + [12.5, 15], perSide: true)
-    public static let kettlebells = Equipment(name: "Kettlebells", availableKg: [8], perSide: false)
+    /// Every pin-loaded station in James's gym has the same stack (Equipment Reference Guide).
+    public static let stackLoads: [Double] = Array(stride(from: 5.0, through: 35, by: 5))
+        + Array(stride(from: 45.0, through: 125, by: 10)) + Array(stride(from: 140.0, through: 200, by: 15))
+    /// Generic stack, for load checks when an exercise names no station.
+    public static let stack = Equipment(name: "Selectorised stack", kind: .weightStack, availableKg: stackLoads)
+    public static let dumbbells = Equipment(name: "Dumbbells", kind: .freeWeights,
+                                            availableKg: Array(stride(from: 1.0, through: 10, by: 1)) + [12.5, 15], perSide: true)
+    public static let kettlebells = Equipment(name: "Kettlebells", kind: .freeWeights, availableKg: [8])
 
-    public static let gym: [Equipment] = [.stack, .dumbbells, .kettlebells]
-    /// Names the library file may use for equipment with no load list.
-    public static let otherKinds = ["Bodyweight", "Cardio machine", "Bench", "Mat", "Band", "Pull-up bar", "Other"]
+    /// James's gym, one item per station, from his Equipment Reference Guide.
+    public static let gym: [Equipment] = [
+        Equipment(name: "Press station", kind: .weightStack, availableKg: stackLoads),
+        Equipment(name: "Leg extension and curl", kind: .weightStack, availableKg: stackLoads),
+        Equipment(name: "High pulley", kind: .weightStack, availableKg: stackLoads),
+        Equipment(name: "Mid pulley", kind: .weightStack, availableKg: stackLoads),
+        Equipment(name: "Low pulley", kind: .weightStack, availableKg: stackLoads),
+        Equipment(name: "Leg press machine", kind: .weightStack, availableKg: stackLoads),
+        .dumbbells, .kettlebells,
+        Equipment(name: "Adjustable bench", kind: .station),
+        Equipment(name: "Power tower", kind: .station),
+        Equipment(name: "Elliptical", kind: .cardio),
+        Equipment(name: "Upright bike", kind: .cardio),
+        Equipment(name: "Rowing machine", kind: .cardio),
+        Equipment(name: "Boxing bags", kind: .station),
+        Equipment(name: "Mat"), Equipment(name: "Resistance bands"), Equipment(name: "Stability ball"),
+        Equipment(name: "BOSU"), Equipment(name: "Medicine ball"), Equipment(name: "Step platform"),
+        Equipment(name: "Foam roller"),
+    ]
+
+    /// A gym item by name, ignoring case and spacing.
+    public static func named(_ name: String) -> Equipment? {
+        gym.first { ExerciseLibrary.key($0.name) == ExerciseLibrary.key(name) }
+    }
 }
 
 public struct ExerciseRef: Equatable, Sendable {
@@ -44,8 +68,8 @@ public struct ExerciseRef: Equatable, Sendable {
     public var sideMode: SideMode?
     /// Set when the weight mode was guessed from FitBod's multiplier and needs a once-only confirmation.
     public var needsConfirmation: Bool
-    /// Equipment name as written in the library file, kept even when it isn't one of the gym's known pieces.
-    public var equipmentName: String?
+    /// Every piece of equipment the exercise uses, as written in the library (e.g. Dumbbells; Adjustable bench).
+    public var equipmentNames: [String] = []
     public var primaryMuscles: [Muscle] = []
     public var secondaryMuscles: [Muscle] = []
     public var tertiaryMuscles: [Muscle] = []
@@ -60,7 +84,7 @@ public struct ExerciseRef: Equatable, Sendable {
         self.name = name
         self.aliases = aliases
         self.equipment = equipment
-        self.equipmentName = equipment?.name
+        self.equipmentNames = equipment.map { [$0.name] } ?? []
         self.measurement = measurement
         self.weightMode = weightMode
         self.needsConfirmation = needsConfirmation
@@ -74,7 +98,7 @@ public enum ExercisePreference: String, Sendable, CaseIterable { case preferred,
 
 /// Fixed muscle vocabulary, so filters and the recovery map later don't depend on free text.
 public enum Muscle: String, Sendable, CaseIterable {
-    case chest, frontDelts, sideDelts, rearDelts, lats, upperBack, traps, lowerBack, biceps, triceps, forearms,
+    case chest, frontDelts, sideDelts, rearDelts, rotatorCuff, lats, upperBack, traps, lowerBack, biceps, triceps, forearms,
          abs, obliques, hipFlexors, glutes, quads, hamstrings, adductors, abductors, calves
 
     public var displayName: String {
@@ -83,6 +107,7 @@ public enum Muscle: String, Sendable, CaseIterable {
         case .frontDelts: "Front delts"
         case .sideDelts: "Side delts"
         case .rearDelts: "Rear delts"
+        case .rotatorCuff: "Rotator cuff"
         case .lats: "Lats"
         case .upperBack: "Upper back"
         case .traps: "Traps"
