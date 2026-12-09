@@ -8,8 +8,14 @@ import GymCore
 @MainActor
 public struct GymStore {
     public let context: ModelContext
+    /// A ModelContext doesn't keep its container alive; holding it here stops the store crashing
+    /// when the caller only keeps the GymStore (e.g. `let (_, store) = ...`).
+    private let container: ModelContainer
 
-    public init(_ context: ModelContext) { self.context = context }
+    public init(_ context: ModelContext) {
+        self.context = context
+        self.container = context.container
+    }
 
     public struct LoadResult: Equatable, Sendable {
         public var workoutsAdded = 0
