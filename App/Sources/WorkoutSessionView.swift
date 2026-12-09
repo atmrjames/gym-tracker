@@ -145,7 +145,7 @@ struct SetRow: View {
     @State private var weight = ""
     @State private var seconds = ""
 
-    private var measurement: GymCore.Measurement { set.workoutExercise?.measurement ?? .repsWeight }
+    private var measurement: GymCore.Measurement { self.set.workoutExercise?.measurement ?? .repsWeight }
     private var showsWeight: Bool { measurement == .repsWeight || set.targetWeightKg != nil }
     private var timed: Bool { measurement == .duration || measurement == .durationDistance }
 
