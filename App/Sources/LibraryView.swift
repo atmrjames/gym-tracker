@@ -42,7 +42,9 @@ struct LibraryView: View {
                                     .background(.quaternary, in: .capsule)
                             }
                         }
-                        Text(Fmt.muscles(e.primaryMuscles)).font(.caption).foregroundStyle(.secondary)
+                        Text([Fmt.muscles(e.primaryMuscles), e.lastDone.map { "last " + $0.formatted(.dateTime.day().month().year()) } ?? ""]
+                                .filter { !$0.isEmpty }.joined(separator: " · "))
+                            .font(.caption).foregroundStyle(.secondary)
                     }
                 }
             }
@@ -113,17 +115,19 @@ struct ExerciseDetailView: View {
                     if progress.sessions.count > 10 && !showAll { Button("Show all") { showAll = true } }
                 }
             }
-            Section("Muscles") {
-                row("Primary", Fmt.muscles(exercise.primaryMuscles))
-                row("Secondary", Fmt.muscles(exercise.secondaryMuscles))
-                row("Tertiary", Fmt.muscles(exercise.tertiaryMuscles))
+            if !(exercise.primaryMuscles + exercise.secondaryMuscles + exercise.tertiaryMuscles).isEmpty {
+                Section("Muscles") {
+                    row("Primary", Fmt.muscles(exercise.primaryMuscles))
+                    row("Secondary", Fmt.muscles(exercise.secondaryMuscles))
+                    row("Tertiary", Fmt.muscles(exercise.tertiaryMuscles))
+                }
             }
             Section("Setup") {
                 row("Equipment", exercise.equipmentNames.joined(separator: ", "))
-                row("Measured as", exercise.measurementRaw)
-                row("Weight", exercise.weightModeRaw ?? "")
-                row("Sides", exercise.sideModeRaw ?? "")
-                row("Priority", exercise.preferenceRaw ?? "")
+                row("Measured as", Self.label(exercise.measurementRaw))
+                row("Weight", Self.label(exercise.weightModeRaw))
+                row("Sides", Self.label(exercise.sideModeRaw))
+                row("Priority", exercise.preferenceRaw?.capitalized ?? "")
                 row("Default rest", exercise.defaultRestS.map { Fmt.duration(Double($0)) } ?? "")
                 row("Also called", exercise.aliases.joined(separator: ", "))
             }
@@ -195,6 +199,27 @@ struct ExerciseDetailView: View {
         case .volume: "Reps × kg over working sets each session"
         case .bestReps: "Most reps in one working set each session"
         case .duration: "Minutes each session"
+        }
+    }
+
+    /// Friendly names for the stored measurement, weight and side modes.
+    static func label(_ raw: String?) -> String {
+        switch raw {
+        case nil: ""
+        case "repsWeight": "Reps × weight"
+        case "repsOnly": "Reps only"
+        case "duration": "Time"
+        case "durationDistance": "Time and distance"
+        case "stack": "Weight stack"
+        case "total": "Total weight"
+        case "perSide": "Per hand or side"
+        case "bodyweight": "Bodyweight"
+        case "bodyweightPlus": "Bodyweight plus added weight"
+        case "assisted": "Assisted"
+        case "bilateral": "Both sides together"
+        case "alternating": "Alternating"
+        case "eachSide": "Each side in turn"
+        case let other?: other
         }
     }
 
