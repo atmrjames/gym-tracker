@@ -38,7 +38,9 @@ enum HealthWorkout {
         do {
             let hk: HKWorkout
             if let existing = try await find(uid: w.uid) ?? overlappingStrengthWorkout(start: start, end: end) {
-                hk = existing   // already saved, or recorded by the Watch's Workout app: one Health workout per session
+                hk = existing   // already saved, or recorded by a Watch: one Health workout per session
+            } else if WatchLink.shared.recorded(w.uid) {
+                return          // the Watch saves it; it reaches the iPhone's Health a little later, so try again then
             } else {
                 let configuration = HKWorkoutConfiguration()
                 configuration.activityType = .functionalStrengthTraining
