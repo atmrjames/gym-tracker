@@ -1,0 +1,92 @@
+# Throwaway proofs of concept (spec section 13). Generate with: xcodegen generate
+name: GymPoC
+options:
+  bundleIdPrefix: com.atmrjames.gympoc
+  deploymentTarget:
+    iOS: "27.0"
+    watchOS: "27.0"
+settings:
+  base:
+    DEVELOPMENT_TEAM: ZAGZPD36YG
+    CODE_SIGN_STYLE: Automatic
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "0.1"
+    CURRENT_PROJECT_VERSION: "1"
+targets:
+  GymPoC:
+    type: application
+    platform: iOS
+    sources: [iOS, Shared, SharedPhone]
+    dependencies:
+      - target: GymPoCWidget
+        embed: true
+      - target: GymPoCWatch
+        embed: true
+        copy:
+          destination: productsDirectory
+          subpath: $(CONTENTS_FOLDER_PATH)/Watch
+    info:
+      path: iOS/Info.plist
+      properties:
+        CFBundleDisplayName: Gym PoC
+        UILaunchScreen: {}
+        UIBackgroundModes: [workout-processing, remote-notification]
+        NSSupportsLiveActivities: true
+        NSHealthShareUsageDescription: Reads workouts and heart rate to test effort score and HR density.
+        NSHealthUpdateUsageDescription: Saves workout effort scores.
+    entitlements:
+      path: iOS/GymPoC.entitlements
+      properties:
+        com.apple.developer.healthkit: true
+        com.apple.developer.healthkit.access: []
+        com.apple.security.application-groups: [group.com.atmrjames.gympoc]
+        com.apple.developer.icloud-container-identifiers: [iCloud.com.atmrjames.gympoc]
+        com.apple.developer.icloud-services: [CloudKit]
+        aps-environment: development
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.atmrjames.gympoc
+        TARGETED_DEVICE_FAMILY: "1"
+  GymPoCWatch:
+    type: application
+    platform: watchOS
+    sources: [Watch, Shared]
+    info:
+      path: Watch/Info.plist
+      properties:
+        CFBundleDisplayName: Gym PoC
+        WKApplication: true
+        WKCompanionAppBundleIdentifier: com.atmrjames.gympoc
+        WKBackgroundModes: [workout-processing]
+        NSHealthShareUsageDescription: Reads heart rate during the workout.
+        NSHealthUpdateUsageDescription: Saves the workout to Apple Health.
+    entitlements:
+      path: Watch/GymPoCWatch.entitlements
+      properties:
+        com.apple.developer.healthkit: true
+        com.apple.developer.healthkit.access: []
+        com.apple.developer.icloud-container-identifiers: [iCloud.com.atmrjames.gympoc]
+        com.apple.developer.icloud-services: [CloudKit]
+        aps-environment: development
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.atmrjames.gympoc.watchkitapp
+        SKIP_INSTALL: YES
+  GymPoCWidget:
+    type: app-extension
+    platform: iOS
+    sources: [Widget, Shared, SharedPhone]
+    info:
+      path: Widget/Info.plist
+      properties:
+        CFBundleDisplayName: Gym PoC
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    entitlements:
+      path: Widget/GymPoCWidget.entitlements
+      properties:
+        com.apple.security.application-groups: [group.com.atmrjames.gympoc]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.atmrjames.gympoc.widget
+        TARGETED_DEVICE_FAMILY: "1"
