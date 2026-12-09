@@ -8,6 +8,13 @@ enum AppConfig {
     static let cloudKitContainer = "iCloud.com.atmrjames.gymtracker"
 }
 
+/// The one store, shared by the app's views and the Live Activity's Log Set button.
+@MainActor
+enum AppStore {
+    static let result = Result { try GymSchema.container(cloudKitContainer: AppConfig.cloudKitContainer, appGroup: AppConfig.appGroup) }
+    static var container: ModelContainer? { try? result.get() }
+}
+
 /// Shows the rest-done notification even while the app is open.
 final class NotificationDelegate: NSObject, UNUserNotificationCenterDelegate {
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async
@@ -31,7 +38,7 @@ struct GymTrackerApp: App {
 
     init() {
         do {
-            container = try GymSchema.container(cloudKitContainer: AppConfig.cloudKitContainer, appGroup: AppConfig.appGroup)
+            container = try AppStore.result.get()
             startupError = nil
         } catch {
             container = nil
@@ -66,6 +73,7 @@ struct RootView: View {
         .task {
             _ = try? GymStore(context).seedGym()
             Exporter.shared.attach(context.container)
+            LiveWorkout.resume(context)
             await ActivityLog.shared.loadHealth()
             Exporter.shared.schedule()   // catch up on anything changed since the last export
         }
