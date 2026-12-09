@@ -143,6 +143,11 @@ public struct GymStore {
             workout.startedAt = record.startedAt
             workout.estimatedMinutes = record.estimatedMinutes
             workout.legacyDate = record.legacyDate
+            // Extras only a backup carries: filled in, never cleared (a FitBod re-import mustn't wipe notes).
+            if let v = record.endedAt { workout.endedAt = v }
+            if let v = record.sessionRPE { workout.sessionRPE = v }
+            if let v = record.notes { workout.notes = v }
+            if let v = record.healthKitWorkoutID { workout.healthKitWorkoutID = v }
 
             let blocks = workout.orderedBlocks
             for (bi, b) in record.blocks.enumerated() {
@@ -163,6 +168,9 @@ public struct GymStore {
                     we.sideModeRaw = e.sideMode?.rawValue
                     we.cue = e.cue
                     we.progression = e.progression
+                    if let v = e.effortRPE { we.effortRPE = v }
+                    if !e.feedbackTags.isEmpty { we.feedbackTags = e.feedbackTags }
+                    if let v = e.notes { we.notes = v }
                     for (si, s) in e.sets.enumerated() {
                         if let existing = sets[s.id] {
                             if Self.apply(s, order: si, to: existing) { result.setsUpdated += 1 } else { result.setsUnchanged += 1 }
@@ -182,6 +190,14 @@ public struct GymStore {
         try context.save()
         progress?(1)
         return result
+    }
+
+    /// Restores a backup: library first (so workouts link to it), then workouts. Adds what's missing and updates
+    /// what changed, matched by ID; nothing already here is deleted.
+    @discardableResult
+    public func restore(_ backup: Backup, progress: ((Double) -> Void)? = nil) throws -> LoadResult {
+        try upsert(library: ExerciseLibrary(backup.library))
+        return try upsert(backup.workouts, progress: progress)
     }
 
     /// FitBod history into the store: library seeded from it first (existing entries keep their edits), then workouts.
@@ -281,6 +297,9 @@ public struct GymStore {
         update(\.legacyMultiplier, s.legacyMultiplier)
         update(\.legacyIncline, s.legacyIncline)
         update(\.legacyResistance, s.legacyResistance)
+        if let v = s.loggedAt { update(\.loggedAt, v) }
+        if let v = s.avgHR { update(\.avgHR, v) }
+        if let v = s.maxHR { update(\.maxHR, v) }
         return changed
     }
 

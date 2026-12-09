@@ -85,4 +85,22 @@ import Testing
         #expect(text.contains(PlanWriter.columns.joined(separator: ",")))
         #expect(text.contains("Dumbbells: 1-10 by 1, 12.5, 15 kg per hand"))
     }
+
+    @Test func backupRoundTripsEverything() throws {
+        var w = try loggedPlan()
+        w.blocks[0].exercises[0].sets[0].loggedAt = w.startedAt
+        w.blocks[2].exercises[0].notes = "Grip slipped"
+        var row = ExerciseRef(name: "Cable Row", aliases: ["Seated Cable Row"], equipment: Equipment.named("Mid pulley"), weightMode: .stack)
+        row.primaryMuscles = [.upperBack, .lats]
+        row.preference = .preferred
+        row.precautions = "Neutral spine"
+        let backup = Backup(exportedAt: w.endedAt!, library: [row], workouts: [w])
+        let text = try backup.json()
+        #expect(Backup.isBackup(text) && ExportFile.backup.isOwnContent(text) && !ExportFile.history.isOwnContent(text))
+        #expect(try Backup.read(text) == backup)
+        #expect(throws: Backup.Problem.notABackup) { try Backup.read("{\"hello\": 1}") }
+        #expect(throws: Backup.Problem.newerVersion(2)) {
+            try Backup.read(text.replacingOccurrences(of: "\"gymAppBackup\":1", with: "\"gymAppBackup\":2"))
+        }
+    }
 }

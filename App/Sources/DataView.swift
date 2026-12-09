@@ -15,7 +15,8 @@ struct DataView: View {
     @State private var creating: ExportFile?
     @State private var showCreator = false
 
-    enum Picking: Hashable { case fitbod, library, export(ExportFile), contextLog }
+    enum Picking: Hashable { case fitbod, library, restore, export(ExportFile), contextLog }
+    @State private var pendingRestore: Backup?
 
     var body: some View {
         NavigationStack {
@@ -28,6 +29,7 @@ struct DataView: View {
                 Section {
                     Button("Import FitBod history (WorkoutExport.csv)") { picking = .fitbod; showPicker = true }
                     Button("Import exercise library (GymApp_Library_v1.csv)") { picking = .library; showPicker = true }
+                    Button("Restore from backup (GymApp_Backup.json)") { picking = .restore; showPicker = true }
                     if let progress = model.progress { ProgressView(value: progress) }
                     if let status = model.status { Text(status).font(.callout) }
                     ForEach(model.issues, id: \.self) { Text($0).font(.caption).foregroundStyle(.secondary) }
@@ -47,6 +49,20 @@ struct DataView: View {
                 }
             }
             .navigationTitle("Data")
+            .alert("Restore this backup?", isPresented: Binding(get: { pendingRestore != nil }, set: { if !$0 { pendingRestore = nil } }),
+                   presenting: pendingRestore) { backup in
+                Button("Restore") {
+                    Task {
+                        await model.restore(backup, container: context.container)
+                        refreshCounts()
+                        Exporter.shared.schedule()
+                    }
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: { backup in
+                Text("Backup from \(backup.exportedAt.formatted(date: .abbreviated, time: .shortened)): \(backup.workouts.count) workouts, "
+                     + "\(backup.library.count) exercises. Missing ones are added and changed ones updated; nothing here is deleted.")
+            }
             .fileExporter(isPresented: $showCreator, document: TextFile(text: creating.map(ExportsSection.starter) ?? ""),
                           contentType: creating?.contentType ?? .plainText, defaultFilename: creating?.fileName) { result in
                 guard let file = creating else { return }
@@ -63,6 +79,7 @@ struct DataView: View {
                 switch kind {
                 case .export(let file): exportMessage = Exporter.shared.choose(file, url: url)
                 case .contextLog: exportMessage = Exporter.shared.chooseContextLog(url)
+                case .restore: pendingRestore = model.readBackup(from: url)
                 case .fitbod, .library:
                     Task {
                         if kind == .fitbod {

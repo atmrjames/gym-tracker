@@ -1,12 +1,12 @@
 import Foundation
 
-public enum BlockType: String, Sendable, CaseIterable { case single, superset, circuit }
-public enum SetType: String, Sendable, CaseIterable { case warmup, mobility, ramp, working }
-public enum WeightMode: String, Sendable, CaseIterable { case stack, total, perSide, bodyweight, bodyweightPlus, assisted }
-public enum SideMode: String, Sendable, CaseIterable { case bilateral, alternating, eachSide }
+public enum BlockType: String, Codable, Sendable, CaseIterable { case single, superset, circuit }
+public enum SetType: String, Codable, Sendable, CaseIterable { case warmup, mobility, ramp, working }
+public enum WeightMode: String, Codable, Sendable, CaseIterable { case stack, total, perSide, bodyweight, bodyweightPlus, assisted }
+public enum SideMode: String, Codable, Sendable, CaseIterable { case bilateral, alternating, eachSide }
 
 /// Inclusive rep range: "10-12" or a single "8".
-public struct RepRange: Equatable, Sendable, CustomStringConvertible {
+public struct RepRange: Equatable, Codable, Sendable, CustomStringConvertible {
     public var min: Int
     public var max: Int
 
