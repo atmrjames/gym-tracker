@@ -68,7 +68,7 @@ import Testing
         let rows = try FitBod.parse(text)
         let library = ExerciseLibrary.seed(fromFitBod: rows)
         let workouts = WorkoutRecord.fromFitBod(rows, library: library)
-        #expect(workouts.count == 838)
+        #expect(workouts.count == FitBod.sessions(rows).count)  // one workout per FitBod session; the count grows with each new export
         #expect(workouts.reduce(0) { $0 + $1.allSets.count } == rows.count)
         #expect(Set(workouts.flatMap { $0.allSets.map(\.id) }).count == rows.count)
         #expect(FitBod.rows(from: workouts, library: library) == rows)
