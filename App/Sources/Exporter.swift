@@ -57,9 +57,13 @@ final class Exporter {
 
     /// Remembers a picked existing file, if it's blank or one this app may overwrite.
     func choose(_ file: ExportFile, url: URL) -> String? {
-        guard url.startAccessingSecurityScopedResource() else { return "Can't open \(url.lastPathComponent)." }
-        defer { url.stopAccessingSecurityScopedResource() }
-        let text = (try? Self.coordinatedRead(url)) ?? ""
+        // A file just made with Create new file may not need (or allow) security-scoped access; try anyway.
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        let text: String
+        do { text = try Self.coordinatedRead(url) } catch {
+            return "Can't read \(url.lastPathComponent): \(error.localizedDescription)"
+        }
         guard file.isOwnContent(text) else {
             return "\(url.lastPathComponent) already holds other content, so it won't be overwritten. Pick a blank file or the app's own \(file.fileName)."
         }

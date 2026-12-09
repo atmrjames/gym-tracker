@@ -13,9 +13,11 @@ struct HistoryView: View {
         NavigationStack {
             List(workouts) { w in
                 NavigationLink(value: w) { WorkoutRow(workout: w) }
-                    .swipeActions { Button("Delete", systemImage: "trash", role: .destructive) { deleting = w } }
+                    .swipeActions(allowsFullSwipe: false) {
+                        Button("Delete", systemImage: "trash", role: .destructive) { deleting = w }
+                    }
             }
-            .deleteConfirmation($deleting)
+            .deleteConfirmation($deleting, fromList: true)
             .overlay {
                 if workouts.isEmpty { ContentUnavailableView("No workouts yet", systemImage: "calendar") }
             }
@@ -65,13 +67,14 @@ struct WorkoutDetailView: View {
 
 extension View {
     /// Asks before deleting a workout, then deletes it and refreshes the exports.
-    func deleteConfirmation(_ workout: Binding<Workout?>, then done: @escaping () -> Void = {}) -> some View {
-        modifier(DeleteWorkout(workout: workout, done: done))
+    func deleteConfirmation(_ workout: Binding<Workout?>, fromList: Bool = false, then done: @escaping () -> Void = {}) -> some View {
+        modifier(DeleteWorkout(workout: workout, fromList: fromList, done: done))
     }
 }
 
 private struct DeleteWorkout: ViewModifier {
     @Binding var workout: Workout?
+    let fromList: Bool
     let done: () -> Void
     @Environment(\.modelContext) private var context
 
@@ -80,12 +83,18 @@ private struct DeleteWorkout: ViewModifier {
                                    titleVisibility: .visible, presenting: workout) { w in
             Button("Delete workout", role: .destructive) {
                 workout = nil
-                done()
-                // Let a detail screen close before its workout disappears.
-                Task { @MainActor in
-                    try? await Task.sleep(for: .milliseconds(600))
-                    try? GymStore(context).delete(w)
+                if fromList {
+                    // Straight away and animated, so the list's row count changes in step with its animation.
+                    withAnimation { try? GymStore(context).delete(w) }
                     Exporter.shared.schedule()
+                } else {
+                    done()
+                    // Let the detail screen close before its workout disappears.
+                    Task { @MainActor in
+                        try? await Task.sleep(for: .milliseconds(600))
+                        try? GymStore(context).delete(w)
+                        Exporter.shared.schedule()
+                    }
                 }
             }
         } message: { w in

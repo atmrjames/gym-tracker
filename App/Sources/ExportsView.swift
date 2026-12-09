@@ -11,8 +11,8 @@ struct ExportsSection: View {
     @Binding var message: String?
     @Environment(\.modelContext) private var context
     @State private var exporter = Exporter.shared
-    @State private var creating: ExportFile?
-    @State private var showCreator = false
+    /// Opens DataView's save screen for a new export file.
+    let create: (ExportFile) -> Void
     @State private var confirmCutOver = false
 
     var body: some View {
@@ -20,7 +20,7 @@ struct ExportsSection: View {
             ForEach(ExportFile.allCases) { file in
                 Menu {
                     Button("Choose existing file…", systemImage: "doc") { pick(.export(file)) }
-                    Button("Create new file…", systemImage: "doc.badge.plus") { creating = file; showCreator = true }
+                    Button("Create new file…", systemImage: "doc.badge.plus") { create(file) }
                     if exporter.fileNames[file] != nil {
                         Button("Stop exporting this file", systemImage: "xmark", role: .destructive) { exporter.forget(file) }
                     }
@@ -68,14 +68,6 @@ struct ExportsSection: View {
             Text("Exports")
         } footer: {
             Text(footer)
-        }
-        .fileExporter(isPresented: $showCreator, document: TextFile(text: creating.map(Self.starter) ?? ""),
-                      contentType: creating?.contentType ?? .plainText, defaultFilename: creating?.fileName) { result in
-            guard let file = creating else { return }
-            switch result {
-            case .success(let url): message = exporter.choose(file, url: url)
-            case .failure(let error): message = error.localizedDescription
-            }
         }
         .alert("Cut over from FitBod?", isPresented: $confirmCutOver) {
             Button("Switch on") { exporter.legacyEnabled = true }

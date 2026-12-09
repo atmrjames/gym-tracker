@@ -12,6 +12,8 @@ struct DataView: View {
     @State private var showPicker = false
     @State private var counts = (workouts: 0, sets: 0, exercises: 0)
     @State private var exportMessage: String?
+    @State private var creating: ExportFile?
+    @State private var showCreator = false
 
     enum Picking: Hashable { case fitbod, library, export(ExportFile), contextLog }
 
@@ -33,7 +35,8 @@ struct DataView: View {
                     Text("Importing again is safe: nothing is duplicated, and corrected FitBod sets update in place.")
                 }
                 .disabled(model.progress != nil)
-                ExportsSection(pick: { picking = $0; showPicker = true }, message: $exportMessage)
+                ExportsSection(pick: { picking = $0; showPicker = true }, create: { creating = $0; showCreator = true },
+                               message: $exportMessage)
                 Section("Gym equipment") {
                     ForEach(equipment) { item in
                         VStack(alignment: .leading) {
@@ -44,6 +47,14 @@ struct DataView: View {
                 }
             }
             .navigationTitle("Data")
+            .fileExporter(isPresented: $showCreator, document: TextFile(text: creating.map(ExportsSection.starter) ?? ""),
+                          contentType: creating?.contentType ?? .plainText, defaultFilename: creating?.fileName) { result in
+                guard let file = creating else { return }
+                switch result {
+                case .success(let url): exportMessage = Exporter.shared.choose(file, url: url)
+                case .failure(let error): exportMessage = "Couldn't create \(file.fileName): \(error.localizedDescription)"
+                }
+            }
             .task { refreshCounts() }
             // The picker's binding is cleared before this runs, so the button's choice is kept in `picking`.
             .fileImporter(isPresented: $showPicker, allowedContentTypes: [.commaSeparatedText, .plainText, .text, .item]) { result in
