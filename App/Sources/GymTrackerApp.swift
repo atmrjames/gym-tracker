@@ -74,6 +74,7 @@ struct RootView: View {
             _ = try? GymStore(context).seedGym()
             Exporter.shared.attach(context.container)
             LiveWorkout.resume(context)
+            await HealthWorkout.retryUnsaved(context)
             await ActivityLog.shared.loadHealth()
             Exporter.shared.schedule()   // catch up on anything changed since the last export
         }
