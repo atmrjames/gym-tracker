@@ -105,6 +105,7 @@ struct ExportsSection: View {
         case .legacy: FitBod.columns.joined(separator: ",")
         case .history: HistoryCSV.columns.joined(separator: ",") + "\n"
         case .context: ContextPack.title + "\n"
+        case .backup: (try? Backup(exportedAt: .now, library: [], workouts: []).json()) ?? ""
         }
     }
 }

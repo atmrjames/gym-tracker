@@ -146,6 +146,36 @@ func legacyRows(_ store: GymStore, sessionOrder: [String]) throws -> [FitBodRow]
         #expect(stored == [record])
     }
 
+    @Test func restoringABackupRebuildsAnEmptyStoreAndChangesNothingTwice() throws {
+        let (_, source) = try makeStore()
+        try source.importFitBod(try FitBod.parse(fitbodSample))
+        let first = try #require(try source.context.fetch(FetchDescriptor<Workout>()).first)
+        first.notes = "Restored note"
+        first.sessionRPE = 7
+        first.orderedBlocks[0].orderedExercises[0].effortRPE = 8
+        try source.context.save()
+        let backup = Backup(exportedAt: .now, library: try source.library().exercises, workouts: try source.records())
+
+        let (_, target) = try makeStore()
+        let restored = try target.restore(try Backup.read(try backup.json()))
+        #expect(restored.workoutsAdded == backup.workouts.count && restored.setsAdded == backup.workouts.flatMap(\.allSets).count)
+        // Library exercises get new IDs in a new store; everything else comes back as it was.
+        func plain(_ r: [WorkoutRecord]) -> [WorkoutRecord] {
+            r.map { w in
+                var w = w
+                for b in w.blocks.indices { for e in w.blocks[b].exercises.indices { w.blocks[b].exercises[e].exerciseID = nil } }
+                return w
+            }
+        }
+        #expect(plain(try target.records()) == plain(backup.workouts))
+        #expect(try target.library().exercises.map(\.name).sorted() == backup.library.map(\.name).sorted())
+        let again = try target.restore(backup)
+        #expect(again.workoutsAdded == 0 && again.setsAdded == 0 && again.setsUpdated == 0)
+        // A FitBod re-import (no notes or effort in it) leaves what the backup restored.
+        try target.importFitBod(try FitBod.parse(fitbodSample))
+        #expect(plain(try target.records()) == plain(backup.workouts))
+    }
+
     @Test func deletingAWorkoutKeepsExercisesAndOtherHistory() throws {
         let (_, store) = try makeStore()
         let rows = try FitBod.parse(fitbodSample)

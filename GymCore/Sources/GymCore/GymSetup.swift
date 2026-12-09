@@ -1,9 +1,9 @@
 import Foundation
 
-public enum EquipmentKind: String, Sendable, CaseIterable { case weightStack, freeWeights, station, cardio, accessory }
+public enum EquipmentKind: String, Codable, Sendable, CaseIterable { case weightStack, freeWeights, station, cardio, accessory }
 
 /// A piece of equipment and the loads it really offers (never snapped silently).
-public struct Equipment: Equatable, Sendable {
+public struct Equipment: Equatable, Codable, Sendable {
     public var name: String
     public var kind: EquipmentKind
     public var availableKg: [Double]
@@ -58,7 +58,7 @@ public struct Equipment: Equatable, Sendable {
     }
 }
 
-public struct ExerciseRef: Equatable, Sendable {
+public struct ExerciseRef: Equatable, Codable, Sendable {
     public var name: String
     public var aliases: [String]
     public var equipment: Equipment?
@@ -94,10 +94,10 @@ public struct ExerciseRef: Equatable, Sendable {
 /// How the AI should treat an exercise when planning (spec section 11).
 /// preferred: plan regularly; occasional: for variety; low: only with a reason (e.g. while an injury settles);
 /// avoid: never plan.
-public enum ExercisePreference: String, Sendable, CaseIterable { case preferred, occasional, low, avoid }
+public enum ExercisePreference: String, Codable, Sendable, CaseIterable { case preferred, occasional, low, avoid }
 
 /// Fixed muscle vocabulary, so filters and the recovery map later don't depend on free text.
-public enum Muscle: String, Sendable, CaseIterable {
+public enum Muscle: String, Codable, Sendable, CaseIterable {
     case chest, frontDelts, sideDelts, rearDelts, rotatorCuff, lats, upperBack, traps, lowerBack, biceps, triceps, forearms,
          abs, obliques, hipFlexors, glutes, quads, hamstrings, adductors, abductors, calves
 

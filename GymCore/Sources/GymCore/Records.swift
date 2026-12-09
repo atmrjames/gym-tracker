@@ -3,12 +3,12 @@ import Foundation
 // Value types mirroring the app's data model (spec section 5). The SwiftData models are built from these,
 // so the conversion rules live here, where they can be tested on any platform.
 
-public enum WorkoutSource: String, Sendable { case app, plan, fitbod, manual }
-public enum WorkoutStatus: String, Sendable { case planned, active, completed }
-public enum SetStatus: String, Sendable { case planned, completed, skipped }
-public enum Measurement: String, Sendable { case repsWeight, repsOnly, duration, durationDistance }
+public enum WorkoutSource: String, Codable, Sendable { case app, plan, fitbod, manual }
+public enum WorkoutStatus: String, Codable, Sendable { case planned, active, completed }
+public enum SetStatus: String, Codable, Sendable { case planned, completed, skipped }
+public enum Measurement: String, Codable, Sendable { case repsWeight, repsOnly, duration, durationDistance }
 
-public struct SetRecord: Equatable, Sendable {
+public struct SetRecord: Equatable, Codable, Sendable {
     public var id: UUID
     public var roundNo: Int
     public var kind: SetType
@@ -44,7 +44,7 @@ public struct SetRecord: Equatable, Sendable {
     }
 }
 
-public struct ExerciseEntry: Equatable, Sendable {
+public struct ExerciseEntry: Equatable, Codable, Sendable {
     public var exercise: String
     public var weightMode: WeightMode?
     public var sideMode: SideMode?
@@ -64,7 +64,7 @@ public struct ExerciseEntry: Equatable, Sendable {
     }
 }
 
-public struct BlockRecord: Equatable, Sendable {
+public struct BlockRecord: Equatable, Codable, Sendable {
     public var kind: BlockType
     public var rounds: Int
     /// Index of the block this ramp-only block belongs to (shown together; one exercise in history).
@@ -76,7 +76,7 @@ public struct BlockRecord: Equatable, Sendable {
     }
 }
 
-public struct WorkoutRecord: Equatable, Sendable {
+public struct WorkoutRecord: Equatable, Codable, Sendable {
     public var id: UUID
     public var planID: String?
     public var name: String

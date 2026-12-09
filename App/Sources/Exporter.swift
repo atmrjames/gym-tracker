@@ -13,6 +13,7 @@ actor ExportBuilder {
         let records = try store.records()
         let library = try store.library()
         return [
+            .backup: try Backup(exportedAt: exportedAt, library: library.exercises, workouts: records).json(),
             .legacy: FitBod.legacyExport(records, library: library),
             .history: HistoryCSV.write(records, exportedAt: exportedAt),
             .context: ContextPack.markdown(.init(exportedAt: exportedAt, equipment: Equipment.gym, library: library,
@@ -217,6 +218,7 @@ extension ExportFile {
         switch self {
         case .legacy, .history: .commaSeparatedText
         case .context: UTType(filenameExtension: "md") ?? .plainText
+        case .backup: .json
         }
     }
 
@@ -225,6 +227,7 @@ extension ExportFile {
         case .legacy: "FitBod format, read by ChatGPT today"
         case .history: "Full history, FormatVersion 1"
         case .context: "Context pack for planning"
+        case .backup: "Everything, for Restore from backup"
         }
     }
 }

@@ -10,6 +10,10 @@ actor HistoryImporter {
         let rows = try FitBod.parse(text)
         return try GymStore(modelContext).importFitBod(rows, progress: progress)
     }
+
+    func restore(_ backup: Backup, progress: @escaping @Sendable (Double) -> Void) throws -> GymStore.LoadResult {
+        try GymStore(modelContext).restore(backup, progress: progress)
+    }
 }
 
 @MainActor @Observable
@@ -39,6 +43,34 @@ final class ImportModel {
                 + "\(result.setsUpdated) sets corrected, \(result.setsUnchanged) already here."
         } catch {
             status = "Import failed: \(error.localizedDescription)"
+        }
+        progress = nil
+    }
+
+    /// Reads a backup for the confirmation step; nil (with the reason in status) if it isn't one.
+    func readBackup(from url: URL) -> Backup? {
+        issues = []
+        do {
+            let backup = try Backup.read(try Self.read(url))
+            status = nil
+            return backup
+        } catch {
+            status = "Can't restore: \(error.localizedDescription)"
+            return nil
+        }
+    }
+
+    func restore(_ backup: Backup, container: ModelContainer) async {
+        progress = 0
+        status = "Restoring…"
+        do {
+            let result = try await HistoryImporter(modelContainer: container).restore(backup) { [weak self] p in
+                Task { @MainActor in self?.progress = p }
+            }
+            status = "Restored: \(result.workoutsAdded) workouts and \(result.setsAdded) sets added, "
+                + "\(result.setsUpdated) sets updated, \(result.setsUnchanged) already here."
+        } catch {
+            status = "Restore failed: \(error.localizedDescription)"
         }
         progress = nil
     }

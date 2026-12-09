@@ -2,7 +2,7 @@ import Foundation
 
 /// The files the app keeps up to date in the user's chosen export location (spec sections 6, 11 and 14).
 public enum ExportFile: String, CaseIterable, Sendable, Identifiable {
-    case legacy, history, context
+    case legacy, history, context, backup
     public var id: Self { self }
 
     public var fileName: String {
@@ -10,6 +10,7 @@ public enum ExportFile: String, CaseIterable, Sendable, Identifiable {
         case .legacy: "WorkoutExport.csv"
         case .history: "GymApp_History_v1.csv"
         case .context: "GymApp_Context.md"
+        case .backup: "GymApp_Backup.json"
         }
     }
 
@@ -21,6 +22,7 @@ public enum ExportFile: String, CaseIterable, Sendable, Identifiable {
         case .legacy: return t.isEmpty || t.hasPrefix(FitBod.columns.joined(separator: ","))
         case .history: return t.isEmpty || t.hasPrefix("FormatVersion,")
         case .context: return t.isEmpty || t.hasPrefix(ContextPack.title)
+        case .backup: return t.isEmpty || Backup.isBackup(t)
         }
     }
 }
