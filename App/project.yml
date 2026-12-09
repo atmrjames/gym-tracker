@@ -1,0 +1,44 @@
+# The real iPhone app (milestone 2). Generate with: xcodegen generate
+name: GymTracker
+options:
+  bundleIdPrefix: com.atmrjames.gymtracker
+  deploymentTarget:
+    iOS: "27.0"
+packages:
+  GymCore:
+    path: ../GymCore
+settings:
+  base:
+    DEVELOPMENT_TEAM: ZAGZPD36YG
+    CODE_SIGN_STYLE: Automatic
+    SWIFT_VERSION: "6.0"
+    MARKETING_VERSION: "0.1"
+    CURRENT_PROJECT_VERSION: "1"
+targets:
+  GymTracker:
+    type: application
+    platform: iOS
+    sources: [Sources]
+    dependencies:
+      - package: GymCore
+        product: GymCore
+      - package: GymCore
+        product: GymStore
+    info:
+      path: Sources/Info.plist
+      properties:
+        CFBundleDisplayName: Gym
+        UILaunchScreen: {}
+        UIBackgroundModes: [remote-notification]
+        ITSAppUsesNonExemptEncryption: false
+    entitlements:
+      path: Sources/GymTracker.entitlements
+      properties:
+        com.apple.security.application-groups: [group.com.atmrjames.gymtracker]
+        com.apple.developer.icloud-container-identifiers: [iCloud.com.atmrjames.gymtracker]
+        com.apple.developer.icloud-services: [CloudKit]
+        aps-environment: development
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.atmrjames.gymtracker
+        TARGETED_DEVICE_FAMILY: "1"

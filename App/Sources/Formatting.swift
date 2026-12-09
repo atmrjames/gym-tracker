@@ -1,0 +1,61 @@
+import Foundation
+import GymCore
+import GymStore
+
+extension Workout {
+    var exerciseNames: [String] {
+        var seen = Set<String>()
+        return orderedBlocks.flatMap(\.orderedExercises).map(\.exerciseName).filter { seen.insert($0).inserted }
+    }
+
+    var completedSets: [WorkoutSet] {
+        orderedBlocks.flatMap(\.orderedExercises).flatMap(\.orderedSets).filter { $0.statusRaw == SetStatus.completed.rawValue }
+    }
+
+    /// FitBod history has no names, so show what was trained.
+    var title: String {
+        if sourceRaw != WorkoutSource.fitbod.rawValue && !name.isEmpty { return name }
+        return exerciseNames.prefix(3).joined(separator: ", ")
+    }
+
+    var displayDate: Date? { startedAt }
+}
+
+extension WorkoutSet {
+    var kind: SetType { SetType(rawValue: kindRaw) ?? .working }
+
+    /// "W  10 × 45 kg", "5:00", "3.2 km in 25:00".
+    var summary: String {
+        var parts: [String] = []
+        if let reps { parts.append(weightKg.map { "\(reps) × \(Fmt.kg($0))" } ?? "\(reps) reps") }
+        else if let weightKg { parts.append(Fmt.kg(weightKg)) }
+        if let distanceM, distanceM > 0 { parts.append(Fmt.km(distanceM)) }
+        if let durationS, durationS > 0 { parts.append(Fmt.duration(durationS)) }
+        if parts.isEmpty, let min = targetRepsMin {
+            parts.append("target \(min == (targetRepsMax ?? min) ? "\(min)" : "\(min)-\(targetRepsMax!)")"
+                         + (targetWeightKg.map { " × \(Fmt.kg($0))" } ?? ""))
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    var marker: String {
+        switch kind {
+        case .warmup: "W"
+        case .ramp: "R"
+        case .mobility: "M"
+        case .working: ""
+        }
+    }
+}
+
+enum Fmt {
+    static func kg(_ v: Double) -> String { (v == v.rounded() ? String(Int(v)) : String(format: "%.1f", v)) + " kg" }
+    static func km(_ m: Double) -> String { String(format: "%.2f km", m / 1000) }
+    static func duration(_ s: Double) -> String {
+        let t = Int(s.rounded())
+        return t >= 3600 ? String(format: "%d:%02d:%02d", t / 3600, t / 60 % 60, t % 60) : String(format: "%d:%02d", t / 60, t % 60)
+    }
+    static func muscles(_ raw: [String]) -> String {
+        raw.compactMap { Muscle(rawValue: $0)?.displayName }.joined(separator: ", ")
+    }
+}
