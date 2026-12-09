@@ -10,6 +10,7 @@ struct HomeView: View {
     @State private var pickingFile = false
     @Query(filter: #Predicate<Workout> { $0.statusRaw == "planned" }, sort: [SortDescriptor(\Workout.plannedFor)]) private var planned: [Workout]
     @Query private var recent: [Workout]
+    @Query(filter: #Predicate<Workout> { $0.statusRaw == "active" }) private var inProgress: [Workout]
 
     init() {
         var d = FetchDescriptor<Workout>(predicate: #Predicate { $0.statusRaw == "completed" },
@@ -21,6 +22,13 @@ struct HomeView: View {
     var body: some View {
         NavigationStack {
             List {
+                if !inProgress.isEmpty {
+                    Section("In progress") {
+                        ForEach(inProgress) { w in
+                            NavigationLink(value: w) { Label(w.title, systemImage: "figure.strengthtraining.traditional") }
+                        }
+                    }
+                }
                 Section("Planned") {
                     if planned.isEmpty {
                         Text("No planned workouts. Copy the CSV from ChatGPT, then tap +.").foregroundStyle(.secondary)
@@ -55,7 +63,9 @@ struct HomeView: View {
             .fileImporter(isPresented: $pickingFile, allowedContentTypes: [.commaSeparatedText, .plainText, .text]) { result in
                 if case .success(let url) = result { router.open(url) }
             }
-            .navigationDestination(for: Workout.self) { WorkoutDetailView(workout: $0) }
+            .navigationDestination(for: Workout.self) { w in
+                if w.statusRaw == WorkoutStatus.completed.rawValue { WorkoutDetailView(workout: w) } else { WorkoutSessionView(workout: w) }
+            }
         }
     }
 }
