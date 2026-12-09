@@ -47,5 +47,8 @@ struct WorkoutDetailView: View {
         }
         .navigationTitle(workout.displayDate.map { $0.formatted(.dateTime.day().month().year()) } ?? workout.name)
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            NavigationLink { WorkoutSummaryView(workout: workout) } label: { Label("Summary", systemImage: "list.bullet.clipboard") }
+        }
     }
 }

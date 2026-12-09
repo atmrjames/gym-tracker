@@ -173,4 +173,16 @@ public enum GymSchema {
         return try ModelContainer(for: schema, configurations: config)
     }
 }
+
+public extension WorkoutSet {
+    /// The set as a plain value, for exports and summaries.
+    var record: SetRecord {
+        SetRecord(id: uid, roundNo: roundNo, kind: SetType(rawValue: kindRaw) ?? .working,
+                  targetReps: targetRepsMin.map { RepRange(min: $0, max: targetRepsMax ?? $0) },
+                  targetWeightKg: targetWeightKg, targetDurationS: targetDurationS, targetRIR: targetRIR,
+                  restS: restS, status: SetStatus(rawValue: statusRaw) ?? .planned, reps: reps,
+                  weightKg: weightKg, durationS: durationS, distanceM: distanceM, note: note,
+                  legacyMultiplier: legacyMultiplier, legacyIncline: legacyIncline, legacyResistance: legacyResistance)
+    }
+}
 #endif

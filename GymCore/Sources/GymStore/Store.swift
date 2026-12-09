@@ -236,15 +236,7 @@ public struct GymStore {
                         exercises: b.orderedExercises.map { e in
                 ExerciseEntry(exercise: e.exerciseName, weightMode: e.weightModeRaw.flatMap(WeightMode.init),
                               sideMode: e.sideModeRaw.flatMap(SideMode.init), cue: e.cue, progression: e.progression,
-                              sets: e.orderedSets.map { s in
-                    SetRecord(id: s.uid, roundNo: s.roundNo, kind: SetType(rawValue: s.kindRaw) ?? .working,
-                              targetReps: s.targetRepsMin.map { RepRange(min: $0, max: s.targetRepsMax ?? $0) },
-                              targetWeightKg: s.targetWeightKg, targetDurationS: s.targetDurationS, targetRIR: s.targetRIR,
-                              restS: s.restS, status: SetStatus(rawValue: s.statusRaw) ?? .planned, reps: s.reps,
-                              weightKg: s.weightKg, durationS: s.durationS, distanceM: s.distanceM, note: s.note,
-                              legacyMultiplier: s.legacyMultiplier, legacyIncline: s.legacyIncline,
-                              legacyResistance: s.legacyResistance)
-                })
+                              sets: e.orderedSets.map(\.record))
             })
         })
     }

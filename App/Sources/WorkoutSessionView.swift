@@ -12,8 +12,16 @@ struct WorkoutSessionView: View {
     private var active: Bool { workout.status == .active }
 
     var body: some View {
+        if workout.status == .completed {
+            WorkoutSummaryView(workout: workout)   // straight after End
+        } else {
+            session
+        }
+    }
+
+    private var session: some View {
         let next = workout.nextSet
-        List {
+        return List {
             if workout.status == .planned {
                 Section {
                     Button { Session.start(workout, context) } label: {
