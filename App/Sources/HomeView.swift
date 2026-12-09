@@ -8,6 +8,7 @@ struct HomeView: View {
     @Environment(AppRouter.self) private var router
     @Environment(\.modelContext) private var context
     @State private var pickingFile = false
+    @State private var exporter = Exporter.shared
     @Query(filter: #Predicate<Workout> { $0.statusRaw == "planned" }, sort: [SortDescriptor(\Workout.plannedFor)]) private var planned: [Workout]
     @Query private var recent: [Workout]
     @Query(filter: #Predicate<Workout> { $0.statusRaw == "active" }) private var inProgress: [Workout]
@@ -41,12 +42,21 @@ struct HomeView: View {
                         try? context.save()
                     }
                 }
-                Section("Recent") {
+                Section {
                     if recent.isEmpty {
                         Text("Import your FitBod history from the Data tab.").foregroundStyle(.secondary)
                     }
                     ForEach(recent) { w in
                         NavigationLink(value: w) { WorkoutRow(workout: w) }
+                    }
+                } header: {
+                    Text("Recent")
+                } footer: {
+                    if !exporter.problems.isEmpty {
+                        Label("An export didn't go through. See the Data tab.", systemImage: "exclamationmark.triangle")
+                            .foregroundStyle(.orange)
+                    } else if let last = exporter.lastExport {
+                        Text("Exported \(last.formatted(.relative(presentation: .named))).")
                     }
                 }
             }

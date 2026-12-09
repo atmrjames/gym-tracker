@@ -228,17 +228,33 @@ public struct GymStore {
     }
 
     static func record(_ w: Workout) -> WorkoutRecord {
-        WorkoutRecord(id: w.uid, planID: w.planID, name: w.name, status: WorkoutStatus(rawValue: w.statusRaw) ?? .completed,
-                      source: WorkoutSource(rawValue: w.sourceRaw) ?? .app, plannedFor: w.plannedFor, startedAt: w.startedAt,
-                      estimatedMinutes: w.estimatedMinutes, legacyDate: w.legacyDate,
-                      blocks: w.orderedBlocks.map { b in
+        var r = WorkoutRecord(id: w.uid, planID: w.planID, name: w.name, status: WorkoutStatus(rawValue: w.statusRaw) ?? .completed,
+                              source: WorkoutSource(rawValue: w.sourceRaw) ?? .app, plannedFor: w.plannedFor, startedAt: w.startedAt,
+                              estimatedMinutes: w.estimatedMinutes, legacyDate: w.legacyDate,
+                              blocks: w.orderedBlocks.map { b in
             BlockRecord(kind: BlockType(rawValue: b.kindRaw) ?? .single, rounds: b.rounds, linkedTo: b.linkedToOrder,
                         exercises: b.orderedExercises.map { e in
-                ExerciseEntry(exercise: e.exerciseName, weightMode: e.weightModeRaw.flatMap(WeightMode.init),
-                              sideMode: e.sideModeRaw.flatMap(SideMode.init), cue: e.cue, progression: e.progression,
-                              sets: e.orderedSets.map(\.record))
+                var entry = ExerciseEntry(exercise: e.exerciseName, weightMode: e.weightModeRaw.flatMap(WeightMode.init),
+                                          sideMode: e.sideModeRaw.flatMap(SideMode.init), cue: e.cue, progression: e.progression,
+                                          sets: e.orderedSets.map(\.record))
+                entry.exerciseID = e.exercise?.uid
+                entry.effortRPE = e.effortRPE
+                entry.feedbackTags = e.feedbackTags
+                entry.notes = e.notes
+                return entry
             })
         })
+        r.endedAt = w.endedAt
+        r.sessionRPE = w.sessionRPE
+        r.notes = w.notes
+        r.healthKitWorkoutID = w.healthKitWorkoutID
+        return r
+    }
+
+    /// Deletes a workout with its blocks and sets (exercises and their other history stay).
+    public func delete(_ workout: Workout) throws {
+        context.delete(workout)
+        try context.save()
     }
 
     /// Copies a record's values onto a stored set; true if anything changed.

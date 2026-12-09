@@ -11,8 +11,11 @@ struct DataView: View {
     @State private var picking: Picking = .fitbod
     @State private var showPicker = false
     @State private var counts = (workouts: 0, sets: 0, exercises: 0)
+    @State private var exportMessage: String?
+    @State private var creating: ExportFile?
+    @State private var showCreator = false
 
-    enum Picking: Identifiable { case fitbod, library; var id: Self { self } }
+    enum Picking: Hashable { case fitbod, library, export(ExportFile), contextLog }
 
     var body: some View {
         NavigationStack {
@@ -32,6 +35,8 @@ struct DataView: View {
                     Text("Importing again is safe: nothing is duplicated, and corrected FitBod sets update in place.")
                 }
                 .disabled(model.progress != nil)
+                ExportsSection(pick: { picking = $0; showPicker = true }, message: $exportMessage,
+                               create: { creating = $0; showCreator = true })
                 Section("Gym equipment") {
                     ForEach(equipment) { item in
                         VStack(alignment: .leading) {
@@ -42,18 +47,32 @@ struct DataView: View {
                 }
             }
             .navigationTitle("Data")
+            .fileExporter(isPresented: $showCreator, document: TextFile(text: creating.map(ExportsSection.starter) ?? ""),
+                          contentType: creating?.contentType ?? .plainText, defaultFilename: creating?.fileName) { result in
+                guard let file = creating else { return }
+                switch result {
+                case .success(let url): exportMessage = Exporter.shared.choose(file, url: url, created: true)
+                case .failure(let error): exportMessage = "Couldn't create \(file.fileName): \(error.localizedDescription)"
+                }
+            }
             .task { refreshCounts() }
             // The picker's binding is cleared before this runs, so the button's choice is kept in `picking`.
-            .fileImporter(isPresented: $showPicker, allowedContentTypes: [.commaSeparatedText, .plainText, .text]) { result in
+            .fileImporter(isPresented: $showPicker, allowedContentTypes: [.commaSeparatedText, .plainText, .text, .item]) { result in
                 let kind = picking
                 guard case .success(let url) = result else { return }
-                Task {
-                    if kind == .fitbod {
-                        await model.importFitBod(from: url, container: context.container)
-                    } else {
-                        model.importLibrary(from: url, context: context)
+                switch kind {
+                case .export(let file): exportMessage = Exporter.shared.choose(file, url: url)
+                case .contextLog: exportMessage = Exporter.shared.chooseContextLog(url)
+                case .fitbod, .library:
+                    Task {
+                        if kind == .fitbod {
+                            await model.importFitBod(from: url, container: context.container)
+                        } else {
+                            model.importLibrary(from: url, context: context)
+                        }
+                        refreshCounts()
+                        Exporter.shared.schedule()
                     }
-                    refreshCounts()
                 }
             }
         }

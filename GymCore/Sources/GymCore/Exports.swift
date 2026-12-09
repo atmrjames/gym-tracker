@@ -1,0 +1,319 @@
+import Foundation
+
+/// The files the app keeps up to date in the user's chosen export location (spec sections 6, 11 and 14).
+public enum ExportFile: String, CaseIterable, Sendable, Identifiable {
+    case legacy, history, context
+    public var id: Self { self }
+
+    public var fileName: String {
+        switch self {
+        case .legacy: "WorkoutExport.csv"
+        case .history: "GymApp_History_v1.csv"
+        case .context: "GymApp_Context.md"
+        }
+    }
+
+    /// The first characters of a file this app wrote, so a picked file is only ever overwritten if it's blank,
+    /// this app's own, or (legacy only) a FitBod export that the app's history fully covers.
+    public func isOwnContent(_ text: String) -> Bool {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines.union(CharacterSet(charactersIn: "\u{FEFF}")))
+        switch self {
+        case .legacy: return t.isEmpty || t.hasPrefix(FitBod.columns.joined(separator: ","))
+        case .history: return t.isEmpty || t.hasPrefix("FormatVersion,")
+        case .context: return t.isEmpty || t.hasPrefix(ContextPack.title)
+        }
+    }
+}
+
+// MARK: Legacy WorkoutExport.csv
+
+public extension FitBod {
+    /// FitBod's layout and order: newest session first, sets in the order done.
+    static func legacyExport(_ workouts: [WorkoutRecord], library: ExerciseLibrary = ExerciseLibrary()) -> String {
+        let done = workouts.filter { $0.status == .completed }
+            .sorted { ($0.startedAt ?? .distantPast) > ($1.startedAt ?? .distantPast) }
+        return write(rows(from: done.map(\.inExecutionOrder), library: library))
+    }
+
+    /// Sessions in `existing` (a FitBod export) that the app's history doesn't fully contain, so overwriting the
+    /// file would lose them. Compared by session timestamp, exercise and set count.
+    static func missingSessions(in existing: [FitBodRow], from export: [FitBodRow]) -> [String] {
+        func counts(_ rows: [FitBodRow]) -> [String: [String: Int]] {
+            rows.reduce(into: [:]) { $0[$1.date, default: [:]][$1.exercise, default: 0] += 1 }
+        }
+        let have = counts(export)
+        return counts(existing).filter { date, exercises in
+            exercises.contains { name, n in (have[date]?[name] ?? 0) < n }
+        }.keys.sorted(by: >)
+    }
+}
+
+public extension WorkoutRecord {
+    /// Blocks in order; supersets and circuits round by round (the order the sets were done).
+    var inExecutionOrder: WorkoutRecord {
+        var copy = self
+        copy.blocks = blocks.map { b in
+            guard b.kind != .single else { return b }
+            var flat = b
+            let rounds = Set(b.exercises.flatMap { $0.sets.map(\.roundNo) }).sorted()
+            // Keep one entry per exercise per round so the legacy rows follow the real order.
+            flat.exercises = rounds.flatMap { r in
+                b.exercises.compactMap { e -> ExerciseEntry? in
+                    let sets = e.sets.filter { $0.roundNo == r }
+                    guard !sets.isEmpty else { return nil }
+                    var part = e
+                    part.sets = sets
+                    return part
+                }
+            }
+            return flat
+        }
+        return copy
+    }
+}
+
+// MARK: GymApp_History_v1.csv
+
+public enum HistoryCSV {
+    public static let columns = [
+        "FormatVersion", "ExportedAt", "WorkoutID", "SetID", "Source", "PlanID", "WorkoutName", "WorkoutDate", "EstMinutes",
+        "StartedAt", "EndedAt", "SessionRPE", "HealthKitWorkoutID", "WorkoutNote", "Block", "BlockType", "RoundNo", "Order",
+        "Exercise", "ExerciseID", "WeightMode", "SideMode", "SetType", "SetNo", "TargetReps", "TargetWeightKg",
+        "TargetDurationS", "TargetRIR", "RestS", "Cue", "Progression", "SetStatus", "Reps", "WeightKg", "DurationS",
+        "DistanceM", "Level", "LoggedAt", "AvgHR", "MaxHR", "EffortValue", "EffortScale", "FeedbackTags", "ExerciseNote", "Note",
+    ]
+
+    /// App tags as written in exports (spec section 6).
+    public static let tagCodes = ["Pain": "pain", "Reduced range": "reducedROM", "Compensation": "compensation",
+                                  "Stopped early": "stoppedEarly", "Good technique": "goodTechnique"]
+
+    static let timeZone = TimeZone(identifier: "Australia/Sydney")!
+
+    public static func timestamp(_ date: Date?) -> String {
+        guard let date else { return "" }
+        let f = ISO8601DateFormatter()
+        f.timeZone = timeZone
+        f.formatOptions = [.withInternetDateTime]
+        return f.string(from: date)
+    }
+
+    static func day(_ date: Date?) -> String {
+        guard let date else { return "" }
+        var c = Calendar(identifier: .gregorian)
+        c.timeZone = timeZone
+        let d = c.dateComponents([.year, .month, .day], from: date)
+        return String(format: "%04d-%02d-%02d", d.year!, d.month!, d.day!)
+    }
+
+    /// Completed workouts, oldest first, one row per set in execution order. Effort goes on each exercise's last
+    /// completed working set, as RIR (the app's scale).
+    public static func write(_ workouts: [WorkoutRecord], exportedAt: Date) -> String {
+        let exported = timestamp(exportedAt)
+        func num(_ d: Double?) -> String { d.map(PlanParser.format) ?? "" }
+        var rows: [[String]] = [columns]
+        let done = workouts.filter { $0.status == .completed }
+            .sorted { ($0.startedAt ?? .distantPast) < ($1.startedAt ?? .distantPast) }
+        for w in done {
+            for (bi, block) in w.blocks.enumerated() {
+                // (exercise index, set) in execution order.
+                var ordered: [(Int, SetRecord)] = []
+                if block.kind == .single {
+                    for (ei, e) in block.exercises.enumerated() { ordered += e.sets.map { (ei, $0) } }
+                } else {
+                    let rounds = Set(block.exercises.flatMap { $0.sets.map(\.roundNo) }).sorted()
+                    for r in rounds {
+                        for (ei, e) in block.exercises.enumerated() { ordered += e.sets.filter { $0.roundNo == r }.map { (ei, $0) } }
+                    }
+                }
+                var setNo: [String: Int] = [:]
+                for (ei, s) in ordered {
+                    let e = block.exercises[ei]
+                    let key = "\(ei)|\(s.kind.rawValue)"
+                    setNo[key, default: 0] += 1
+                    let firstOfExercise = e.sets.first?.id == s.id
+                    let effortSet = e.sets.last { $0.status == .completed && $0.kind == .working }
+                    let effort = effortSet?.id == s.id ? e.effortRPE.map { PlanParser.format(10 - $0) } : nil
+                    let lastOfExercise = e.sets.last?.id == s.id
+                    rows.append([
+                        "1", exported, w.id.uuidString, s.id.uuidString, w.source.rawValue, w.planID ?? "", w.name,
+                        w.plannedFor ?? day(w.startedAt), w.estimatedMinutes.map(String.init) ?? "",
+                        timestamp(w.startedAt), timestamp(w.endedAt), num(w.sessionRPE),
+                        w.healthKitWorkoutID?.uuidString ?? "", firstRow(w, bi, ei, s) ? (w.notes ?? "") : "",
+                        "\(bi + 1)", block.kind.rawValue, "\(s.roundNo)", "\(ei + 1)",
+                        e.exercise, e.exerciseID?.uuidString ?? "", e.weightMode?.rawValue ?? "", e.sideMode?.rawValue ?? "",
+                        s.kind.rawValue, "\(setNo[key]!)", s.targetReps?.description ?? "", num(s.targetWeightKg),
+                        num(s.targetDurationS), s.targetRIR.map(String.init) ?? "", s.restS.map(String.init) ?? "",
+                        firstOfExercise ? (e.cue ?? "") : "", firstOfExercise ? (e.progression ?? "") : "",
+                        s.status.rawValue, s.reps.map(String.init) ?? "", num(s.weightKg), num(s.durationS), num(s.distanceM),
+                        "", timestamp(s.loggedAt), num(s.avgHR), num(s.maxHR), effort ?? "", effort == nil ? "" : "RIR",
+                        lastOfExercise ? e.feedbackTags.map { tagCodes[$0] ?? $0 }.joined(separator: ";") : "",
+                        lastOfExercise ? (e.notes ?? "") : "", s.note ?? "",
+                    ])
+                }
+            }
+        }
+        return CSV.write(rows)
+    }
+
+    private static func firstRow(_ w: WorkoutRecord, _ bi: Int, _ ei: Int, _ s: SetRecord) -> Bool {
+        bi == 0 && ei == 0 && w.blocks.first?.exercises.first?.sets.first?.id == s.id
+    }
+}
+
+// MARK: GymApp_Context.md
+
+public enum ContextPack {
+    public static let title = "# Gym context pack"
+
+    public struct Input: Sendable {
+        public var exportedAt: Date
+        public var equipment: [Equipment]
+        public var library: ExerciseLibrary
+        public var workouts: [WorkoutRecord]
+        public var contextLog: (name: String, modified: Date?)?
+
+        public init(exportedAt: Date, equipment: [Equipment], library: ExerciseLibrary, workouts: [WorkoutRecord],
+                    contextLog: (name: String, modified: Date?)? = nil) {
+            self.exportedAt = exportedAt; self.equipment = equipment; self.library = library; self.workouts = workouts
+            self.contextLog = contextLog
+        }
+    }
+
+    public static func markdown(_ input: Input) -> String {
+        var c = Calendar(identifier: .gregorian)
+        c.timeZone = HistoryCSV.timeZone
+        let done = input.workouts.filter { $0.status == .completed && $0.startedAt != nil }
+            .sorted { $0.startedAt! > $1.startedAt! }
+        let now = input.exportedAt
+        var out: [String] = [title, ""]
+        out.append("Exported \(HistoryCSV.timestamp(now)) by the gym app. Latest workout: \(HistoryCSV.timestamp(done.first?.startedAt)).")
+        out.append("Generated data only. Training phase, goals and injury history live in your context log, which stays the authority.")
+        if let log = input.contextLog {
+            let age = log.modified.map { Int(now.timeIntervalSince($0) / 86_400) }
+            out.append("Context log: \(log.name)" + (log.modified.map { ", last changed \(HistoryCSV.day($0))" } ?? "")
+                       + ((age ?? 99) > 14 ? ". **Warning: older than 14 days.**" : "."))
+        }
+
+        out += ["", "## Gym equipment", "", "Only these loads exist. Dumbbells and kettlebells are per hand.", ""]
+        for e in input.equipment {
+            out.append("- \(e.name)" + (e.availableKg.isEmpty ? "" : ": \(loads(e.availableKg))\(e.perSide ? " kg each" : " kg")"))
+        }
+
+        // Performances per exercise, newest first.
+        var performances: [String: [(date: Date, entry: ExerciseEntry)]] = [:]
+        for w in done {
+            for e in w.blocks.flatMap(\.exercises) where e.sets.contains(where: { $0.status == .completed }) {
+                let key = input.library.match(e.exercise)?.name ?? e.exercise
+                if let i = performances[key]?.firstIndex(where: { $0.date == w.startedAt! }) {
+                    performances[key]![i].entry.sets += e.sets   // ramp block and superset of one exercise
+                    performances[key]![i].entry.effortRPE = e.effortRPE ?? performances[key]![i].entry.effortRPE
+                } else {
+                    performances[key, default: []].append((w.startedAt!, e))
+                }
+            }
+        }
+        let recentCutoff = c.date(byAdding: .month, value: -6, to: now)!
+        let recent = input.library.exercises.filter { ($0.preference != .avoid) && (performances[$0.name]?.first?.date ?? .distantPast) >= recentCutoff }
+            .sorted { performances[$0.name]!.first!.date > performances[$1.name]!.first!.date }
+        out += ["", "## Exercises done in the last 6 months", "",
+                "Newest first. Recent = up to the last 4 sessions (working sets as kg x reps; RIR when recorded).", ""]
+        for x in recent {
+            var line = "- **\(x.name)**"
+            var facts: [String] = []
+            if !x.equipmentNames.isEmpty { facts.append(x.equipmentNames.joined(separator: ", ")) }
+            if let m = x.weightMode { facts.append(m.rawValue) }
+            if x.sideMode == .eachSide { facts.append("reps per side") }
+            if !x.primaryMuscles.isEmpty { facts.append(x.primaryMuscles.map(\.displayName).joined(separator: ", ")) }
+            if let p = x.preference, p != .preferred { facts.append("\(p.rawValue) priority") }
+            if !facts.isEmpty { line += " (\(facts.joined(separator: "; ")))" }
+            out.append(line)
+            let perf = performances[x.name]!.prefix(4).map { p -> String in
+                let working = p.entry.sets.filter { $0.status == .completed && $0.kind == .working }
+                let sets = working.isEmpty ? p.entry.sets.filter { $0.status == .completed } : working
+                let rir = p.entry.effortRPE.map { " RIR \(PlanParser.format(10 - $0))" } ?? ""
+                return "\(HistoryCSV.day(p.date)) \(WorkoutSummary.group(sets))\(rir)"
+            }
+            out.append("  - Recent: " + perf.joined(separator: " · "))
+            if let pre = x.precautions, !pre.isEmpty { out.append("  - Precaution: \(pre)") }
+        }
+
+        let others = input.library.exercises.filter { x in !recent.contains { $0.name == x.name } }.sorted { $0.name < $1.name }
+        out += ["", "## Other exercises in the library", "",
+                "Name, then preference and the last time done. Avoid = never suggest; low = only with a reason.", ""]
+        for x in others {
+            var facts: [String] = []
+            if let p = x.preference { facts.append(p.rawValue) }
+            if let last = performances[x.name]?.first?.date { facts.append("last \(HistoryCSV.day(last))") } else { facts.append("never logged") }
+            if let pre = x.precautions, !pre.isEmpty { facts.append("precaution: \(pre)") }
+            out.append("- \(x.name) (\(facts.joined(separator: "; ")))")
+        }
+
+        let fourWeeks = c.date(byAdding: .day, value: -28, to: now)!
+        out += ["", "## Workouts in the last 4 weeks", ""]
+        let lastFour = done.filter { $0.startedAt! >= fourWeeks }
+        if lastFour.isEmpty { out.append("None logged.") }
+        for w in lastFour {
+            let s = WorkoutSummary(record: w, library: input.library)
+            out += s.text(calendar: c).split(separator: "\n").enumerated().map { i, l in i == 0 ? "- \(l)" : "  - \(l)" }
+        }
+
+        out += ["", "## Known gaps", "",
+                "- Cardio from Apple Health and heart rate per set are not in the app yet.",
+                "- The 3-on/1-off cycle position and streak are not tracked yet.",
+                "- FitBod history has no gym, effort or feedback, and its supersets show as separate exercises.",
+                "", "## Plan format", "",
+                "Plans are CSV FormatVersion 1, one row per set, with these columns: " + PlanWriter.columns.joined(separator: ", ") + ".",
+                "The full history is in GymApp_History_v1.csv (same format plus actuals)."]
+        return out.joined(separator: "\n") + "\n"
+    }
+
+    /// "5-35 by 5, 45-125 by 10" style ranges.
+    static func loads(_ kg: [Double]) -> String {
+        var runs: [(start: Double, end: Double, step: Double?)] = []
+        for v in kg.sorted() {
+            if var last = runs.last {
+                let step = v - last.end
+                if last.step == nil || abs(last.step! - step) < 0.001 {
+                    last.end = v; last.step = step; runs[runs.count - 1] = last; continue
+                }
+            }
+            runs.append((v, v, nil))
+        }
+        return runs.map { r in
+            let f = PlanParser.format
+            if r.start == r.end { return f(r.start) }
+            if let step = r.step, r.end - r.start > step + 0.001 { return "\(f(r.start))-\(f(r.end)) by \(f(step))" }
+            return "\(f(r.start)), \(f(r.end))"
+        }.joined(separator: ", ")
+    }
+}
+
+public extension WorkoutSummary {
+    /// A summary from an exported record (no PRs or "vs last": the pack lists recent sessions instead).
+    init(record w: WorkoutRecord, library: ExerciseLibrary) {
+        self.init(name: w.source == .fitbod ? "" : w.name, startedAt: w.startedAt, endedAt: w.endedAt,
+                  sessionRPE: w.sessionRPE, notes: w.notes,
+                  exercises: w.blocks.flatMap(\.exercises).map { e in
+            .init(name: e.exercise, primaryMuscles: library.match(e.exercise)?.primaryMuscles ?? [], sets: e.sets,
+                  effortRPE: e.effortRPE, tags: e.feedbackTags, notes: e.notes)
+        })
+    }
+}
+
+// MARK: Prompt snippet (spec section 7)
+
+public enum PromptSnippet {
+    public static func text(equipment: [Equipment]) -> String {
+        let loads = equipment.filter { !$0.availableKg.isEmpty }
+            .map { "\($0.name): \(ContextPack.loads($0.availableKg)) kg\($0.perSide ? " per hand" : "")" }
+        return """
+        When I ask for a gym routine, also give me a CSV plan in a single code block for my gym app. \
+        Use FormatVersion 1 with exactly these columns: \(PlanWriter.columns.joined(separator: ",")). \
+        One row per set, including warm-up, mobility and ramp sets; in a superset or circuit every round lists every exercise. \
+        Use only exercise names from my context pack (GymApp_Context.md), and only these loads: \(loads.joined(separator: "; ")). \
+        Use rep ranges like 10-12 in TargetReps and RIR 0-4 in TargetRIR. RestS is the rest after that row: 0 between \
+        exercises in a superset, the round rest on the last row of each round. Put one short cue and one progression target \
+        on the first row of each exercise. The table and the CSV must agree. Keep the usual table above the CSV.
+        """
+    }
+}

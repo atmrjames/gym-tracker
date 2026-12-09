@@ -63,7 +63,11 @@ struct RootView: View {
             Tab("Data", systemImage: "externaldrive") { DataView() }
         }
         .environment(router)
-        .task { _ = try? GymStore(context).seedGym() }
+        .task {
+            _ = try? GymStore(context).seedGym()
+            Exporter.shared.attach(context.container)
+            Exporter.shared.schedule()   // catch up on anything changed since the last export
+        }
         .onOpenURL { router.open($0) }
         .sheet(item: $router.pendingPlan) { PlanImportView(text: $0.text) }
         .alert("Can't open that", isPresented: Binding(get: { router.notice != nil }, set: { if !$0 { router.notice = nil } })) {

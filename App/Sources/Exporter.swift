@@ -1,0 +1,230 @@
+import Foundation
+import SwiftData
+import SwiftUI
+import UniformTypeIdentifiers
+import GymCore
+import GymStore
+
+/// Builds the export texts off the main thread.
+@ModelActor
+actor ExportBuilder {
+    func build(exportedAt: Date, contextLog: (name: String, modified: Date?)?) throws -> [ExportFile: String] {
+        let store = GymStore(modelContext)
+        let records = try store.records()
+        let library = try store.library()
+        return [
+            .legacy: FitBod.legacyExport(records, library: library),
+            .history: HistoryCSV.write(records, exportedAt: exportedAt),
+            .context: ContextPack.markdown(.init(exportedAt: exportedAt, equipment: Equipment.gym, library: library,
+                                                 workouts: records, contextLog: contextLog)),
+        ]
+    }
+}
+
+/// Keeps WorkoutExport.csv, GymApp_History_v1.csv and GymApp_Context.md up to date in files the user picked once.
+/// OneDrive can't hand the app a folder, so each file is picked (or created) once and then overwritten in place.
+/// A file is only overwritten if it's blank or this app's own; WorkoutExport.csv also only once the app's history
+/// holds every session in it, so nothing FitBod logged is ever lost.
+@MainActor @Observable
+final class Exporter {
+    static let shared = Exporter()
+
+    private(set) var fileNames: [ExportFile: String] = [:]
+    private(set) var contextLogName: String?
+    private(set) var lastExport: Date?
+    private(set) var problems: [ExportFile: String] = [:]
+    private(set) var running = false
+    var legacyEnabled: Bool {
+        didSet { UserDefaults.standard.set(legacyEnabled, forKey: "export.legacy.enabled"); schedule() }
+    }
+
+    private var container: ModelContainer?
+    private var pending: Task<Void, Never>?
+    private let defaults = UserDefaults.standard
+
+    private init() {
+        legacyEnabled = defaults.bool(forKey: "export.legacy.enabled")
+        lastExport = defaults.object(forKey: "export.last") as? Date
+        for file in ExportFile.allCases { fileNames[file] = defaults.string(forKey: "export.\(file.rawValue).name") }
+        contextLogName = defaults.string(forKey: "export.contextLog.name")
+    }
+
+    func attach(_ container: ModelContainer) { self.container = container }
+
+    var isSetUp: Bool { fileNames.values.contains { $0 != nil } }
+
+    // MARK: Choosing files
+
+    /// Remembers a picked existing file, if it's blank or one this app may overwrite.
+    func choose(_ file: ExportFile, url: URL, created: Bool = false) -> String? {
+        // A file just made with Create new file may not need (or allow) security-scoped access; try anyway.
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        let text: String
+        do { text = try Self.coordinatedRead(url) } catch {
+            // OneDrive doesn't let the app read a file it has only just saved through the save screen.
+            if created { return "Created \(url.lastPathComponent). Now tap \(file.fileName) and use Choose existing file… to link it." }
+            return "Can't read \(url.lastPathComponent): \(error.localizedDescription)"
+        }
+        guard file.isOwnContent(text) else {
+            return "\(url.lastPathComponent) already holds other content, so it won't be overwritten. Pick a blank file or the app's own \(file.fileName)."
+        }
+        do { try remember(url, key: file.rawValue) } catch { return "Couldn't remember that file: \(error.localizedDescription)" }
+        fileNames[file] = url.lastPathComponent
+        problems[file] = nil
+        schedule()
+        return nil
+    }
+
+    func chooseContextLog(_ url: URL) -> String? {
+        guard url.startAccessingSecurityScopedResource() else { return "Can't open \(url.lastPathComponent)." }
+        defer { url.stopAccessingSecurityScopedResource() }
+        do { try remember(url, key: "contextLog") } catch { return "Couldn't remember that file: \(error.localizedDescription)" }
+        contextLogName = url.lastPathComponent
+        schedule()
+        return nil
+    }
+
+    func forget(_ file: ExportFile) {
+        defaults.removeObject(forKey: "export.\(file.rawValue).bookmark")
+        defaults.removeObject(forKey: "export.\(file.rawValue).name")
+        fileNames[file] = nil
+        problems[file] = nil
+    }
+
+    private func remember(_ url: URL, key: String) throws {
+        let data = try url.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil)
+        defaults.set(data, forKey: "export.\(key).bookmark")
+        defaults.set(url.lastPathComponent, forKey: "export.\(key).name")
+    }
+
+    private func resolve(_ key: String) throws -> URL? {
+        guard let data = defaults.data(forKey: "export.\(key).bookmark") else { return nil }
+        var stale = false
+        let url = try URL(resolvingBookmarkData: data, options: [], relativeTo: nil, bookmarkDataIsStale: &stale)
+        if stale, url.startAccessingSecurityScopedResource() {
+            try? remember(url, key: key)
+            url.stopAccessingSecurityScopedResource()
+        }
+        return url
+    }
+
+    // MARK: Exporting
+
+    /// Exports a few seconds after the last change, so a burst of edits writes once.
+    func schedule() {
+        pending?.cancel()
+        pending = Task {
+            try? await Task.sleep(for: .seconds(3))
+            guard !Task.isCancelled else { return }
+            await exportNow()
+        }
+    }
+
+    func exportNow() async {
+        guard let container, isSetUp, !running else { return }
+        running = true
+        defer { running = false }
+        let now = Date()
+        let texts: [ExportFile: String]
+        do {
+            texts = try await ExportBuilder(modelContainer: container).build(exportedAt: now, contextLog: contextLogInfo())
+        } catch {
+            for file in ExportFile.allCases where fileNames[file] != nil { problems[file] = error.localizedDescription }
+            return
+        }
+        var wroteAny = false
+        for file in ExportFile.allCases where fileNames[file] != nil {
+            if file == .legacy && !legacyEnabled { continue }
+            problems[file] = write(texts[file] ?? "", to: file)
+            if problems[file] == nil { wroteAny = true }
+        }
+        if wroteAny {
+            lastExport = now
+            defaults.set(now, forKey: "export.last")
+        }
+    }
+
+    /// Nil on success, else what went wrong.
+    private func write(_ text: String, to file: ExportFile) -> String? {
+        do {
+            guard let url = try resolve(file.rawValue) else { return "Pick the file again." }
+            guard url.startAccessingSecurityScopedResource() else { return "No access to \(url.lastPathComponent). Pick it again." }
+            defer { url.stopAccessingSecurityScopedResource() }
+            // A file that can't be read is never overwritten: it might hold FitBod sessions the app doesn't have.
+            let existing = try Self.coordinatedRead(url)
+            guard file.isOwnContent(existing) else {
+                return "\(url.lastPathComponent) now holds other content, so it wasn't overwritten."
+            }
+            if file == .legacy, !existing.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                let missing = FitBod.missingSessions(in: (try? FitBod.parse(existing)) ?? [], from: (try? FitBod.parse(text)) ?? [])
+                if let newest = missing.first {
+                    return "WorkoutExport.csv has \(missing.count) FitBod session\(missing.count == 1 ? "" : "s") the app doesn't "
+                        + "(newest \(newest.prefix(10))). Import that file under FitBod history first, so nothing is lost."
+                }
+            }
+            if existing == text { return nil }
+            try Self.coordinatedWrite(text, to: url)
+            return nil
+        } catch {
+            return error.localizedDescription
+        }
+    }
+
+    private func contextLogInfo() -> (name: String, modified: Date?)? {
+        guard let url = try? resolve("contextLog"), url.startAccessingSecurityScopedResource() else { return nil }
+        defer { url.stopAccessingSecurityScopedResource() }
+        let modified = try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+        return (url.lastPathComponent, modified)
+    }
+
+    // MARK: Files
+
+    static func coordinatedRead(_ url: URL) throws -> String {
+        var result: Result<String, Error> = .success("")
+        var coordinatorError: NSError?
+        NSFileCoordinator().coordinate(readingItemAt: url, options: [], error: &coordinatorError) { source in
+            result = Result { try String(contentsOf: source, encoding: .utf8) }
+        }
+        if let coordinatorError { throw coordinatorError }
+        return try result.get()
+    }
+
+    /// Written whole to a temporary file and swapped in, so a failed write never leaves half a file.
+    static func coordinatedWrite(_ text: String, to url: URL) throws {
+        var writeError: Error?
+        var coordinatorError: NSError?
+        NSFileCoordinator().coordinate(writingItemAt: url, options: .forReplacing, error: &coordinatorError) { target in
+            do { try Data(text.utf8).write(to: target, options: .atomic) } catch { writeError = error }
+        }
+        if let error = coordinatorError ?? writeError { throw error }
+    }
+}
+
+/// A text file for "Create new file…" (fileExporter).
+struct TextFile: FileDocument {
+    static let readableContentTypes: [UTType] = [.commaSeparatedText, .plainText, .text]
+    var text: String
+    init(text: String) { self.text = text }
+    init(configuration: ReadConfiguration) throws {
+        text = configuration.file.regularFileContents.flatMap { String(data: $0, encoding: .utf8) } ?? ""
+    }
+    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper { FileWrapper(regularFileWithContents: Data(text.utf8)) }
+}
+
+extension ExportFile {
+    var contentType: UTType {
+        switch self {
+        case .legacy, .history: .commaSeparatedText
+        case .context: UTType(filenameExtension: "md") ?? .plainText
+        }
+    }
+
+    var purpose: String {
+        switch self {
+        case .legacy: "FitBod format, read by ChatGPT today"
+        case .history: "Full history, FormatVersion 1"
+        case .context: "Context pack for planning"
+        }
+    }
+}

@@ -101,6 +101,7 @@ enum Session {
         workout.endedAt = .now
         startRest(seconds: 0, workout)
         save(context)
+        Exporter.shared.schedule()
     }
 
     static func setEffort(rir: Int?, _ entry: WorkoutExercise, _ context: ModelContext) {

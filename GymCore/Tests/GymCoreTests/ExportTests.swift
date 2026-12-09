@@ -1,0 +1,88 @@
+import Foundation
+import Testing
+@testable import GymCore
+
+@Suite struct Exports {
+    /// The test plan, done: every set logged at target (low end of range), one skipped, effort and tags on Cable Row.
+    func loggedPlan() throws -> WorkoutRecord {
+        var w = WorkoutRecord(plan: try #require(PlanParser.parse(try fixture("chatgpt-test-plan.csv")).plan))
+        w.status = .completed
+        w.source = .app
+        w.startedAt = Date(timeIntervalSince1970: 1_765_350_000)   // 10 Dec 2025, 18:00 Sydney
+        w.endedAt = w.startedAt!.addingTimeInterval(45 * 60)
+        w.sessionRPE = 7
+        w.notes = "Felt good"
+        for b in w.blocks.indices {
+            for e in w.blocks[b].exercises.indices {
+                for s in w.blocks[b].exercises[e].sets.indices {
+                    var set = w.blocks[b].exercises[e].sets[s]
+                    set.status = .completed
+                    set.reps = set.targetReps?.min
+                    set.weightKg = set.targetWeightKg
+                    set.durationS = set.targetDurationS
+                    w.blocks[b].exercises[e].sets[s] = set
+                }
+            }
+        }
+        w.blocks[1].exercises[0].sets[0].status = .skipped
+        w.blocks[2].exercises[0].effortRPE = 8
+        w.blocks[2].exercises[0].feedbackTags = ["Good technique"]
+        return w
+    }
+
+    @Test func historyHasOneRowPerSetInExecutionOrderWithEffortOnTheLastWorkingSet() throws {
+        let w = try loggedPlan()
+        let table = CSVTable(text: HistoryCSV.write([w], exportedAt: w.endedAt!))
+        #expect(table.rows.count == 19)
+        let exercises = (0..<table.rows.count).map { table.value("Exercise", row: $0) }
+        #expect(Array(exercises.suffix(4)) == ["Hammer Curls", "Dead Bug", "Hammer Curls", "Dead Bug"])
+        let row = (0..<table.rows.count).filter { table.value("Exercise", row: $0) == "Cable Row" }
+        #expect(row.map { table.value("EffortValue", row: $0) } == ["", "", "", "", "2"])
+        #expect(table.value("EffortScale", row: row[4]) == "RIR")
+        #expect(table.value("FeedbackTags", row: row[4]) == "goodTechnique")
+        #expect(table.value("SetNo", row: row[3]) == "2" && table.value("SetType", row: row[3]) == "working")
+        #expect(table.value("StartedAt", row: 0) == "2025-12-10T18:00:00+11:00")
+        #expect(table.value("WorkoutNote", row: 0) == "Felt good" && table.value("WorkoutNote", row: 1) == "")
+        #expect(table.value("SetStatus", row: 1) == "skipped")
+        #expect(table.value("Cue", row: row[0]) == "Keep torso stable and avoid momentum" && table.value("Cue", row: row[1]) == "")
+    }
+
+    @Test func legacyExportFollowsTheOrderSetsWereDone() throws {
+        let rows = try FitBod.parse(FitBod.legacyExport([try loggedPlan()]))
+        #expect(rows.count == 18)   // skipped mobility left out
+        #expect(Array(rows.suffix(4).map(\.exercise)) == ["Hammer Curls", "Dead Bug", "Hammer Curls", "Dead Bug"])
+        #expect(rows.first?.isWarmup == true && rows.first?.exercise == "Upright Bike")
+        #expect(rows.first { $0.exercise == "Dumbbell Lateral Raise" }?.multiplier == 2)
+    }
+
+    @Test func overwritingWorkoutExportOnlyWhenNothingWouldBeLost() throws {
+        let fitbod = try FitBod.parse(sample)
+        let history = WorkoutRecord.fromFitBod(fitbod)
+        #expect(FitBod.missingSessions(in: fitbod, from: try FitBod.parse(FitBod.legacyExport(history))).isEmpty)
+        #expect(FitBod.missingSessions(in: fitbod, from: try FitBod.parse(FitBod.legacyExport([history[1]]))) == [fitbod[0].date])
+        #expect(ExportFile.legacy.isOwnContent(sample) && !ExportFile.history.isOwnContent(sample))
+        #expect(ExportFile.context.isOwnContent("\u{FEFF}\n") && !ExportFile.context.isOwnContent("My notes"))
+    }
+
+    @Test func contextPackListsLoadsRecentWorkAndGaps() throws {
+        var library = ExerciseLibrary([ExerciseRef(name: "Cable Row", equipment: Equipment.named("Mid pulley"), weightMode: .stack)])
+        library.upsert(ExerciseRef(name: "Barbell Squat"), matching: "Barbell Squat")
+        let w = try loggedPlan()
+        let md = ContextPack.markdown(.init(exportedAt: w.endedAt!, equipment: Equipment.gym, library: library, workouts: [w],
+                                            contextLog: ("Health context log.docx", w.endedAt!.addingTimeInterval(-20 * 86_400))))
+        #expect(md.hasPrefix(ContextPack.title))
+        #expect(md.contains("- Press station: 5-35 by 5, 45-125 by 10, 140-200 by 15 kg"))
+        #expect(md.contains("- Dumbbells: 1-10 by 1, 12.5, 15 kg each"))
+        #expect(md.contains("- **Cable Row** (Mid pulley; stack)"))
+        #expect(md.contains("  - Recent: 2025-12-10 125 x 10, 115 x 12, 12 RIR 2"))
+        #expect(md.contains("- Barbell Squat (never logged)"))
+        #expect(md.contains("**Warning: older than 14 days.**"))
+        #expect(md.contains("Cable Row: ramps 85 x 6, 105 x 3 | 125 x 10, 115 x 12, 12 | RPE 8 (RIR 2) | good technique"))
+    }
+
+    @Test func promptSnippetNamesColumnsAndLoads() {
+        let text = PromptSnippet.text(equipment: Equipment.gym)
+        #expect(text.contains(PlanWriter.columns.joined(separator: ",")))
+        #expect(text.contains("Dumbbells: 1-10 by 1, 12.5, 15 kg per hand"))
+    }
+}

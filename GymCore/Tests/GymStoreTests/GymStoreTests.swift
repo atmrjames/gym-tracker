@@ -137,7 +137,28 @@ func legacyRows(_ store: GymStore, sessionOrder: [String]) throws -> [FitBodRow]
         try store.upsert([record])
         let again = try store.upsert([record])
         #expect(again.setsAdded == 0 && again.setsUpdated == 0)
-        #expect(try store.records(source: .plan) == [record])
+        // Stored records also carry the linked library exercise's ID; everything else round-trips.
+        let stored = try store.records(source: .plan).map { r -> WorkoutRecord in
+            var r = r
+            for b in r.blocks.indices { for e in r.blocks[b].exercises.indices { r.blocks[b].exercises[e].exerciseID = nil } }
+            return r
+        }
+        #expect(stored == [record])
+    }
+
+    @Test func deletingAWorkoutKeepsExercisesAndOtherHistory() throws {
+        let (_, store) = try makeStore()
+        let rows = try FitBod.parse(fitbodSample)
+        try store.importFitBod(rows)
+        let workouts = try store.context.fetch(FetchDescriptor<Workout>())
+        let exercises = try count(Exercise.self, store)
+        let removedSets = workouts[0].orderedBlocks.flatMap(\.orderedExercises).flatMap(\.orderedSets).count
+        try store.delete(workouts[0])
+        #expect(try count(Workout.self, store) == workouts.count - 1)
+        #expect(try count(WorkoutSet.self, store) == rows.count - removedSets)
+        #expect(try count(Exercise.self, store) == exercises)
+        let history = HistoryCSV.write(try store.records(), exportedAt: .now)
+        #expect(CSVTable(text: history).rows.count == (try count(WorkoutSet.self, store)))
     }
 
     @Test func reimportedPlanReplacesTheUnstartedOneOnly() throws {

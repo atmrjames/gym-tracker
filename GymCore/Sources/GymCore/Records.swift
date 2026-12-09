@@ -27,6 +27,10 @@ public struct SetRecord: Equatable, Sendable {
     public var legacyMultiplier: Double?
     public var legacyIncline: Double?
     public var legacyResistance: Double?
+    // Filled from the store for exports; imports leave them unset.
+    public var loggedAt: Date? = nil
+    public var avgHR: Double? = nil
+    public var maxHR: Double? = nil
 
     public init(id: UUID, roundNo: Int, kind: SetType, targetReps: RepRange? = nil, targetWeightKg: Double? = nil,
                 targetDurationS: Double? = nil, targetRIR: Int? = nil, restS: Int? = nil, status: SetStatus, reps: Int? = nil,
@@ -47,6 +51,11 @@ public struct ExerciseEntry: Equatable, Sendable {
     public var cue: String?
     public var progression: String?
     public var sets: [SetRecord]
+    // Filled from the store for exports.
+    public var exerciseID: UUID? = nil
+    public var effortRPE: Double? = nil
+    public var feedbackTags: [String] = []
+    public var notes: String? = nil
 
     public init(exercise: String, weightMode: WeightMode? = nil, sideMode: SideMode? = nil, cue: String? = nil,
                 progression: String? = nil, sets: [SetRecord]) {
@@ -79,6 +88,11 @@ public struct WorkoutRecord: Equatable, Sendable {
     /// FitBod's session timestamp exactly as written, for identity and the legacy export.
     public var legacyDate: String?
     public var blocks: [BlockRecord]
+    // Filled from the store for exports.
+    public var endedAt: Date? = nil
+    public var sessionRPE: Double? = nil
+    public var notes: String? = nil
+    public var healthKitWorkoutID: UUID? = nil
 
     public init(id: UUID, planID: String? = nil, name: String, status: WorkoutStatus, source: WorkoutSource,
                 plannedFor: String? = nil, startedAt: Date? = nil, estimatedMinutes: Int? = nil, legacyDate: String? = nil,
