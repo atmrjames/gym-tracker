@@ -23,3 +23,13 @@ import Testing
         #expect(t.value("Missing", row: 0) == "")
     }
 }
+
+@Suite struct Kinds {
+    @Test func detectsEachFile() throws {
+        #expect(CSVKind.detect(try fixture("chatgpt-test-plan.csv")) == .plan)
+        #expect(CSVKind.detect("Date,Exercise,Reps,Weight(kg),Duration(s),Distance(m),Incline,Resistance,isWarmup,Note,multiplier\n") == .fitbodExport)
+        #expect(CSVKind.detect("FormatVersion,Exercise,Aliases\n1,Row,\n") == .library)
+        #expect(CSVKind.detect("hello") == .unknown)
+        #expect(CSVKind.detect("{\\rtf1\\ansi FormatVersion,Exercise}") == .richText)
+    }
+}

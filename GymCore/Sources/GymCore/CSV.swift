@@ -74,3 +74,27 @@ public struct CSVTable: Sendable {
         return rows[row][c].trimmingCharacters(in: .whitespaces)
     }
 }
+
+/// Which of the app's CSV files a text is, from its header, so a wrong pick gets a helpful message.
+public enum CSVKind: String, Sendable {
+    case fitbodExport, library, plan, richText, unknown
+
+    public static func detect(_ text: String) -> CSVKind {
+        if text.trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("{\\rtf") { return .richText }
+        let header = Set(CSVTable(text: PlanParser.stripCodeFences(text)).header)
+        if header.isSuperset(of: ["Date", "Exercise", "multiplier"]) { return .fitbodExport }
+        if header.isSuperset(of: ["FormatVersion", "PlanID"]) { return .plan }
+        if header.isSuperset(of: ["FormatVersion", "Exercise"]) { return .library }
+        return .unknown
+    }
+
+    public var fileDescription: String {
+        switch self {
+        case .fitbodExport: "a FitBod export (WorkoutExport.csv)"
+        case .library: "an exercise library file"
+        case .plan: "a workout plan"
+        case .richText: "rich text (saved from TextEdit or Notes), not plain CSV"
+        case .unknown: "not one of the app's CSV files"
+        }
+    }
+}

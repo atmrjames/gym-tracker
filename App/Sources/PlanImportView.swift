@@ -1,0 +1,211 @@
+import SwiftUI
+import SwiftData
+import GymCore
+import GymStore
+
+/// Text waiting to be previewed as a plan (pasted, picked or shared into the app).
+struct PendingPlan: Identifiable {
+    let id = UUID()
+    let text: String
+}
+
+@MainActor @Observable
+final class AppRouter {
+    var pendingPlan: PendingPlan?
+    var notice: String?
+
+    /// Routes a file opened from another app or the share sheet.
+    func open(_ url: URL) {
+        do {
+            let text = try ImportModel.read(url)
+            let kind = CSVKind.detect(text)
+            if kind == .plan { pendingPlan = PendingPlan(text: text) }
+            else { notice = "That file is \(kind.fileDescription). Import FitBod history and the exercise library from the Data tab." }
+        } catch {
+            notice = "Couldn't read that file: \(error.localizedDescription)"
+        }
+    }
+}
+
+/// Spec section 3: the plan as it will run, with flags to resolve before saving. Nothing is snapped silently.
+struct PlanImportView: View {
+    let text: String
+    @Environment(\.modelContext) private var context
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var parsed: PlanImport?
+    @State private var library = ExerciseLibrary()
+    @State private var loadChoices: [Int: Double] = [:]
+    @State private var mapping: [String: String] = [:]
+    @State private var existing: WorkoutStatus?
+    @State private var saveError: String?
+
+    private var plan: Plan? { parsed?.plan }
+    private var problems: [PlanReview.LoadProblem] { plan.map { PlanReview.loadProblems($0, library: library) } ?? [] }
+    private var unknown: [String] { plan.map { PlanReview.unknownExercises($0, library: library) } ?? [] }
+    private var adjusted: Plan? { plan.map { PlanReview.apply($0, loads: loadChoices, mapping: mapping) } }
+    private var canSave: Bool {
+        parsed?.canSave == true && problems.allSatisfy { loadChoices[$0.line] != nil }
+            && (existing == nil || existing == .planned)
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if let parsed, let plan {
+                    header(plan)
+                    if !problems.isEmpty { loadSection }
+                    if !unknown.isEmpty { unknownSection }
+                    issuesSection(parsed)
+                    if let adjusted { preview(WorkoutRecord(plan: adjusted)) }
+                } else if let parsed {
+                    issuesSection(parsed)
+                } else {
+                    ProgressView()
+                }
+            }
+            .navigationTitle("Plan preview")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) { Button("Save") { save() }.disabled(!canSave) }
+            }
+            .task { load() }
+        }
+    }
+
+    private func header(_ plan: Plan) -> some View {
+        Section {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(plan.workoutName).font(.title3.bold())
+                Text([plan.workoutDate, plan.estMinutes.map { "about \($0) min" }, "\(plan.rows.count) rows"]
+                    .compactMap { $0 }.joined(separator: " · "))
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            switch existing {
+            case .planned?: Label("Replaces the saved plan with the same PlanID.", systemImage: "arrow.triangle.2.circlepath")
+            case .some: Label("This plan has already been started, so it can't be replaced.", systemImage: "xmark.octagon")
+                .foregroundStyle(.red)
+            case nil: EmptyView()
+            }
+            if let saveError { Text(saveError).foregroundStyle(.red) }
+        }
+    }
+
+    private var loadSection: some View {
+        Section {
+            ForEach(problems) { p in
+                VStack(alignment: .leading) {
+                    Text("\(p.exercise): \(Fmt.kg(p.kg)) isn't on \(p.equipment)").font(.callout)
+                    Picker("Use", selection: Binding(get: { loadChoices[p.line] }, set: { loadChoices[p.line] = $0 })) {
+                        Text("Choose").tag(Double?.none)
+                        if let lower = p.lower { Text(Fmt.kg(lower)).tag(Double?.some(lower)) }
+                        if let higher = p.higher { Text(Fmt.kg(higher)).tag(Double?.some(higher)) }
+                    }
+                    .pickerStyle(.segmented)
+                }
+            }
+        } header: { Text("Choose a weight") }
+    }
+
+    private var unknownSection: some View {
+        Section {
+            ForEach(unknown, id: \.self) { name in
+                NavigationLink {
+                    ExercisePicker(title: name, library: library) { mapping[name] = $0 }
+                } label: {
+                    LabeledContent(name, value: mapping[name].map { "→ \($0)" } ?? "Create new")
+                }
+            }
+        } header: { Text("New exercises") } footer: {
+            Text("Map each to one you already have (it's remembered as an alias), or leave it to be created.")
+        }
+    }
+
+    private func issuesSection(_ parsed: PlanImport) -> some View {
+        // Load and unknown-exercise warnings are handled above; show the rest.
+        let shown = parsed.issues.filter { $0.severity == .error
+            || !($0.message.contains("isn't available on") || $0.message.contains("isn't in your library")) }
+        return Section("Checks") {
+            if shown.isEmpty { Label("No other problems", systemImage: "checkmark.circle").foregroundStyle(.green) }
+            ForEach(Array(shown.enumerated()), id: \.offset) { _, issue in
+                Label(issue.description, systemImage: issue.severity == .error ? "xmark.octagon" : "exclamationmark.triangle")
+                    .foregroundStyle(issue.severity == .error ? .red : .orange)
+                    .font(.callout)
+            }
+        }
+    }
+
+    private func preview(_ record: WorkoutRecord) -> some View {
+        ForEach(Array(record.blocks.enumerated()), id: \.offset) { index, block in
+            Section(block.kind == .single ? "Block \(index + 1)" : "Block \(index + 1) · \(block.kind.rawValue) × \(block.rounds)") {
+                ForEach(Array(block.exercises.enumerated()), id: \.offset) { _, entry in
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(entry.exercise).font(.headline)
+                        if let cue = entry.cue { Text(cue).font(.caption).foregroundStyle(.secondary) }
+                        ForEach(Array(entry.sets.enumerated()), id: \.offset) { _, set in
+                            Text(target(set)).font(.callout)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func target(_ s: SetRecord) -> String {
+        var parts = [s.kind == .working ? "" : s.kind.rawValue.capitalized]
+        if let reps = s.targetReps { parts.append("\(reps) reps") }
+        if let kg = s.targetWeightKg { parts.append(Fmt.kg(kg)) }
+        if let d = s.targetDurationS { parts.append(Fmt.duration(d)) }
+        if let rir = s.targetRIR { parts.append("RIR \(rir)") }
+        if let rest = s.restS { parts.append(rest == 0 ? "no rest" : "rest \(Fmt.duration(Double(rest)))") }
+        return parts.filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+
+    private func load() {
+        let store = GymStore(context)
+        library = (try? store.library()) ?? ExerciseLibrary()
+        let result = PlanParser.parse(text, library: library)
+        parsed = result
+        if let plan = result.plan, let w = try? store.workout(uid: WorkoutRecord(plan: plan).id) {
+            existing = WorkoutStatus(rawValue: w.statusRaw)
+        }
+    }
+
+    private func save() {
+        guard let adjusted else { return }
+        do {
+            let store = GymStore(context)
+            var lib = library
+            for name in unknown {
+                if let target = mapping[name], var ref = lib.match(target) {
+                    ref.aliases.append(name)
+                    lib.upsert(ref)
+                } else if mapping[name] == nil {
+                    lib.add(PlanReview.newExercise(name, in: adjusted))
+                }
+            }
+            try store.upsert(library: lib)
+            try store.savePlan(WorkoutRecord(plan: adjusted))
+            dismiss()
+        } catch {
+            saveError = error.localizedDescription
+        }
+    }
+}
+
+struct ExercisePicker: View {
+    let title: String
+    let library: ExerciseLibrary
+    let choose: (String) -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var search = ""
+
+    var body: some View {
+        List(library.exercises.filter { search.isEmpty || $0.name.localizedCaseInsensitiveContains(search) }, id: \.name) { e in
+            Button(e.name) { choose(e.name); dismiss() }
+        }
+        .searchable(text: $search)
+        .navigationTitle(title)
+    }
+}

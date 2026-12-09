@@ -2,8 +2,12 @@ import SwiftUI
 import SwiftData
 import GymCore
 import GymStore
+import UniformTypeIdentifiers
 
 struct HomeView: View {
+    @Environment(AppRouter.self) private var router
+    @Environment(\.modelContext) private var context
+    @State private var pickingFile = false
     @Query(filter: #Predicate<Workout> { $0.statusRaw == "planned" }, sort: [SortDescriptor(\Workout.plannedFor)]) private var planned: [Workout]
     @Query private var recent: [Workout]
 
@@ -19,10 +23,14 @@ struct HomeView: View {
             List {
                 Section("Planned") {
                     if planned.isEmpty {
-                        Text("No planned workouts. Plan import arrives in the next update.").foregroundStyle(.secondary)
+                        Text("No planned workouts. Copy the CSV from ChatGPT, then tap +.").foregroundStyle(.secondary)
                     }
                     ForEach(planned) { w in
                         NavigationLink(value: w) { WorkoutRow(workout: w) }
+                    }
+                    .onDelete { offsets in
+                        for i in offsets { context.delete(planned[i]) }
+                        try? context.save()
                     }
                 }
                 Section("Recent") {
@@ -35,6 +43,18 @@ struct HomeView: View {
                 }
             }
             .navigationTitle("Gym")
+            .toolbar {
+                Menu {
+                    Button("Paste plan", systemImage: "doc.on.clipboard") {
+                        if let text = UIPasteboard.general.string { router.pendingPlan = PendingPlan(text: text) }
+                        else { router.notice = "The clipboard has no text. Copy the plan's CSV from ChatGPT first." }
+                    }
+                    Button("Open plan file", systemImage: "folder") { pickingFile = true }
+                } label: { Image(systemName: "plus") }
+            }
+            .fileImporter(isPresented: $pickingFile, allowedContentTypes: [.commaSeparatedText, .plainText, .text]) { result in
+                if case .success(let url) = result { router.open(url) }
+            }
             .navigationDestination(for: Workout.self) { WorkoutDetailView(workout: $0) }
         }
     }
