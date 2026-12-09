@@ -14,9 +14,13 @@ struct HistoryView: View {
             List {
                 ForEach(workouts) { w in
                     NavigationLink(value: w) { WorkoutRow(workout: w) }
+                        // Not .onDelete or a .destructive swipe button: both remove the row from the list at once
+                        // and expect the data to go with it, so a confirmation first leaves the list a row short
+                        // and UICollectionView crashes ("invalid number of items"). A plain red button just asks.
+                        .swipeActions(allowsFullSwipe: false) {
+                            Button("Delete", systemImage: "trash") { deleting = w }.tint(.red)
+                        }
                 }
-                // The standard delete: the row closes its swipe at once, then the dialog asks.
-                .onDelete { offsets in deleting = offsets.first.map { workouts[$0] } }
             }
             .deleteConfirmation($deleting, fromList: true)
             .overlay {
