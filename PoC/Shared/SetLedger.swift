@@ -15,6 +15,11 @@ struct SetLog: Codable, Identifiable, Hashable {
     }
 }
 
+/// Live heart rate the Watch sends over the mirrored session, as a fallback to the mirrored builder's statistics.
+struct HeartRateUpdate: Codable {
+    var bpm: Double
+}
+
 /// Dedupes sets by ID and persists them, so an app kill or relaunch loses nothing.
 @MainActor
 final class SetLedger: ObservableObject {

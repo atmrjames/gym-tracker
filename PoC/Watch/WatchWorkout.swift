@@ -100,6 +100,12 @@ final class WatchWorkout: NSObject, ObservableObject {
         }
     }
 
+    private func sendHeartRate(_ bpm: Double) {
+        guard let session, session.state == .running,
+              let data = try? JSONEncoder().encode(HeartRateUpdate(bpm: bpm)) else { return }
+        Task { try? await session.sendToRemoteWorkoutSession(data: data) }
+    }
+
     private func attach(_ session: HKWorkoutSession, _ builder: HKLiveWorkoutBuilder) {
         self.session = session
         self.builder = builder
@@ -159,6 +165,10 @@ extension WatchWorkout: HKLiveWorkoutBuilderDelegate {
                                     didCollectDataOf collectedTypes: Set<HKSampleType>) {
         let bpm = HKUnit.count().unitDivided(by: .minute())
         let hr = workoutBuilder.statistics(for: HKQuantityType(.heartRate))?.mostRecentQuantity()?.doubleValue(for: bpm)
-        Task { @MainActor in if let hr { self.heartRate = hr } }
+        Task { @MainActor in
+            guard let hr else { return }
+            self.heartRate = hr
+            self.sendHeartRate(hr)
+        }
     }
 }

@@ -16,6 +16,8 @@ final class PhoneWorkout: NSObject, ObservableObject {
     @Published var events: [String] = []
 
     private var session: HKWorkoutSession?
+    /// Held strongly: the mirrored builder's delegate is weak and the builder isn't kept alive otherwise.
+    private var builder: HKLiveWorkoutBuilder?
     private var ledgerChanges: AnyCancellable?
 
     override init() {
@@ -31,7 +33,9 @@ final class PhoneWorkout: NSObject, ObservableObject {
                 let isNew = me.state == .ended || me.state == .notStarted
                 me.session = session
                 session.delegate = me
-                session.associatedWorkoutBuilder().delegate = me
+                let builder = session.associatedWorkoutBuilder()
+                builder.delegate = me
+                me.builder = builder
                 me.state = session.state
                 if isNew { me.ledger.reset() }
                 me.note(isNew ? "Mirrored session received" : "Mirrored session re-attached after Watch recovery")
@@ -183,7 +187,11 @@ extension PhoneWorkout: HKWorkoutSessionDelegate {
     nonisolated func workoutSession(_ workoutSession: HKWorkoutSession,
                                     didReceiveDataFromRemoteWorkoutSession data: [Data]) {
         let logs = data.compactMap { try? JSONDecoder().decode(SetLog.self, from: $0) }
-        Task { @MainActor in for log in logs { self.ledger.add(log, fromRemote: true) } }
+        let rates = data.compactMap { try? JSONDecoder().decode(HeartRateUpdate.self, from: $0) }
+        Task { @MainActor in
+            for log in logs { self.ledger.add(log, fromRemote: true) }
+            if let latest = rates.last { self.heartRate = latest.bpm }
+        }
     }
 
     nonisolated func workoutSession(_ workoutSession: HKWorkoutSession,
