@@ -63,11 +63,43 @@ import Testing
         #expect(result.issues.contains { $0.message.contains("muscle 'Wings'") })
     }
 
+    @Test func aliasNamingAnotherExerciseMergesIt() throws {
+        let lib = ExerciseLibrary([ExerciseRef(name: "Leg Press", weightMode: .stack),
+                                   ExerciseRef(name: "Machine Leg Press", aliases: ["Seated Leg Press"], weightMode: .stack),
+                                   ExerciseRef(name: "Standing Leg Curl", weightMode: .perSide)])
+        let text = """
+        FormatVersion,Exercise,Aliases,WeightMode,SideMode,PrimaryMuscles,Preference
+        1,Leg Press,Machine Leg Press,stack,,Quads,low
+        1,Standing Leg Curl,,stack,eachSide,Hamstrings,preferred
+        """
+        let result = LibraryCSV.parse(text, into: lib)
+        #expect(result.errors.isEmpty)
+        #expect(result.merged == ["Machine Leg Press → Leg Press"])
+        #expect(result.library.exercises.map(\.name) == ["Leg Press", "Standing Leg Curl"])
+        let press = try #require(result.library.match("Seated Leg Press"))
+        #expect(press.name == "Leg Press" && press.aliases == ["Machine Leg Press", "Seated Leg Press"] && press.preference == .low)
+        let curl = try #require(result.library.match("Standing Leg Curl"))
+        #expect(curl.weightMode == .stack && curl.sideMode == .eachSide)
+    }
+
+    @Test func aliasThatIsAlsoItsOwnRowIsNotMerged() {
+        let lib = ExerciseLibrary([ExerciseRef(name: "Leg Press"), ExerciseRef(name: "Machine Leg Press")])
+        let text = """
+        FormatVersion,Exercise,Aliases,PrimaryMuscles
+        1,Leg Press,Machine Leg Press,Quads
+        1,Machine Leg Press,,Quads
+        """
+        let result = LibraryCSV.parse(text, into: lib)
+        #expect(result.merged.isEmpty && result.library.exercises.count == 2)
+        #expect(result.issues.contains { $0.message.contains("also listed as its own exercise") })
+    }
+
     @Test func roundTripsThroughWriteAndParse() throws {
         var e = ExerciseRef(name: "Seated Row", equipment: .stack, weightMode: .stack)
         e.primaryMuscles = [.upperBack, .lats]
         e.secondaryMuscles = [.biceps]
         e.preference = .avoid
+        e.sideMode = .alternating
         e.precautions = "Neutral spine;\nno jerking"
         let lib = ExerciseLibrary([e])
         let back = LibraryCSV.parse(LibraryCSV.write(lib), into: ExerciseLibrary())

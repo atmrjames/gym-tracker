@@ -37,6 +37,19 @@ import Testing
         #expect(w.startedAt == FitBod.date("2026-12-06 07:57:07 +0000"))
     }
 
+    @Test func warmupBeforeAMainSetIsARampOtherwiseAWarmupExercise() throws {
+        let text = """
+        Date,Exercise,Reps,Weight(kg),Duration(s),Distance(m),Incline,Resistance,isWarmup,Note,multiplier
+        2026-12-07 07:00:00 +0000,Cycling - Stationary, 0,0.0,300.0,0.0,0.0,0.0,true,, 0.0
+        2026-12-07 07:00:00 +0000,Lat Pulldown, 10,0.0,0.0,0.0,0.0,0.0,true,, 1.0
+        2026-12-07 07:00:00 +0000,Lat Pulldown, 8,45.0,0.0,0.0,0.0,0.0,true,, 1.0
+        2026-12-07 07:00:00 +0000,Lat Pulldown, 10,65.0,0.0,0.0,0.0,0.0,false,, 1.0
+        """
+        let w = try #require(WorkoutRecord.fromFitBod(try FitBod.parse(text)).first)
+        #expect(w.blocks[0].exercises[0].sets.map(\.kind) == [.warmup])
+        #expect(w.blocks[1].exercises[0].sets.map(\.kind) == [.ramp, .ramp, .working])
+    }
+
     @Test func fitbodToRecordsToLegacyRoundTrips() throws {
         let rows = try FitBod.parse(sample)
         #expect(FitBod.rows(from: WorkoutRecord.fromFitBod(rows)) == rows)

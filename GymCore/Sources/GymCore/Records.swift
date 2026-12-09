@@ -152,7 +152,8 @@ public extension WorkoutRecord {
 // MARK: FitBod history
 
 public extension WorkoutRecord {
-    /// One FitBod session: each run of consecutive rows of one exercise becomes a single block.
+    /// One FitBod session: each run of consecutive rows of one exercise becomes a single block (FitBod's supersets
+    /// aren't recorded, so they show as separate exercises).
     init(fitbodSession date: String, rows: [FitBodRow], library: ExerciseLibrary = ExerciseLibrary()) {
         var blocks: [BlockRecord] = []
         for (row, identity) in zip(rows, FitBod.identities(rows)) {
@@ -162,7 +163,7 @@ public extension WorkoutRecord {
                                   cue: nil, progression: nil, sets: []),
                 ]))
             }
-            let kind: SetType = row.isWarmup ? (row.weightKg > 0 ? .ramp : .warmup) : .working
+            let kind: SetType = row.isWarmup ? .warmup : .working
             let set = SetRecord(id: StableID.make("fitbod|\(identity)"), roundNo: 1, kind: kind, status: .completed,
                                 reps: row.reps == 0 ? nil : row.reps, weightKg: row.weightKg == 0 ? nil : row.weightKg,
                                 durationS: row.durationS == 0 ? nil : row.durationS,
@@ -170,6 +171,14 @@ public extension WorkoutRecord {
                                 note: row.note.isEmpty ? nil : row.note, legacyMultiplier: row.multiplier,
                                 legacyIncline: row.incline, legacyResistance: row.resistance)
             blocks[blocks.count - 1].exercises[0].sets.append(set)
+        }
+        // James's rule: warm-up sets before a main set of the same exercise are ramps (any weight);
+        // an exercise done only as warm-up is a warm-up exercise.
+        for b in blocks.indices {
+            let hasMain = blocks[b].exercises[0].sets.contains { $0.kind == .working }
+            for s in blocks[b].exercises[0].sets.indices where blocks[b].exercises[0].sets[s].kind != .working {
+                blocks[b].exercises[0].sets[s].kind = hasMain ? .ramp : .warmup
+            }
         }
         self.init(id: StableID.make("fitbod|\(date)"), planID: nil, name: "FitBod workout", status: .completed, source: .fitbod,
                   plannedFor: nil, startedAt: FitBod.date(date), estimatedMinutes: nil, legacyDate: date, blocks: blocks)

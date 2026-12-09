@@ -40,6 +40,7 @@ import GymCore
     public var equipmentName: String?
     public var measurementRaw: String = GymCore.Measurement.repsWeight.rawValue
     public var weightModeRaw: String?
+    public var sideModeRaw: String?
     public var needsConfirmation: Bool = false
     public var primaryMuscles: [String] = []
     public var secondaryMuscles: [String] = []

@@ -6,7 +6,7 @@ import Foundation
 public enum LibraryCSV {
     public static let formatVersion = 1
     public static let columns = ["FormatVersion", "Exercise", "Aliases", "Equipment", "Measurement", "WeightMode",
-                                 "PrimaryMuscles", "SecondaryMuscles", "TertiaryMuscles", "Preference", "DefaultRestS",
+                                 "SideMode", "PrimaryMuscles", "SecondaryMuscles", "TertiaryMuscles", "Preference", "DefaultRestS",
                                  "Precautions", "Notes", "Link"]
     /// Written for the AI's context only; ignored on import.
     public static let infoColumns = ["TimesLogged", "LastLogged"]
@@ -25,7 +25,7 @@ public enum LibraryCSV {
         }
         let body = sorted.map { e -> [String] in
             ["\(formatVersion)", e.name, e.aliases.joined(separator: "; "), e.equipmentName ?? "", e.measurement.rawValue,
-             e.weightMode?.rawValue ?? "", list(e.primaryMuscles), list(e.secondaryMuscles), list(e.tertiaryMuscles),
+             e.weightMode?.rawValue ?? "", e.sideMode?.rawValue ?? "", list(e.primaryMuscles), list(e.secondaryMuscles), list(e.tertiaryMuscles),
              e.preference?.rawValue ?? "", e.defaultRestS.map(String.init) ?? "", e.precautions ?? "", e.notes ?? "",
              e.link ?? "", usage[e.name].map { "\($0.sets)" } ?? "0", usage[e.name]?.last ?? ""]
         }
@@ -36,6 +36,8 @@ public enum LibraryCSV {
         public var library: ExerciseLibrary
         public var added: [String]
         public var updated: [String]
+        /// Exercises absorbed into another because the file lists them as its alias: "Machine Leg Press → Leg Press".
+        public var merged: [String]
         public var issues: [ImportIssue]
         public var errors: [ImportIssue] { issues.filter { $0.severity == .error } }
     }
@@ -43,14 +45,14 @@ public enum LibraryCSV {
     /// Merges the file into `base`. Rows with errors are skipped; everything else applies.
     public static func parse(_ text: String, into base: ExerciseLibrary) -> Import {
         var library = base
-        var added: [String] = [], updated: [String] = [], issues: [ImportIssue] = []
+        var added: [String] = [], updated: [String] = [], merged: [String] = [], issues: [ImportIssue] = []
         func error(_ line: Int?, _ m: String) { issues.append(ImportIssue(severity: .error, line: line, message: m)) }
         func warn(_ line: Int?, _ m: String) { issues.append(ImportIssue(severity: .warning, line: line, message: m)) }
 
         let table = CSVTable(text: PlanParser.stripCodeFences(text))
         guard table.has("FormatVersion"), table.has("Exercise") else {
             error(nil, "Missing required columns FormatVersion and Exercise.")
-            return Import(library: library, added: [], updated: [], issues: issues)
+            return Import(library: library, added: [], updated: [], merged: [], issues: issues)
         }
         var seen: Set<String> = []
         for r in table.rows.indices {
@@ -80,6 +82,7 @@ public enum LibraryCSV {
             }
             let measurement = parseEnum("Measurement", Measurement.self)
             let weightMode = parseEnum("WeightMode", WeightMode.self)
+            let sideMode = parseEnum("SideMode", SideMode.self)
             let preference = parseEnum("Preference", ExercisePreference.self)
             var rest: Int?
             if !v("DefaultRestS").isEmpty {
@@ -93,13 +96,23 @@ public enum LibraryCSV {
                 warn(line, "\(name) matched \(existing!.name) by alias; updated that exercise.")
             }
             let aliases = v("Aliases").split(separator: ";").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+            let fileNames = Set(table.rows.indices.map { ExerciseLibrary.key(table.value("Exercise", row: $0)) })
+            var absorbed: [String] = []
             for a in aliases where !e.aliases.contains(where: { ExerciseLibrary.key($0) == ExerciseLibrary.key(a) }) && ExerciseLibrary.key(a) != ExerciseLibrary.key(e.name) {
                 if let other = library.match(a), ExerciseLibrary.key(other.name) != ExerciseLibrary.key(e.name) {
-                    warn(line, "Alias '\(a)' already belongs to \(other.name); left out.")
+                    // An alias naming another exercise merges it in, unless the file also keeps that one as its own row.
+                    if fileNames.contains(ExerciseLibrary.key(other.name)) {
+                        warn(line, "Alias '\(a)' is also listed as its own exercise; left out.")
+                    } else {
+                        for n in [other.name] + other.aliases where !e.aliases.contains(n) { e.aliases.append(n) }
+                        absorbed.append(other.name)
+                        merged.append("\(other.name) → \(e.name)")
+                    }
                 } else {
                     e.aliases.append(a)
                 }
             }
+            for name in absorbed { library.remove(named: name) }
             let equipment = v("Equipment")
             if !equipment.isEmpty {
                 e.equipmentName = equipment
@@ -110,6 +123,7 @@ public enum LibraryCSV {
             }
             if let measurement { e.measurement = measurement }
             if let weightMode { e.weightMode = weightMode; e.needsConfirmation = false }
+            if let sideMode { e.sideMode = sideMode }
             if let m = muscles("PrimaryMuscles") { e.primaryMuscles = m }
             if let m = muscles("SecondaryMuscles") { e.secondaryMuscles = m }
             if let m = muscles("TertiaryMuscles") { e.tertiaryMuscles = m }
@@ -124,7 +138,7 @@ public enum LibraryCSV {
             library.upsert(e, matching: existing?.name ?? name)
             if existing == nil { added.append(name) } else if existing != e { updated.append(e.name) }
         }
-        return Import(library: library, added: added, updated: updated, issues: issues)
+        return Import(library: library, added: added, updated: updated, merged: merged, issues: issues)
     }
 }
 

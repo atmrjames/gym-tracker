@@ -40,6 +40,8 @@ public struct ExerciseRef: Equatable, Sendable {
     public var equipment: Equipment?
     public var measurement: Measurement
     public var weightMode: WeightMode?
+    /// How unilateral work is done by default (e.g. Standing Leg Curl: one stack weight, each leg in turn).
+    public var sideMode: SideMode?
     /// Set when the weight mode was guessed from FitBod's multiplier and needs a once-only confirmation.
     public var needsConfirmation: Bool
     /// Equipment name as written in the library file, kept even when it isn't one of the gym's known pieces.
@@ -66,7 +68,9 @@ public struct ExerciseRef: Equatable, Sendable {
 }
 
 /// How the AI should treat an exercise when planning (spec section 11).
-public enum ExercisePreference: String, Sendable, CaseIterable { case preferred, occasional, avoid }
+/// preferred: plan regularly; occasional: for variety; low: only with a reason (e.g. while an injury settles);
+/// avoid: never plan.
+public enum ExercisePreference: String, Sendable, CaseIterable { case preferred, occasional, low, avoid }
 
 /// Fixed muscle vocabulary, so filters and the recovery map later don't depend on free text.
 public enum Muscle: String, Sendable, CaseIterable {
@@ -131,6 +135,14 @@ public struct ExerciseLibrary: Sendable {
         guard let i = lookup[Self.key(name ?? exercise.name)] else { add(exercise); return }
         exercises[i] = exercise
         for n in [exercise.name] + exercise.aliases where lookup[Self.key(n)] == nil { lookup[Self.key(n)] = i }
+    }
+
+    /// Removes an exercise (e.g. when merged into another).
+    public mutating func remove(named name: String) {
+        guard let i = lookup[Self.key(name)] else { return }
+        var rest = exercises
+        rest.remove(at: i)
+        self = ExerciseLibrary(rest)
     }
 
     /// Matched by name, then alias; case and spacing don't matter.

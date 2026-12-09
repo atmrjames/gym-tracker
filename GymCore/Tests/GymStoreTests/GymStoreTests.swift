@@ -85,6 +85,24 @@ func legacyRows(_ store: GymStore, sessionOrder: [String]) throws -> [FitBodRow]
         #expect(uses.count == 1 && uses[0].exercise?.precautions == "Neutral spine")
     }
 
+    @Test func mergedExerciseMovesItsHistory() throws {
+        let (_, store) = try makeStore()
+        try store.importFitBod(try FitBod.parse(fitbodSample))
+        let text = """
+        FormatVersion,Exercise,Aliases,PrimaryMuscles
+        1,Cable Row,Isometric Leg Extension,Upper back
+        """
+        let merged = LibraryCSV.parse(text, into: try store.library())
+        #expect(merged.merged == ["Isometric Leg Extension → Cable Row"])
+        try store.upsert(library: merged.library)
+        #expect(try count(Exercise.self, store) == 3)
+        let uses = try store.context.fetch(FetchDescriptor<WorkoutExercise>()).filter { $0.exerciseName == "Isometric Leg Extension" }
+        #expect(uses.count == 1 && uses[0].exercise?.name == "Cable Row")
+        // History keeps its original name, so the legacy export is unchanged.
+        let rows = try FitBod.parse(fitbodSample)
+        #expect(try legacyRows(store, sessionOrder: FitBod.sessions(rows).map(\.date)) == rows)
+    }
+
     @Test func gymSeedIsIdempotent() throws {
         let (_, store) = try makeStore()
         try store.seedGym()

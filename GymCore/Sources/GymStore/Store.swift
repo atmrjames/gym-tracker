@@ -54,11 +54,20 @@ public struct GymStore {
             let model = ([ref.name] + ref.aliases).lazy.compactMap { byKey[Self.key($0)] }.first ?? {
                 let m = Exercise(name: ref.name); context.insert(m); return m
             }()
+            // Other stored exercises now named as this one's aliases were merged into it: move their history over.
+            for n in ref.aliases {
+                if let other = byKey[Self.key(n)], other !== model {
+                    for use in other.uses ?? [] { use.exercise = model }
+                    for k in byKey.keys where byKey[k] === other { byKey[k] = model }
+                    context.delete(other)
+                }
+            }
             model.name = ref.name
             model.aliases = ref.aliases
             model.equipmentName = ref.equipmentName
             model.measurementRaw = ref.measurement.rawValue
             model.weightModeRaw = ref.weightMode?.rawValue
+            model.sideModeRaw = ref.sideMode?.rawValue
             model.needsConfirmation = ref.needsConfirmation
             model.primaryMuscles = ref.primaryMuscles.map(\.rawValue)
             model.secondaryMuscles = ref.secondaryMuscles.map(\.rawValue)
@@ -80,6 +89,7 @@ public struct GymStore {
                                 measurement: GymCore.Measurement(rawValue: m.measurementRaw) ?? .repsWeight,
                                 weightMode: m.weightModeRaw.flatMap(WeightMode.init), needsConfirmation: m.needsConfirmation)
             r.equipmentName = m.equipmentName
+            r.sideMode = m.sideModeRaw.flatMap(SideMode.init)
             r.primaryMuscles = m.primaryMuscles.compactMap(Muscle.init(rawValue:))
             r.secondaryMuscles = m.secondaryMuscles.compactMap(Muscle.init(rawValue:))
             r.tertiaryMuscles = m.tertiaryMuscles.compactMap(Muscle.init(rawValue:))
