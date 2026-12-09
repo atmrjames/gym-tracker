@@ -31,6 +31,12 @@ targets:
         UILaunchScreen: {}
         UIBackgroundModes: [remote-notification]
         ITSAppUsesNonExemptEncryption: false
+        LSSupportsOpeningDocumentsInPlace: false
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: CSV
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Alternate
+            LSItemContentTypes: [public.comma-separated-values-text]
     entitlements:
       path: Sources/GymTracker.entitlements
       properties:

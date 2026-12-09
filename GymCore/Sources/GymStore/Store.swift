@@ -193,6 +193,32 @@ public struct GymStore {
         return try upsert(WorkoutRecord.fromFitBod(rows, library: library), progress: progress)
     }
 
+    public enum StoreError: Error, Equatable, LocalizedError {
+        case planAlreadyStarted(String)
+        public var errorDescription: String? {
+            switch self {
+            case .planAlreadyStarted(let name): "\(name) has already been started, so it can't be replaced."
+            }
+        }
+    }
+
+    public func workout(uid: UUID) throws -> Workout? {
+        var d = FetchDescriptor<Workout>(predicate: #Predicate { $0.uid == uid })
+        d.fetchLimit = 1
+        return try context.fetch(d).first
+    }
+
+    /// Saves a plan. Re-importing the same PlanID replaces the unstarted plan (rows removed from the CSV go too);
+    /// a plan already started or done is never replaced.
+    public func savePlan(_ record: WorkoutRecord) throws {
+        if let existing = try workout(uid: record.id) {
+            guard existing.statusRaw == WorkoutStatus.planned.rawValue else { throw StoreError.planAlreadyStarted(existing.name) }
+            context.delete(existing)
+            try context.save()
+        }
+        try upsert([record])
+    }
+
     /// Workouts back as records, oldest first, for exports and the legacy WorkoutExport.csv.
     public func records(source: WorkoutSource? = nil) throws -> [WorkoutRecord] {
         try context.fetch(FetchDescriptor<Workout>())

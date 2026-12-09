@@ -24,6 +24,13 @@ final class ImportModel {
         issues = []
         do {
             let text = try Self.read(url)
+            let kind = CSVKind.detect(text)
+            guard kind == .fitbodExport else {
+                status = "That file is \(kind.fileDescription), not a FitBod export."
+                    + (kind == .library ? " Use Import exercise library for it." : "")
+                progress = nil
+                return
+            }
             status = "Importing your history…"
             let result = try await HistoryImporter(modelContainer: container).importFitBod(text: text) { [weak self] p in
                 Task { @MainActor in self?.progress = p }
@@ -40,6 +47,12 @@ final class ImportModel {
         issues = []
         do {
             let text = try Self.read(url)
+            let kind = CSVKind.detect(text)
+            guard kind == .library else {
+                status = "That file is \(kind.fileDescription), not an exercise library."
+                    + (kind == .fitbodExport ? " Use Import FitBod history for it." : "")
+                return
+            }
             let store = GymStore(context)
             let result = LibraryCSV.parse(text, into: try store.library())
             try store.upsert(library: result.library)
