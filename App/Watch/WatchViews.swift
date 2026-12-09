@@ -104,9 +104,9 @@ struct LogSetView: View {
     @FocusState private var focused: Bool
 
     private var loads: [Double] {
-        set.loads.isEmpty ? stride(from: 0, through: 300, by: 0.5).map { $0 } : set.loads
+        self.set.loads.isEmpty ? stride(from: 0, through: 300, by: 0.5).map { $0 } : set.loads
     }
-    private var kg: Double? { set.kg == nil && set.loads.isEmpty ? nil : loads[min(max(Int(kgIndex.rounded()), 0), loads.count - 1)] }
+    private var kg: Double? { self.set.kg == nil && set.loads.isEmpty ? nil : loads[min(max(Int(kgIndex.rounded()), 0), loads.count - 1)] }
 
     var body: some View {
         ScrollView {
@@ -142,9 +142,9 @@ struct LogSetView: View {
     }
 
     private var crownBinding: Binding<Double> {
-        set.timed ? $seconds : editingKg ? $kgIndex : $reps
+        self.set.timed ? $seconds : editingKg ? $kgIndex : $reps
     }
-    private var crownMax: Double { set.timed ? 3600 : editingKg ? Double(loads.count - 1) : 100 }
+    private var crownMax: Double { self.set.timed ? 3600 : editingKg ? Double(loads.count - 1) : 100 }
 
     private func value(_ text: String, selected: Bool) -> some View {
         Text(text).font(.title3.monospacedDigit().bold())
