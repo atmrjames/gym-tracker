@@ -44,6 +44,6 @@ struct RootView: View {
             Tab("Exercises", systemImage: "dumbbell") { LibraryView() }
             Tab("Data", systemImage: "externaldrive") { DataView() }
         }
-        .task { try? GymStore(context).seedGym() }
+        .task { _ = try? GymStore(context).seedGym() }
     }
 }
