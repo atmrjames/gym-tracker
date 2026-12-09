@@ -78,6 +78,17 @@ import Testing
         #expect(md.contains("- Barbell Squat (never logged)"))
         #expect(md.contains("**Warning: older than 14 days.**"))
         #expect(md.contains("Cable Row: ramps 85 x 6, 105 x 3 | 125 x 10, 115 x 12, 12 | RPE 8 (RIR 2) | good technique"))
+        #expect(md.contains("- Now: 1 of 3 active."))
+        #expect(md.contains("Apple Health isn't connected"))
+
+        let run = Activity(date: w.startedAt!.addingTimeInterval(-86_400), kind: .run, name: "Running", minutes: 31.6, km: 5.12)
+        let stroll = Activity(date: w.startedAt!.addingTimeInterval(-2 * 86_400), kind: .walk, name: "Walking", minutes: 40, km: 3)
+        let withHealth = ContextPack.markdown(.init(exportedAt: w.endedAt!, equipment: [], library: library, workouts: [w], cardio: [run, stroll]))
+        #expect(withHealth.contains("- Now: 2 of 3 active."))
+        #expect(withHealth.contains("2025-12-09") == false)   // dates are written as weekday day month
+        #expect(withHealth.contains("Running, 32 min, 5.1 km\n"))
+        #expect(withHealth.contains("Walking, 40 min, 3.0 km (doesn't count towards the cycle)"))
+        #expect(!withHealth.contains("Apple Health isn't connected"))
     }
 
     @Test func promptSnippetNamesColumnsAndLoads() {

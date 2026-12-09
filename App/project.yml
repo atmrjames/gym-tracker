@@ -31,6 +31,7 @@ targets:
         UILaunchScreen: {}
         UIBackgroundModes: [remote-notification]
         ITSAppUsesNonExemptEncryption: false
+        NSHealthShareUsageDescription: Reads your workouts from Apple Health (runs, swims, football, walks and others) so they count towards your 3-on/1-off cycle and appear in the AI context pack.
         LSSupportsOpeningDocumentsInPlace: false
         CFBundleDocumentTypes:
           - CFBundleTypeName: CSV
@@ -44,6 +45,8 @@ targets:
         com.apple.developer.icloud-container-identifiers: [iCloud.com.atmrjames.gymtracker]
         com.apple.developer.icloud-services: [CloudKit]
         aps-environment: development
+        com.apple.developer.healthkit: true
+        com.apple.developer.healthkit.access: []
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.atmrjames.gymtracker

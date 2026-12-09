@@ -8,7 +8,7 @@ import GymStore
 /// Builds the export texts off the main thread.
 @ModelActor
 actor ExportBuilder {
-    func build(exportedAt: Date, contextLog: (name: String, modified: Date?)?) throws -> [ExportFile: String] {
+    func build(exportedAt: Date, contextLog: (name: String, modified: Date?)?, cardio: [Activity]?) throws -> [ExportFile: String] {
         let store = GymStore(modelContext)
         let records = try store.records()
         let library = try store.library()
@@ -17,7 +17,7 @@ actor ExportBuilder {
             .legacy: FitBod.legacyExport(records, library: library),
             .history: HistoryCSV.write(records, exportedAt: exportedAt),
             .context: ContextPack.markdown(.init(exportedAt: exportedAt, equipment: Equipment.gym, library: library,
-                                                 workouts: records, contextLog: contextLog)),
+                                                 workouts: records, contextLog: contextLog, cardio: cardio)),
         ]
     }
 }
@@ -129,7 +129,8 @@ final class Exporter {
         let now = Date()
         let texts: [ExportFile: String]
         do {
-            texts = try await ExportBuilder(modelContainer: container).build(exportedAt: now, contextLog: contextLogInfo())
+            texts = try await ExportBuilder(modelContainer: container).build(exportedAt: now, contextLog: contextLogInfo(),
+                                                                                    cardio: ActivityLog.shared.cardio)
         } catch {
             for file in ExportFile.allCases where fileNames[file] != nil { problems[file] = error.localizedDescription }
             return
