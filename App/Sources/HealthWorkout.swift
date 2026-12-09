@@ -108,16 +108,31 @@ enum HealthWorkout {
         let predicate = HKQuery.predicateForSamples(withStart: start, end: end)
         let bpm = HKUnit.count().unitDivided(by: .minute())
         return await withCheckedContinuation { continuation in
-            var collected: [HeartRate.Reading] = []
-            var finished = false
+            let readings = ReadingCollector()
             let query = HKQuantitySeriesSampleQuery(quantityType: HKQuantityType(.heartRate), predicate: predicate) { _, quantity, interval, _, done, error in
-                if let quantity, let interval { collected.append(HeartRate.Reading(date: interval.start, bpm: quantity.doubleValue(for: bpm))) }
-                if (done || error != nil) && !finished {
-                    finished = true
-                    continuation.resume(returning: collected)
-                }
+                if let quantity, let interval { readings.append(HeartRate.Reading(date: interval.start, bpm: quantity.doubleValue(for: bpm))) }
+                if done || error != nil, let all = readings.finish() { continuation.resume(returning: all) }
             }
             store.execute(query)
+        }
+    }
+
+    /// Gathers the query's readings across its callbacks (which HealthKit may call on any thread), and hands them
+    /// over exactly once.
+    private final class ReadingCollector: @unchecked Sendable {
+        private let lock = NSLock()
+        private var readings: [HeartRate.Reading] = []
+        private var finished = false
+
+        func append(_ r: HeartRate.Reading) { lock.withLock { readings.append(r) } }
+
+        /// The readings the first time it's called; nil after that.
+        func finish() -> [HeartRate.Reading]? {
+            lock.withLock {
+                guard !finished else { return nil }
+                finished = true
+                return readings
+            }
         }
     }
 
