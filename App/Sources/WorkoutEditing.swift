@@ -125,6 +125,7 @@ struct NumberField: View {
     let digits: Int
     @Binding var value: Double?
     @State private var text = ""
+    @State private var shown = ""
 
     var body: some View {
         LabeledContent(label) {
@@ -133,8 +134,9 @@ struct NumberField: View {
                 .multilineTextAlignment(.trailing)
                 .frame(maxWidth: 140)
         }
-        .onAppear { text = value.map(Self.format(digits)) ?? "" }
+        .onAppear { shown = value.map(Self.format(digits)) ?? ""; text = shown }
         .onChange(of: text) { _, new in
+            guard new != shown else { return }   // only the rounded display: leave the stored value as it is
             let cleaned = new.replacingOccurrences(of: ",", with: ".").trimmingCharacters(in: .whitespaces)
             if cleaned.isEmpty { value = nil } else if let v = Double(cleaned) { value = v }
         }
