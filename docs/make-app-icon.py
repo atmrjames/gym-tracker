@@ -14,7 +14,6 @@ u = S / 1024  # design units on a 1024 grid
 def rr(x0, y0, x1, y1, r): d.rounded_rectangle([cx + x0*u, cy + y0*u, cx + x1*u, cy + y1*u], radius=r*u, fill=W)
 rr(-300, -26, 300, 26, 20)                    # bar
 for s in (-1, 1):
-    rr(*sorted((s*170, s*230)), ) if False else None
     x_in, x_out = (170, 238) if s > 0 else (-238, -170)
     rr(x_in, -190, x_out, 190, 30)            # big plate
     x_in2, x_out2 = (256, 310) if s > 0 else (-310, -256)
