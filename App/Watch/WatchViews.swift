@@ -1,4 +1,5 @@
 import SwiftUI
+import WatchKit
 
 struct WatchRootView: View {
     @State private var workout = WatchWorkout.shared
@@ -55,9 +56,23 @@ struct ControlsPage: View {
 struct SetPage: View {
     let workout: WatchWorkout
     let snapshot: WatchSnapshot
+    /// Moved on when the rest ends, so the page switches from the countdown to the next set by itself.
+    @State private var now = Date.now
 
     var body: some View {
-        if let ends = snapshot.restEnds, ends > .now {
+        page
+            .task(id: snapshot.restEnds) {
+                now = .now
+                guard let ends = snapshot.restEnds, ends > .now else { return }
+                try? await Task.sleep(for: .seconds(ends.timeIntervalSinceNow))
+                guard !Task.isCancelled else { return }
+                now = .now
+                WKInterfaceDevice.current().play(.notification)   // rest done
+            }
+    }
+
+    @ViewBuilder private var page: some View {
+        if let ends = snapshot.restEnds, ends > now {
             RestView(workout: workout, ends: ends, next: snapshot.next)
         } else if let set = snapshot.next {
             LogSetView(workout: workout, set: set).id(set.id)
