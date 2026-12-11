@@ -264,7 +264,7 @@ struct WorkoutDetailView: View {
                         ForEach(entry.orderedSets) { set in
                             HStack {
                                 Text(set.marker).font(.caption.bold()).frame(width: 16)
-                                Text(set.summary)
+                                Text(set.summary.isEmpty ? "–" : set.summary)
                                 if let note = set.note { Text(note).font(.caption).foregroundStyle(.secondary) }
                                 if let avg = set.avgHR {
                                     Spacer()
