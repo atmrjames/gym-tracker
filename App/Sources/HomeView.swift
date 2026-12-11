@@ -228,6 +228,13 @@ struct WeeksChart: View {
         }
     }
 
+    /// The types in the chart, gym first, then by name.
+    private var legend: [ActivityStyle] {
+        let styles: [ActivityStyle] = Array(Set(bars.map(\.style)))
+        func key(_ st: ActivityStyle) -> String { st == .gym ? "" : st.tag }
+        return styles.sorted { key($0) < key($1) }
+    }
+
     var body: some View {
         let bars = self.bars
         VStack(alignment: .leading, spacing: 6) {
@@ -247,7 +254,7 @@ struct WeeksChart: View {
             .chartXAxis { AxisMarks(values: .stride(by: .weekOfYear, count: 2)) { _ in AxisValueLabel(format: .dateTime.day().month(.abbreviated)) } }
             .frame(height: 120)
             HStack(spacing: 10) {
-                ForEach(Array(Set(bars.map(\.style))).sorted { ($0 == .gym ? "" : $0.tag) < ($1 == .gym ? "" : $1.tag) }, id: \.self) { st in
+                ForEach(legend, id: \.self) { st in
                     HStack(spacing: 3) { Circle().fill(st.colour).frame(width: 7, height: 7); Text(st.tag) }
                 }
             }
