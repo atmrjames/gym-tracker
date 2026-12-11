@@ -66,6 +66,34 @@ enum GymActions {
         return w.summary.text()
     }
 
+    /// Logs the next set in the workout in progress: the reps and weight given, else what's already filled in or
+    /// targeted (as Log on the Lock Screen does). Returns what was logged, for Siri to say.
+    static func logNext(reps: Int?, weightKg: Double?) throws -> String {
+        let context = try context
+        guard let w = active(context) else { throw Failure.noActiveWorkout }
+        guard let set = w.nextSet else { return "Every set is done. Say end my workout when you're finished." }
+        let name = set.workoutExercise?.exerciseName ?? "Set"
+        if set.isTimed {
+            let seconds = set.durationS ?? set.targetDurationS
+            Session.log(set, reps: nil, weightKg: nil, durationS: seconds, distanceM: nil, in: w, context)
+            return "\(name): \(seconds.map { Fmt.duration($0) } ?? "done") logged."
+        }
+        let r = reps ?? set.reps ?? set.targetRepsMin
+        let kg = weightKg ?? set.weightKg ?? set.targetWeightKg
+        let bySide = set.workoutExercise?.logsEachSide == true
+        Session.log(set, reps: r, weightKg: kg, durationS: nil, distanceM: nil,
+                    repsRight: bySide ? (set.repsRight ?? r) : nil, weightKgRight: bySide ? (set.weightKgRight ?? kg) : nil, in: w, context)
+        let what = [r.map { "\($0) reps" }, kg.flatMap { $0 > 0 ? Fmt.kg($0) : nil }].compactMap { $0 }.joined(separator: " at ")
+        let next = w.nextSet.flatMap { $0.workoutExercise?.exerciseName }.map { " Next: \($0)." } ?? " That's the last set."
+        return "\(name): \(what.isEmpty ? "done" : what) logged." + next
+    }
+
+    static func skipRest() throws {
+        let context = try context
+        guard let w = active(context) else { throw Failure.noActiveWorkout }
+        Session.skipRest(w, context)
+    }
+
     static func lastSummary() throws -> String {
         let context = try context
         var d = FetchDescriptor<Workout>(predicate: #Predicate { $0.statusRaw == "completed" && $0.sourceRaw != "fitbod" },
@@ -134,6 +162,31 @@ struct EndWorkoutIntent: AppIntent {
     }
 }
 
+struct LogNextSetIntent: AppIntent {
+    static let title: LocalizedStringResource = "Log next set"
+    static let description = IntentDescription("Logs the next set of the workout in progress, with its target reps and weight unless you give them.")
+
+    @Parameter(title: "Reps") var reps: Int?
+    @Parameter(title: "Weight (kg)") var weightKg: Double?
+
+    @MainActor
+    func perform() async throws -> some IntentResult & ReturnsValue<String> & ProvidesDialog {
+        let said = try GymActions.logNext(reps: reps, weightKg: weightKg)
+        return .result(value: said, dialog: "\(said)")
+    }
+}
+
+struct SkipRestIntent: AppIntent {
+    static let title: LocalizedStringResource = "Skip rest"
+    static let description = IntentDescription("Ends the rest timer of the workout in progress.")
+
+    @MainActor
+    func perform() async throws -> some IntentResult {
+        try GymActions.skipRest()
+        return .result()
+    }
+}
+
 struct LastWorkoutSummaryIntent: AppIntent {
     static let title: LocalizedStringResource = "Get last workout summary"
     static let description = IntentDescription("The summary of your latest workout, as Copy summary gives it: for ChatGPT or a note.")
@@ -176,6 +229,10 @@ struct GymShortcuts: AppShortcutsProvider {
                     shortTitle: "Start workout", systemImageName: "play.fill")
         AppShortcut(intent: EndWorkoutIntent(), phrases: ["End my workout in \(.applicationName)", "Finish my \(.applicationName) workout"],
                     shortTitle: "End workout", systemImageName: "stop.fill")
+        AppShortcut(intent: LogNextSetIntent(), phrases: ["Log set in \(.applicationName)", "Log my set in \(.applicationName)"],
+                    shortTitle: "Log next set", systemImageName: "checkmark.circle")
+        AppShortcut(intent: SkipRestIntent(), phrases: ["Skip rest in \(.applicationName)"],
+                    shortTitle: "Skip rest", systemImageName: "forward.end")
         AppShortcut(intent: CycleStatusIntent(), phrases: ["Where am I in my \(.applicationName) cycle", "\(.applicationName) cycle status"],
                     shortTitle: "Cycle status", systemImageName: "circle.dotted")
         AppShortcut(intent: LastWorkoutSummaryIntent(), phrases: ["Get my last \(.applicationName) summary"],

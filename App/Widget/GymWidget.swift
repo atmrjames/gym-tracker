@@ -8,6 +8,20 @@ struct GymWidgetBundle: WidgetBundle {
     var body: some Widget {
         GymLiveActivity()
         GymCycleWidget()
+        StartWorkoutControl()
+    }
+}
+
+/// Control Centre, the Lock Screen and the Action button: start (or open) a workout in one tap.
+struct StartWorkoutControl: ControlWidget {
+    var body: some ControlWidgetConfiguration {
+        StaticControlConfiguration(kind: "GymStartWorkoutControl") {
+            ControlWidgetButton(action: StartWorkoutIntent()) {
+                Label("Start workout", systemImage: "figure.strengthtraining.traditional")
+            }
+        }
+        .displayName("Start workout")
+        .description("Opens the workout in progress, or starts your next planned one.")
     }
 }
 
