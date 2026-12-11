@@ -148,6 +148,8 @@ public struct GymStore {
             if let v = record.sessionRPE { workout.sessionRPE = v }
             if let v = record.notes { workout.notes = v }
             if let v = record.healthKitWorkoutID { workout.healthKitWorkoutID = v }
+            if let v = record.temperatureC { workout.temperatureC = v }
+            if let v = record.humidity { workout.humidity = v }
 
             let blocks = workout.orderedBlocks
             for (bi, b) in record.blocks.enumerated() {
@@ -305,6 +307,8 @@ public struct GymStore {
         r.sessionRPE = w.sessionRPE
         r.notes = w.notes
         r.healthKitWorkoutID = w.healthKitWorkoutID
+        r.temperatureC = w.temperatureC
+        r.humidity = w.humidity
         return r
     }
 

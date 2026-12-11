@@ -1,4 +1,6 @@
 import SwiftUI
+import SwiftData
+import Synchronization
 import GymCore
 import GymStore
 
@@ -46,7 +48,19 @@ extension ExerciseClass.Region {
 
 extension Exercise {
     /// Push/pull and upper/lower/core from the library's muscles (GymCore.ExerciseClass).
+    /// Cached per exercise (the Exercises list asked for it several times per row on every redraw); worked out
+    /// again if the name, measurement or muscles change.
     var exerciseClass: ExerciseClass {
+        let signature = [name, measurementRaw, primaryMuscles.joined(separator: ","), secondaryMuscles.joined(separator: ",")]
+            .joined(separator: "|")
+        let id = persistentModelID
+        if let hit = ExerciseClassCache.shared.withLock({ $0[id] }), hit.signature == signature { return hit.value }
+        let value = makeExerciseClass()
+        ExerciseClassCache.shared.withLock { $0[id] = (signature, value) }
+        return value
+    }
+
+    private func makeExerciseClass() -> ExerciseClass {
         var ref = ExerciseRef(name: name, measurement: GymCore.Measurement(rawValue: measurementRaw) ?? .repsWeight)
         ref.primaryMuscles = primaryMuscles.compactMap(Muscle.init(rawValue:))
         ref.secondaryMuscles = secondaryMuscles.compactMap(Muscle.init(rawValue:))
@@ -68,4 +82,8 @@ struct ExerciseIcon: View {
             .frame(minWidth: 26)
             .accessibilityLabel(c?.label ?? "Exercise")
     }
+}
+
+enum ExerciseClassCache {
+    static let shared = Mutex<[PersistentIdentifier: (signature: String, value: ExerciseClass)]>([:])
 }

@@ -177,6 +177,8 @@ enum WorkoutEdit {
             Exporter.shared.schedule()
             // Tells the cycle and library to rebuild (a date or exercise may have changed).
             UserDefaults.standard.set(UserDefaults.standard.integer(forKey: "workouts.edits") + 1, forKey: "workouts.edits")
+            let container = context.container
+            Task { await ActivityLog.shared.refresh(container) }
         }
     }
 }

@@ -127,15 +127,17 @@ struct WorkoutRow: View {
     let workout: Workout
 
     var body: some View {
+        // Finished workouts come from the background build; planned and active ones are few and change as you go.
+        let info = workout.statusRaw == WorkoutStatus.completed.rawValue ? ActivityLog.shared.rows[workout.persistentModelID] : nil
         VStack(alignment: .leading, spacing: 2) {
-            Text(workout.title).lineLimit(2)
+            Text(info?.title ?? workout.title).lineLimit(2)
             HStack {
                 if let date = workout.displayDate {
                     Text(date, format: .dateTime.weekday(.abbreviated).day().month().year())
                 } else if let planned = workout.plannedFor {
                     Text(planned)
                 }
-                Text("· \(workout.completedSets.count) sets")
+                Text("· \(info?.sets ?? workout.completedSets.count) sets")
             }
             .font(.caption).foregroundStyle(.secondary)
         }

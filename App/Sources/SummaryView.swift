@@ -12,7 +12,7 @@ extension Workout {
             use.orderedSets.filter { $0.status == .completed && $0.kind == .working }.map(\.record)
         }
         let entries = orderedBlocks.flatMap(\.orderedExercises)
-        return WorkoutSummary(
+        var summary = WorkoutSummary(
             name: sourceRaw == WorkoutSource.fitbod.rawValue ? "" : name, startedAt: startedAt, endedAt: endedAt,
             sessionRPE: sessionRPE, notes: notes, estimatedMinutes: estimatedMinutes,
             exercises: entries.map { e in
@@ -38,67 +38,47 @@ extension Workout {
                              group: grouped ? "\(block!.kindRaw.capitalized) \(block!.order + 1)" : nil,
                              effortRPERight: e.effortRPERight)
             })
+        summary.temperatureC = temperatureC
+        summary.humidity = humidity
+        return summary
     }
 }
 
-/// After End, and from History: totals, PRs, session effort, notes and Copy summary for the AI.
-struct WorkoutSummaryView: View {
+/// After End, and from History, around the workout's sets: totals, PRs, session effort and notes above them,
+/// Copy summary for the AI below. One page for a finished workout (James, 11 Dec).
+struct SummarySections<Exercises: View>: View {
     @Bindable var workout: Workout
+    /// Nil until it's worked out in the background: the sets show first.
+    let summary: WorkoutSummary?
+    @ViewBuilder var exercises: Exercises
     @Environment(\.modelContext) private var context
     @State private var copied = false
     @State private var notes = ""
     @State private var calories: Double?
+    @State private var weatherProblem: String?
     @FocusState private var editingNotes: Bool
 
     var body: some View {
-        let s = workout.summary
-        List {
-            Section {
+        Section {
+            if let s = summary {
                 LabeledContent("Duration", value: s.durationS.map(Fmt.minutes) ?? "–")
                 LabeledContent("Sets", value: "\(s.completedSets)" + (s.skippedSets > 0 ? " (\(s.skippedSets) skipped)" : ""))
                 if s.volumeKg > 0 { LabeledContent("Volume", value: Fmt.kg(s.volumeKg.rounded())) }
-                if let calories { LabeledContent("Active calories", value: "\(Int(calories.rounded())) kcal") }
-                if !s.musclesWorked.isEmpty {
-                    LabeledContent("Muscles", value: s.musclesWorked.map(\.displayName).joined(separator: ", "))
-                }
+            } else {
+                ProgressView().frame(maxWidth: .infinity)
             }
-            let records = s.records
-            if !records.isEmpty {
-                Section("Personal records") {
-                    ForEach(records.map(\.text), id: \.self) { Label($0, systemImage: "trophy.fill").foregroundStyle(.orange) }
-                }
+            if let calories { LabeledContent("Active calories", value: "\(Int(calories.rounded())) kcal") }
+            if let t = workout.temperatureC {
+                LabeledContent("Weather", value: WorkoutSummary.weatherText(temperatureC: t, humidity: workout.humidity))
+            } else if let weatherProblem {
+                LabeledContent("Weather", value: weatherProblem).foregroundStyle(.secondary)
             }
-            Section {
-                effort
-            } header: {
-                Text("How hard was the workout?")
-            } footer: {
-                Text("1 easy, 10 all out. Saved as the session effort" + (workout.healthKitWorkoutID == nil ? "." : " and as the effort score in Apple Fitness."))
-            }
-            Section("Notes") {
-                TextField("How it went, anything to change", text: $notes, axis: .vertical)
-                    .lineLimit(2...6).focused($editingNotes)
-                    .onChange(of: editingNotes) { _, editing in if !editing { saveNotes() } }
-            }
-            Section("Exercises") {
-                ForEach(s.exercises.indices, id: \.self) { i in
-                    Text(WorkoutSummary.line(s.exercises[i])).font(.callout)
-                }
-            }
-            Section {
-                Button {
-                    saveNotes()
-                    UIPasteboard.general.string = workout.summary.text()
-                    copied = true
-                } label: {
-                    Label(copied ? "Copied" : "Copy summary", systemImage: copied ? "checkmark" : "doc.on.doc")
-                }
-                ShareLink(item: s.text()) { Label("Share summary", systemImage: "square.and.arrow.up") }
+            if let s = summary, !s.musclesWorked.isEmpty {
+                LabeledContent("Muscles", value: s.musclesWorked.map(\.displayName).joined(separator: ", "))
             }
         }
-        .navigationTitle("Summary")
-        .navigationBarTitleDisplayMode(.inline)
         .onAppear { notes = workout.notes ?? "" }
+        .task(id: workout.uid) { weatherProblem = await WorkoutWeather.fill(workout, context) }
         .task(id: workout.healthKitWorkoutID) {
             // A workout the Watch recorded reaches the iPhone's Health a little after it ends: keep looking.
             for _ in 0..<12 where workout.healthKitWorkoutID == nil && HealthWorkout.belongsInHealth(workout) {
@@ -108,6 +88,35 @@ struct WorkoutSummaryView: View {
             calories = await HealthWorkout.calories(workout)
         }
         .onDisappear(perform: saveNotes)
+        let records = summary?.records ?? []
+        if !records.isEmpty {
+            Section("Personal records") {
+                ForEach(records.map(\.text), id: \.self) { Label($0, systemImage: "trophy.fill").foregroundStyle(.orange) }
+            }
+        }
+        Section {
+            effort
+        } header: {
+            Text("How hard was the workout?")
+        } footer: {
+            Text("1 easy, 10 all out. Saved as the session effort" + (workout.healthKitWorkoutID == nil ? "." : " and as the effort score in Apple Fitness."))
+        }
+        Section("Notes") {
+            TextField("How it went, anything to change", text: $notes, axis: .vertical)
+                .lineLimit(2...6).focused($editingNotes)
+                .onChange(of: editingNotes) { _, editing in if !editing { saveNotes() } }
+        }
+        exercises
+        Section {
+            Button {
+                saveNotes()
+                UIPasteboard.general.string = workout.summary.text()
+                copied = true
+            } label: {
+                Label(copied ? "Copied" : "Copy summary", systemImage: copied ? "checkmark" : "doc.on.doc")
+            }
+            if let s = summary { ShareLink(item: s.text()) { Label("Share summary", systemImage: "square.and.arrow.up") } }
+        }
     }
 
     /// Apple Fitness's effort scale: four bands, each in its colour, with the chosen score's label.

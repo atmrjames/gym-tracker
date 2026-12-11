@@ -69,6 +69,9 @@ struct LibraryView: View {
             .task { await activity.refresh(context.container) }
             .navigationTitle(title)
             .toolbar {
+                if muscle != nil || region != nil || pattern != nil {
+                    Button("Clear filters", systemImage: "xmark.circle") { muscle = nil; region = nil; pattern = nil }
+                }
                 Menu {
                     Picker("Sort", selection: $sort) { ForEach(Sort.allCases, id: \.self) { Text($0.rawValue) } }
                     Picker("Push or pull", selection: $pattern) {
@@ -84,8 +87,14 @@ struct LibraryView: View {
                         Text("All muscles").tag(Muscle?.none)
                         ForEach(Muscle.allCases, id: \.self) { Text($0.displayName).tag(Muscle?.some($0)) }
                     }
-                } label: { Image(systemName: "line.3.horizontal.decrease.circle") }
+                } label: {
+                    Image(systemName: muscle != nil || region != nil || pattern != nil
+                          ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
+                }
             }
+            // A muscle already sits in one type (upper, lower, core), so the two filters replace each other.
+            .onChange(of: muscle) { _, m in if m != nil { region = nil } }
+            .onChange(of: region) { _, r in if r != nil { muscle = nil } }
             .navigationDestination(for: Exercise.self) { ExerciseDetailView(exercise: $0) }
             .navigationDestination(for: Workout.self) { WorkoutDetailView(workout: $0) }
         }
@@ -106,6 +115,10 @@ extension Exercise {
 
 struct ExerciseDetailView: View {
     let exercise: Exercise
+    @Environment(\.modelContext) private var context
+    /// Built off the main thread (walking every use of a common exercise took about 100 ms), with each session's
+    /// workout so its row can open it.
+    @State private var loaded: (progress: ExerciseProgress, workouts: [UUID: PersistentIdentifier])?
     @State private var metric: ExerciseProgress.Metric?
     @State private var range = Range.year
     @State private var showAll = false
@@ -122,8 +135,8 @@ struct ExerciseDetailView: View {
     }
 
     var body: some View {
-        let progress = exercise.progress
-        let workouts = Dictionary((exercise.uses ?? []).compactMap { $0.block?.workout }.map { ($0.uid, $0) }) { a, _ in a }
+        let progress = loaded?.progress ?? ExerciseProgress([])
+        let workouts = loaded?.workouts ?? [:]
         List {
             let c = exercise.exerciseClass
             Section {
@@ -151,7 +164,7 @@ struct ExerciseDetailView: View {
                             Text(s.date, format: .dateTime.weekday(.abbreviated).day().month().year()).font(.caption).foregroundStyle(.secondary)
                             Text(s.line)
                         }
-                        if let w = workouts[s.id] { NavigationLink(value: w) { row } } else { row }
+                        if let id = workouts[s.id], let w = context.model(for: id) as? Workout { NavigationLink(value: w) { row } } else { row }
                     }
                     if progress.sessions.count > 10 && !showAll { Button("Show all") { showAll = true } }
                 }
@@ -177,6 +190,14 @@ struct ExerciseDetailView: View {
         }
         .navigationTitle(exercise.name)
         .navigationBarTitleDisplayMode(.inline)
+        .task {
+            let id = exercise.persistentModelID
+            loaded = try? await Background.run(context.container) { ctx in
+                guard let e = ctx.model(for: id) as? Exercise else { return (ExerciseProgress([]), [:]) }
+                let ids = Dictionary((e.uses ?? []).compactMap { $0.block?.workout }.map { ($0.uid, $0.persistentModelID) }) { a, _ in a }
+                return (e.progress, ids)
+            }
+        }
     }
 
     @ViewBuilder private func chart(_ progress: ExerciseProgress) -> some View {
