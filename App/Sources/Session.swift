@@ -128,8 +128,10 @@ enum Session {
         set.weightKgRight = weightKgRight
         set.durationS = durationS
         set.distanceM = distanceM
-        set.startedAt = [workout.restEndsAt, previous].compactMap { $0 }.max() ?? workout.startedAt
-        set.loggedAt = .now
+        // Rest ends when it ends, or when the next set is logged early: never after the set itself.
+        let now = Date.now
+        set.startedAt = ([workout.restEndsAt, previous].compactMap { $0 }.max() ?? workout.startedAt).map { min($0, now) }
+        set.loggedAt = now
         set.statusRaw = SetStatus.completed.rawValue
         startRest(seconds: workout.nextSet == nil ? 0 : workout.restAfter(set), workout)
         save(context)
