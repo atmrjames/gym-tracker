@@ -109,19 +109,31 @@ struct WorkoutSummaryView: View {
         .onDisappear(perform: saveNotes)
     }
 
+    /// Apple Fitness's effort scale: four bands, each in its colour, with the chosen score's label.
     private var effort: some View {
-        let columns = Array(repeating: GridItem(.flexible(), spacing: 6), count: 5)
-        return LazyVGrid(columns: columns, spacing: 6) {
-            ForEach(1...10, id: \.self) { n in
-                let chosen = workout.sessionRPE == Double(n)
-                Button("\(n)") {
-                    workout.sessionRPE = chosen ? nil : Double(n)
-                    try? context.save()
-                    Exporter.shared.schedule()
-                    Task { await HealthWorkout.effortChanged(workout) }
-                    copied = false
+        VStack(alignment: .leading, spacing: 10) {
+            ForEach([(1...3), (4...6), (7...8), (9...10)], id: \.lowerBound) { band in
+                HStack(spacing: 6) {
+                    Text(EffortScale.label(band.lowerBound)).font(.subheadline.weight(.semibold))
+                        .foregroundStyle(EffortScale.colour(band.lowerBound)).frame(width: 84, alignment: .leading)
+                    ForEach(Array(band), id: \.self) { n in
+                        let chosen = workout.sessionRPE == Double(n)
+                        Button {
+                            workout.sessionRPE = chosen ? nil : Double(n)
+                            try? context.save()
+                            Exporter.shared.schedule()
+                            Task { await HealthWorkout.effortChanged(workout) }
+                            copied = false
+                        } label: {
+                            Text("\(n)").font(.headline.monospacedDigit()).frame(width: 34, height: 30)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(chosen ? EffortScale.colour(n) : EffortScale.colour(n).opacity(0.25))
+                    }
                 }
-                .buttonStyle(.bordered).tint(chosen ? Color.accentColor : Color.gray)
+            }
+            if let rpe = workout.sessionRPE {
+                Text("\(Int(rpe)) · \(EffortScale.label(Int(rpe)))").font(.title3.bold()).foregroundStyle(EffortScale.colour(Int(rpe)))
             }
         }
         .buttonStyle(.borderless)

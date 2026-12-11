@@ -84,8 +84,8 @@ final class WatchWorkout: NSObject {
     }
 
     func addRest() {
-        if var s = snapshot { s.restEnds = max(s.restEnds ?? .now, .now).addingTimeInterval(30); snapshot = s }
-        send(.addRest(seconds: 30))
+        if var s = snapshot { s.restEnds = max(s.restEnds ?? .now, .now).addingTimeInterval(10); snapshot = s }
+        send(.addRest(seconds: 10))
     }
 
     func skipRest() {
