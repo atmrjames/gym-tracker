@@ -17,6 +17,7 @@ struct DataView: View {
     @State private var creating: ExportFile?
     @State private var showCreator = false
 
+    enum Page: Hashable { case exercises, equipment }
     enum Picking: Hashable { case fitbod, library, restore, export(ExportFile), contextLog }
     @State private var pendingRestore: Backup?
     @State private var activity = ActivityLog.shared
@@ -29,8 +30,10 @@ struct DataView: View {
         NavigationStack {
             List {
                 Section {
-                    NavigationLink { LibraryView() } label: { Label("Exercises", systemImage: "dumbbell.fill") }
-                    NavigationLink { EquipmentListView() } label: { Label("Gym equipment", systemImage: "square.stack.3d.up.fill") }
+                    // Value links, like the rows inside these pages: a view-destination link here left the
+                    // exercise rows' value links with nowhere to go.
+                    NavigationLink(value: Page.exercises) { Label("Exercises", systemImage: "dumbbell.fill") }
+                    NavigationLink(value: Page.equipment) { Label("Gym equipment", systemImage: "square.stack.3d.up.fill") }
                 }
                 Section {
                     LabeledContent("Workouts", value: "\(counts.workouts)")
@@ -88,6 +91,12 @@ struct DataView: View {
             }
             .navigationTitle("Settings")
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+            .navigationDestination(for: Page.self) { page in
+                switch page {
+                case .exercises: LibraryView()
+                case .equipment: EquipmentListView()
+                }
+            }
             .navigationDestination(for: GymEquipment.self) { EquipmentDetailView(item: $0) }
             .navigationDestination(for: Exercise.self) { ExerciseDetailView(exercise: $0) }
             .navigationDestination(for: Workout.self) { WorkoutDetailView(workout: $0) }

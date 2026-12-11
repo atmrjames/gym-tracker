@@ -599,7 +599,10 @@ enum BlockTimes {
             let sets = entries.flatMap(\.orderedSets).filter { $0.statusRaw == SetStatus.completed.rawValue && $0.loggedAt != nil }
                 .sorted { $0.loggedAt! < $1.loggedAt! }
             guard let first = sets.first, let end = sets.last?.loggedAt else { continue }
-            let from = first.startedAt ?? previousEnd ?? first.loggedAt!
+            // Some first sets carry a start time later than their own log time (seen on 11 Dec ramps); those
+            // begin where the previous block ended too.
+            let started = first.startedAt.flatMap { $0 < first.loggedAt! ? $0 : nil }
+            let from = started ?? previousEnd ?? first.loggedAt!
             if end > from {
                 var ramps = 0, working = 0
                 let marks = sets.map { s -> Mark in
