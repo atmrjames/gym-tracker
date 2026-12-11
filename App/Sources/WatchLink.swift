@@ -119,7 +119,8 @@ final class WatchLink: NSObject {
                 kg: s.weightKg ?? s.targetWeightKg ?? entry?.lastTime(excluding: w).sets.first?.weightKg,
                 seconds: s.durationS ?? s.targetDurationS, restS: rests[s.uid] ?? s.restSeconds,
                 status: WatchSet.Status(rawValue: s.statusRaw) ?? .planned,
-                precaution: entry?.exercise?.precautions, loads: loads)
+                precaution: entry?.exercise?.precautions, loads: loads,
+                symbol: entry?.exercise?.exerciseClass.symbol(name: entry?.exerciseName ?? ""))
         }
         return WatchSnapshot(workoutID: w.uid, name: w.title, startedAt: w.startedAt ?? .now, restEnds: w.restEndsAt,
                              ended: w.status == .completed, sets: sets)

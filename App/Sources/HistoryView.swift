@@ -198,7 +198,10 @@ struct WorkoutDetailView: View {
                 Section(block.kindRaw == BlockType.single.rawValue ? "" : "\(block.kindRaw.capitalized) · \(block.rounds) rounds") {
                     ForEach(block.orderedExercises) { entry in
                         VStack(alignment: .leading, spacing: 4) {
-                            Text(entry.exerciseName).font(.headline)
+                            HStack(spacing: 6) {
+                                ExerciseIcon(exercise: entry.exercise, name: entry.exerciseName, size: .body)
+                                Text(entry.exerciseName).font(.headline)
+                            }
                             if let cue = entry.cue { Text(cue).font(.caption).foregroundStyle(.secondary) }
                             ForEach(entry.orderedSets) { set in
                                 HStack {

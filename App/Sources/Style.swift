@@ -1,5 +1,6 @@
 import SwiftUI
 import GymCore
+import GymStore
 
 /// Colours shared across the app, matched to Apple Fitness where it has them.
 extension HeartZones {
@@ -27,5 +28,44 @@ enum EffortScale {
         case 7...8: Color(red: 0.97, green: 0.58, blue: 0.20) // orange
         default: Color(red: 0.95, green: 0.25, blue: 0.40)    // red
         }
+    }
+}
+
+extension ExerciseClass.Region {
+    var colour: Color {
+        switch self {
+        case .upper: .teal
+        case .lower: .indigo
+        case .core: .pink
+        case .fullBody: .purple
+        case .cardio: .red
+        case .mobility: .green
+        }
+    }
+}
+
+extension Exercise {
+    /// Push/pull and upper/lower/core from the library's muscles (GymCore.ExerciseClass).
+    var exerciseClass: ExerciseClass {
+        var ref = ExerciseRef(name: name, measurement: GymCore.Measurement(rawValue: measurementRaw) ?? .repsWeight)
+        ref.primaryMuscles = primaryMuscles.compactMap(Muscle.init(rawValue:))
+        ref.secondaryMuscles = secondaryMuscles.compactMap(Muscle.init(rawValue:))
+        return ExerciseClass(ref)
+    }
+}
+
+/// The exercise's symbol in its region's colour; a plain dumbbell when it isn't in the library.
+struct ExerciseIcon: View {
+    let exercise: Exercise?
+    let name: String
+    var size: Font = .title3
+
+    var body: some View {
+        let c = exercise?.exerciseClass
+        Image(systemName: c?.symbol(name: name) ?? "dumbbell")
+            .font(size)
+            .foregroundStyle(c?.region.colour ?? .secondary)
+            .frame(minWidth: 26)
+            .accessibilityLabel(c?.label ?? "Exercise")
     }
 }

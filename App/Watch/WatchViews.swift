@@ -156,7 +156,10 @@ struct LogSetView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 4) {
-                Text(set.exercise).font(.headline).lineLimit(2)
+                HStack(alignment: .firstTextBaseline, spacing: 4) {
+                    if let symbol = set.symbol { Image(systemName: symbol).foregroundStyle(.tint) }
+                    Text(set.exercise).font(.headline).lineLimit(2)
+                }
                 Text(set.label + " · " + set.target).font(.caption2).foregroundStyle(.secondary).lineLimit(2)
                 if let p = set.precaution { Text(p).font(.caption2).foregroundStyle(.orange).lineLimit(3) }
                 HStack {
