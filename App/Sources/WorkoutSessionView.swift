@@ -16,7 +16,7 @@ struct WorkoutSessionView: View {
 
     var body: some View {
         if workout.status == .completed {
-            WorkoutSummaryView(workout: workout, showsDone: true)   // straight after End
+            WorkoutDetailView(workout: workout, showsDone: true)   // straight after End
         } else {
             session
         }

@@ -252,7 +252,7 @@ public struct WorkoutSummary: Equatable, Sendable {
     /// both times, matched in order (so skipped sets don't count as lost reps).
     /// The top set (heaviest, then most reps) against last time's, then working volume, so a heavier plan
     /// isn't read as progress on its own: "vs 8 Dec: top set 155 x 10 (same), volume +3%".
-    static func versusLast(_ e: Exercise) -> String? {
+    public static func versusLast(_ e: Exercise) -> String? {
         let now = e.working.filter { ($0.reps ?? 0) > 0 }, before = e.lastTime.filter { ($0.reps ?? 0) > 0 }
         guard let top = topSet(now), let lastTop = topSet(before) else { return nil }
         let when = e.lastDate.map { "vs " + dayMonth($0) } ?? "vs last"

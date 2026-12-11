@@ -17,7 +17,7 @@ enum WorkoutWeather {
     /// Fills in a recent app workout's weather if it's missing. Returns why it couldn't, for the summary to show;
     /// nil when it's there, or the workout is too old or imported (no point asking where it was).
     static func fill(_ workout: Workout, _ context: ModelContext) async -> String? {
-        guard workout.temperatureC == nil, workout.sourceRaw == WorkoutSource.app.rawValue,
+        guard workout.temperatureC == nil, workout.sourceRaw == WorkoutSource.app.rawValue || workout.sourceRaw == WorkoutSource.plan.rawValue,
               let started = workout.startedAt, started > .now.addingTimeInterval(-2 * 86_400) else { return nil }
         guard let location = await location() else {
             return "No location. Allow it in Settings › Gym › Location (While Using)."

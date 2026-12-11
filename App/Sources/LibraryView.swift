@@ -69,6 +69,9 @@ struct LibraryView: View {
             .task { await activity.refresh(context.container) }
             .navigationTitle(title)
             .toolbar {
+                if muscle != nil || region != nil || pattern != nil {
+                    Button("Clear filters", systemImage: "xmark.circle") { muscle = nil; region = nil; pattern = nil }
+                }
                 Menu {
                     Picker("Sort", selection: $sort) { ForEach(Sort.allCases, id: \.self) { Text($0.rawValue) } }
                     Picker("Push or pull", selection: $pattern) {
@@ -84,7 +87,10 @@ struct LibraryView: View {
                         Text("All muscles").tag(Muscle?.none)
                         ForEach(Muscle.allCases, id: \.self) { Text($0.displayName).tag(Muscle?.some($0)) }
                     }
-                } label: { Image(systemName: "line.3.horizontal.decrease.circle") }
+                } label: {
+                    Image(systemName: muscle != nil || region != nil || pattern != nil
+                          ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
+                }
             }
             // A muscle already sits in one type (upper, lower, core), so the two filters replace each other.
             .onChange(of: muscle) { _, m in if m != nil { region = nil } }

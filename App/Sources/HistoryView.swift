@@ -172,6 +172,8 @@ struct MonthCalendar: View {
 struct WorkoutDetailView: View {
     let workout: Workout
     var startEditing = false
+    /// Straight after End: a Done button back to Home.
+    var showsDone = false
     @Environment(\.dismiss) private var dismiss
     @State private var deleting: Workout?
     @State private var editing = false
@@ -183,41 +185,60 @@ struct WorkoutDetailView: View {
         .onAppear { if startEditing { editing = true } }
         .navigationTitle(workout.displayDate.map { $0.formatted(.dateTime.day().month().year()) } ?? workout.name)
         .navigationBarTitleDisplayMode(.inline)
+        .navigationBarBackButtonHidden(showsDone && !editing)
         .toolbar {
-            Button(editing ? "Done" : "Edit") { editing.toggle() }
-            if !editing {
-                NavigationLink { WorkoutSummaryView(workout: workout) } label: { Label("Summary", systemImage: "list.bullet.clipboard") }
+            if showsDone && !editing {
+                ToolbarItem(placement: .topBarLeading) { Button("Done") { dismiss() }.bold() }
             }
-            Menu {
-                Button("Delete workout", systemImage: "trash", role: .destructive) { deleting = workout }
-            } label: { Image(systemName: "ellipsis") }
-                // Attached to the menu, so the question opens from it rather than at the foot of the screen.
-                .deleteConfirmation($deleting) { dismiss() }
+            ToolbarItem(placement: .primaryAction) { Button(editing ? "Done" : "Edit") { editing.toggle() } }
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu {
+                    Button("Delete workout", systemImage: "trash", role: .destructive) { deleting = workout }
+                } label: { Image(systemName: "ellipsis") }
+                    // Attached to the menu, so the question opens from it rather than at the foot of the screen.
+                    .deleteConfirmation($deleting) { dismiss() }
+            }
         }
     }
 
     private var details: some View {
-        List {
-            ForEach(workout.orderedBlocks) { block in
-                Section(block.kindRaw == BlockType.single.rawValue ? "" : "\(block.kindRaw.capitalized) · \(block.rounds) round\(block.rounds == 1 ? "" : "s")") {
-                    ForEach(block.orderedExercises) { entry in
-                        VStack(alignment: .leading, spacing: 4) {
-                            HStack(spacing: 6) {
-                                ExerciseIcon(exercise: entry.exercise, name: entry.exerciseName, size: .body)
-                                Text(entry.exerciseName).font(.headline)
-                            }
-                            ForEach(entry.orderedSets) { set in
-                                HStack {
-                                    Text(set.marker).font(.caption.bold()).frame(width: 16)
-                                    Text(set.summary)
-                                    if let note = set.note { Text(note).font(.caption).foregroundStyle(.secondary) }
-                                    if let avg = set.avgHR {
-                                        Spacer()
-                                        Text("♥ \(Int(avg))" + (set.maxHR.map { "/\(Int($0))" } ?? "")).font(.caption.monospacedDigit()).foregroundStyle(.red)
-                                    }
+        let summary = workout.summary
+        let entries = workout.orderedBlocks.flatMap(\.orderedExercises)
+        // The summary's exercises are in the same order as the entries: match them up for each "vs last" line.
+        let lines = Dictionary(zip(entries.map(\.persistentModelID), summary.exercises), uniquingKeysWith: { a, _ in a })
+        return List {
+            if workout.status == .completed {
+                SummarySections(workout: workout, summary: summary) { blocks(lines) }
+            } else {
+                blocks(lines)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func blocks(_ lines: [PersistentIdentifier: WorkoutSummary.Exercise]) -> some View {
+        ForEach(workout.orderedBlocks) { block in
+            Section(block.kindRaw == BlockType.single.rawValue ? "" : "\(block.kindRaw.capitalized) · \(block.rounds) round\(block.rounds == 1 ? "" : "s")") {
+                ForEach(block.orderedExercises) { entry in
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(spacing: 6) {
+                            ExerciseIcon(exercise: entry.exercise, name: entry.exerciseName, size: .body)
+                            Text(entry.exerciseName).font(.headline)
+                        }
+                        ForEach(entry.orderedSets) { set in
+                            HStack {
+                                Text(set.marker).font(.caption.bold()).frame(width: 16)
+                                Text(set.summary)
+                                if let note = set.note { Text(note).font(.caption).foregroundStyle(.secondary) }
+                                if let avg = set.avgHR {
+                                    Spacer()
+                                    Text("♥ \(Int(avg))" + (set.maxHR.map { "/\(Int($0))" } ?? "")).font(.caption.monospacedDigit()).foregroundStyle(.red)
                                 }
-                                .foregroundStyle(set.statusRaw == SetStatus.skipped.rawValue ? .secondary : .primary)
                             }
+                            .foregroundStyle(set.statusRaw == SetStatus.skipped.rawValue ? .secondary : .primary)
+                        }
+                        if let e = lines[entry.persistentModelID], let vs = WorkoutSummary.versusLast(e) {
+                            Text(vs).font(.caption).foregroundStyle(.secondary)
                         }
                     }
                 }
