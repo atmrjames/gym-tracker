@@ -72,6 +72,7 @@ public struct WorkoutSummary: Equatable, Sendable {
     /// Outside weather when the workout started: °C and relative humidity (0-1).
     public var temperatureC: Double?
     public var humidity: Double?
+    public var weatherCondition: String?
 
     public init(name: String, startedAt: Date?, endedAt: Date?, sessionRPE: Double? = nil, notes: String? = nil,
                 estimatedMinutes: Int? = nil, exercises: [Exercise]) {
@@ -79,13 +80,14 @@ public struct WorkoutSummary: Equatable, Sendable {
         self.notes = notes; self.estimatedMinutes = estimatedMinutes; self.exercises = Self.merged(exercises)
     }
 
-    /// "31°C, 70% humidity"
+    /// "Mostly cloudy, 31°C, 70% humidity"
     public var weather: String? {
-        temperatureC.map { Self.weatherText(temperatureC: $0, humidity: humidity) }
+        temperatureC.map { Self.weatherText(temperatureC: $0, humidity: humidity, condition: weatherCondition) }
     }
 
-    public static func weatherText(temperatureC t: Double, humidity: Double?) -> String {
-        "\(Int(t.rounded()))°C" + (humidity.map { ", \(Int(($0 * 100).rounded()))% humidity" } ?? "")
+    public static func weatherText(temperatureC t: Double, humidity: Double?, condition: String? = nil) -> String {
+        let c = condition.map { $0.prefix(1).uppercased() + $0.dropFirst().lowercased() + ", " } ?? ""
+        return c + "\(Int(t.rounded()))°C" + (humidity.map { ", \(Int(($0 * 100).rounded()))% humidity" } ?? "")
     }
 
     /// Completed working sets and the working sets the plan had (planned sets that were skipped count too).

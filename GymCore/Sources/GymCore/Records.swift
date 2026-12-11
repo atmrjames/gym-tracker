@@ -101,6 +101,9 @@ public struct WorkoutRecord: Equatable, Codable, Sendable {
     /// Outside weather where the workout was, when it started: °C and relative humidity (0-1).
     public var temperatureC: Double? = nil
     public var humidity: Double? = nil
+    /// WeatherKit's description ("Mostly Cloudy") and its SF Symbol.
+    public var weatherCondition: String? = nil
+    public var weatherSymbol: String? = nil
 
     public init(id: UUID, planID: String? = nil, name: String, status: WorkoutStatus, source: WorkoutSource,
                 plannedFor: String? = nil, startedAt: Date? = nil, estimatedMinutes: Int? = nil, legacyDate: String? = nil,
