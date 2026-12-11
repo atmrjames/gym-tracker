@@ -177,10 +177,19 @@ struct WorkoutDetailView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var deleting: Workout?
     @State private var editing = false
+    /// Worked out off the main thread: walking every earlier use of each exercise took 150 ms on the phone.
+    @State private var summary: WorkoutSummary?
+    @Environment(\.modelContext) private var context
 
     var body: some View {
         Group {
             if editing { WorkoutEditForm(workout: workout) } else { details }
+        }
+        .task(id: editing) {
+            guard !editing else { return }
+            try? context.save()   // the background context reads what's saved
+            let id = workout.persistentModelID
+            summary = try? await Background.run(context.container) { ($0.model(for: id) as? Workout)?.summary }
         }
         .onAppear { if startEditing { editing = true } }
         .navigationTitle(workout.displayDate.map { $0.formatted(.dateTime.day().month().year()) } ?? workout.name)
@@ -202,10 +211,9 @@ struct WorkoutDetailView: View {
     }
 
     private var details: some View {
-        let summary = workout.summary
         let entries = workout.orderedBlocks.flatMap(\.orderedExercises)
         // The summary's exercises are in the same order as the entries: match them up for each "vs last" line.
-        let lines = Dictionary(zip(entries.map(\.persistentModelID), summary.exercises), uniquingKeysWith: { a, _ in a })
+        let lines = Dictionary(zip(entries.map(\.persistentModelID), summary?.exercises ?? []), uniquingKeysWith: { a, _ in a })
         return List {
             if workout.status == .completed {
                 SummarySections(workout: workout, summary: summary) { blocks(lines) }

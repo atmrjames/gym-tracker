@@ -48,7 +48,8 @@ extension Workout {
 /// Copy summary for the AI below. One page for a finished workout (James, 11 Dec).
 struct SummarySections<Exercises: View>: View {
     @Bindable var workout: Workout
-    let summary: WorkoutSummary
+    /// Nil until it's worked out in the background: the sets show first.
+    let summary: WorkoutSummary?
     @ViewBuilder var exercises: Exercises
     @Environment(\.modelContext) private var context
     @State private var copied = false
@@ -58,15 +59,21 @@ struct SummarySections<Exercises: View>: View {
     @FocusState private var editingNotes: Bool
 
     var body: some View {
-        let s = summary
         Section {
-            LabeledContent("Duration", value: s.durationS.map(Fmt.minutes) ?? "–")
-            LabeledContent("Sets", value: "\(s.completedSets)" + (s.skippedSets > 0 ? " (\(s.skippedSets) skipped)" : ""))
-            if s.volumeKg > 0 { LabeledContent("Volume", value: Fmt.kg(s.volumeKg.rounded())) }
+            if let s = summary {
+                LabeledContent("Duration", value: s.durationS.map(Fmt.minutes) ?? "–")
+                LabeledContent("Sets", value: "\(s.completedSets)" + (s.skippedSets > 0 ? " (\(s.skippedSets) skipped)" : ""))
+                if s.volumeKg > 0 { LabeledContent("Volume", value: Fmt.kg(s.volumeKg.rounded())) }
+            } else {
+                ProgressView().frame(maxWidth: .infinity)
+            }
             if let calories { LabeledContent("Active calories", value: "\(Int(calories.rounded())) kcal") }
-            if let weather = s.weather { LabeledContent("Weather", value: weather) }
-            else if let weatherProblem { LabeledContent("Weather", value: weatherProblem).foregroundStyle(.secondary) }
-            if !s.musclesWorked.isEmpty {
+            if let t = workout.temperatureC {
+                LabeledContent("Weather", value: WorkoutSummary.weatherText(temperatureC: t, humidity: workout.humidity))
+            } else if let weatherProblem {
+                LabeledContent("Weather", value: weatherProblem).foregroundStyle(.secondary)
+            }
+            if let s = summary, !s.musclesWorked.isEmpty {
                 LabeledContent("Muscles", value: s.musclesWorked.map(\.displayName).joined(separator: ", "))
             }
         }
@@ -81,7 +88,7 @@ struct SummarySections<Exercises: View>: View {
             calories = await HealthWorkout.calories(workout)
         }
         .onDisappear(perform: saveNotes)
-        let records = s.records
+        let records = summary?.records ?? []
         if !records.isEmpty {
             Section("Personal records") {
                 ForEach(records.map(\.text), id: \.self) { Label($0, systemImage: "trophy.fill").foregroundStyle(.orange) }
@@ -108,7 +115,7 @@ struct SummarySections<Exercises: View>: View {
             } label: {
                 Label(copied ? "Copied" : "Copy summary", systemImage: copied ? "checkmark" : "doc.on.doc")
             }
-            ShareLink(item: s.text()) { Label("Share summary", systemImage: "square.and.arrow.up") }
+            if let s = summary { ShareLink(item: s.text()) { Label("Share summary", systemImage: "square.and.arrow.up") } }
         }
     }
 

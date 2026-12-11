@@ -25,6 +25,8 @@ final class ActivityLog {
     private(set) var lightDays: Set<Date> = []
     /// Exercise use counts and last dates for the library, built with the gym days.
     private(set) var usage: [PersistentIdentifier: ExerciseUsage] = [:]
+    /// What each finished workout's row shows, so scrolling History doesn't walk every set as rows appear.
+    private(set) var rows: [PersistentIdentifier: WorkoutRowInfo] = [:]
     @ObservationIgnored private var builtFor: String?
     @ObservationIgnored private var computedOn = Date.now
 
@@ -49,7 +51,7 @@ final class ActivityLog {
             return
         }
         builtFor = key
-        if let built = try? await Background.run(container, ActivityBuilder.build) { gym = built.days; usage = built.usage }
+        if let built = try? await Background.run(container, ActivityBuilder.build) { gym = built.days; usage = built.usage; rows = built.rows }
     }
 
     /// Asks for read access to workouts. iOS shows the sheet once; after that the answer lives in Settings.
@@ -87,6 +89,11 @@ final class ActivityLog {
     }
 }
 
+struct WorkoutRowInfo: Sendable {
+    var title: String
+    var sets: Int
+}
+
 struct ExerciseUsage: Sendable {
     var count = 0
     var last: Date?
@@ -114,7 +121,7 @@ enum ActivityBuilder {
         _ = try modelContext.fetch(FetchDescriptor<Exercise>())
         let sets = try modelContext.fetch(FetchDescriptor<WorkoutSet>(predicate: #Predicate { $0.statusRaw == "completed" }))
 
-        struct Done { var names: Set<String> = []; var km = 0.0; var seconds = 0.0 }
+        struct Done { var names: Set<String> = []; var km = 0.0; var seconds = 0.0; var count = 0 }
         var done: [PersistentIdentifier: Done] = [:]
         for s in sets {
             guard let e = s.workoutExercise, let w = e.block?.workout else { continue }
@@ -122,6 +129,7 @@ enum ActivityBuilder {
             d.names.insert(e.exerciseName)
             d.km += (s.distanceM ?? 0) / 1000
             d.seconds += s.durationS ?? 0
+            d.count += 1
             done[w.persistentModelID] = d
         }
         let days = workouts.compactMap { w -> Activity? in
@@ -138,12 +146,16 @@ enum ActivityBuilder {
             if let d = use.block?.workout?.startedAt, d > (u.last ?? .distantPast) { u.last = d }
             usage[id] = u
         }
-        return Built(days: days, usage: usage)
+        // Blocks, exercises and sets are all loaded above, so titles cost no more trips to the database.
+        var rows: [PersistentIdentifier: WorkoutRowInfo] = [:]
+        for w in workouts { rows[w.persistentModelID] = WorkoutRowInfo(title: w.title, sets: done[w.persistentModelID]?.count ?? 0) }
+        return Built(days: days, usage: usage, rows: rows)
     }
 
     struct Built: Sendable {
         var days: [Activity]
         var usage: [PersistentIdentifier: ExerciseUsage]
+        var rows: [PersistentIdentifier: WorkoutRowInfo]
     }
 }
 

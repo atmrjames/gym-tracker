@@ -81,8 +81,11 @@ public struct WorkoutSummary: Equatable, Sendable {
 
     /// "31°C, 70% humidity"
     public var weather: String? {
-        guard let t = temperatureC else { return nil }
-        return "\(Int(t.rounded()))°C" + (humidity.map { ", \(Int(($0 * 100).rounded()))% humidity" } ?? "")
+        temperatureC.map { Self.weatherText(temperatureC: $0, humidity: humidity) }
+    }
+
+    public static func weatherText(temperatureC t: Double, humidity: Double?) -> String {
+        "\(Int(t.rounded()))°C" + (humidity.map { ", \(Int(($0 * 100).rounded()))% humidity" } ?? "")
     }
 
     /// Completed working sets and the working sets the plan had (planned sets that were skipped count too).
