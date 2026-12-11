@@ -70,13 +70,10 @@ struct SummarySections<Exercises: View>: View {
             }
             if let calories { LabeledContent("Active calories", value: "\(Int(calories.rounded())) kcal") }
             if let t = workout.temperatureC {
-                LabeledContent {
-                    Text(WorkoutSummary.weatherText(temperatureC: t, humidity: workout.humidity, condition: workout.weatherCondition))
-                } label: {
-                    Label {
-                        Text("Weather")
-                    } icon: {
-                        Image(systemName: workout.weatherSymbol ?? "thermometer.medium").symbolRenderingMode(.multicolor)
+                LabeledContent("Weather") {
+                    HStack(spacing: 6) {
+                        WeatherIcon(symbol: workout.weatherSymbol)
+                        Text(WorkoutSummary.weatherText(temperatureC: t, humidity: workout.humidity, condition: workout.weatherCondition))
                     }
                 }
             } else if let weatherProblem {
@@ -129,30 +126,33 @@ struct SummarySections<Exercises: View>: View {
     }
 
     /// Apple Fitness's effort scale: four bands, each in its colour, with the chosen score's label.
+    /// Apple Fitness's effort scale on one line, each number in its band's colour, with the chosen score's label.
     private var effort: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            ForEach([(1...3), (4...6), (7...8), (9...10)], id: \.lowerBound) { band in
-                HStack(spacing: 6) {
-                    Text(EffortScale.label(band.lowerBound)).font(.subheadline.weight(.semibold))
-                        .foregroundStyle(EffortScale.colour(band.lowerBound)).frame(width: 84, alignment: .leading)
-                    ForEach(Array(band), id: \.self) { n in
-                        let chosen = workout.sessionRPE == Double(n)
-                        Button {
-                            workout.sessionRPE = chosen ? nil : Double(n)
-                            try? context.save()
-                            Exporter.shared.schedule()
-                            Task { await HealthWorkout.effortChanged(workout) }
-                            copied = false
-                        } label: {
-                            Text("\(n)").font(.headline.monospacedDigit()).frame(width: 34, height: 30)
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .tint(chosen ? EffortScale.colour(n) : EffortScale.colour(n).opacity(0.25))
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 4) {
+                ForEach(1...10, id: \.self) { n in
+                    let chosen = workout.sessionRPE == Double(n)
+                    Button {
+                        workout.sessionRPE = chosen ? nil : Double(n)
+                        try? context.save()
+                        Exporter.shared.schedule()
+                        Task { await HealthWorkout.effortChanged(workout) }
+                        copied = false
+                    } label: {
+                        Text("\(n)").font(.headline.monospacedDigit())
+                            .foregroundStyle(chosen ? .white : EffortScale.colour(n))
+                            .frame(maxWidth: .infinity, minHeight: 34)
+                            .background(EffortScale.colour(n).opacity(chosen ? 1 : 0.18), in: .rect(cornerRadius: 8))
                     }
                 }
             }
             if let rpe = workout.sessionRPE {
-                Text("\(Int(rpe)) · \(EffortScale.label(Int(rpe)))").font(.title3.bold()).foregroundStyle(EffortScale.colour(Int(rpe)))
+                Text("\(Int(rpe)) · \(EffortScale.label(Int(rpe)))").font(.headline).foregroundStyle(EffortScale.colour(Int(rpe)))
+            } else {
+                HStack {
+                    Text("Easy"); Spacer(); Text("Moderate"); Spacer(); Text("Hard"); Spacer(); Text("All out")
+                }
+                .font(.caption2).foregroundStyle(.secondary)
             }
         }
         .buttonStyle(.borderless)

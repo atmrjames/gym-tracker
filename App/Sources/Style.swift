@@ -87,3 +87,21 @@ struct ExerciseIcon: View {
 enum ExerciseClassCache {
     static let shared = Mutex<[PersistentIdentifier: (signature: String, value: ExerciseClass)]>([:])
 }
+
+/// A weather condition's symbol in Apple's colours. WeatherKit names the outline symbol ("cloud.sun"), which draws
+/// in one colour; the filled one ("cloud.sun.fill") has the multicolour look.
+struct WeatherIcon: View {
+    let symbol: String?
+    var body: some View {
+        Image(systemName: Self.filled(symbol ?? "thermometer.medium")).symbolRenderingMode(.multicolor)
+    }
+
+    @MainActor private static var names: [String: String] = [:]
+
+    @MainActor static func filled(_ name: String) -> String {
+        if let known = names[name] { return known }
+        let result = !name.hasSuffix(".fill") && UIImage(systemName: name + ".fill") != nil ? name + ".fill" : name
+        names[name] = result
+        return result
+    }
+}
