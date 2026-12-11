@@ -28,6 +28,8 @@ import Testing
     @Test func symbolsFollowTheMovement() {
         func sym(_ name: String, _ muscles: [Muscle], _ m: Measurement = .repsWeight) -> String { ExerciseClass(ref(name, muscles, m)).symbol(name: name) }
         #expect(sym("Hammer Curls", [.biceps]) == "dumbbell.fill")
+        #expect(sym("Machine Fly", [.chest]) == "figure.strengthtraining.traditional")
+        #expect(sym("Cable Tricep Pushdown", [.triceps]) == "figure.strengthtraining.functional")
         #expect(sym("Dumbbell Lateral Raise", [.sideDelts]) == "dumbbell.fill")
         #expect(sym("Lat Pulldown", [.lats, .biceps]) == "figure.strengthtraining.functional")
         #expect(sym("Standing Leg Curl", [.hamstrings]) == "figure.strengthtraining.traditional")

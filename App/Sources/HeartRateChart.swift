@@ -39,8 +39,18 @@ struct HeartRateChart: View {
         guard let start else { points = []; return }
         let end = self.end ?? start.addingTimeInterval(3600)
         if let workout { spans = BlockTimes.spans(workout.orderedBlocks, start: start) }
-        let readings = await HealthWorkout.heartRates(from: start, to: end).sorted { $0.date < $1.date }
-        points = Self.smoothed(readings)
+        var readings = await HealthWorkout.heartRates(from: start, to: end).sorted { $0.date < $1.date }
+        if readings.isEmpty, let workout {
+            // No samples in Health (or none shared): draw from each set's average, at its start and its end.
+            readings = workout.orderedBlocks.flatMap(\.orderedExercises).flatMap(\.orderedSets).flatMap { s -> [HeartRate.Reading] in
+                guard let hr = s.avgHR, let logged = s.loggedAt else { return [] }
+                return [s.startedAt.map { HeartRate.Reading(date: $0, bpm: hr) }, HeartRate.Reading(date: logged, bpm: hr)].compactMap { $0 }
+            }
+            .sorted { $0.date < $1.date }
+            points = readings
+        } else {
+            points = Self.smoothed(readings)
+        }
         // Keep the whole-workout average for the recent list, where Health had none to give.
         if let workout, workout.avgHeartRate == nil, !readings.isEmpty {
             workout.avgHeartRate = (readings.map(\.bpm).reduce(0, +) / Double(readings.count)).rounded()

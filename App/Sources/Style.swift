@@ -50,17 +50,19 @@ extension ExerciseClass.Region {
 extension MuscleGroup {
     var colour: Color {
         switch self {
+        // Kept clear of the activity colours (gym teal, run orange, walk yellow, swim blue), so a colour means
+        // one thing across the app (James, 11 Dec). Cardio exercises take their activity's colour instead.
         case .chest: .red
-        case .back: .blue
-        case .lowerBack: .indigo
-        case .shoulders: .orange
-        case .arms: .yellow
-        case .core: .cyan
+        case .back: .indigo
+        case .lowerBack: .purple
+        case .shoulders: .pink
+        case .arms: .brown
+        case .core: .mint
         case .upperLegs: .green
-        case .lowerLegs: .mint
-        case .fullBody: .purple
-        case .cardio: .pink
-        case .mobility: .brown
+        case .lowerLegs: Color(red: 0.62, green: 0.80, blue: 0.20)
+        case .fullBody: .gray
+        case .cardio: ActivityStyle.other.colour
+        case .mobility: .cyan
         }
     }
 }
@@ -77,7 +79,7 @@ struct ActivityStyle: Hashable {
     static let walk = ActivityStyle("figure.walk", .yellow, "Walk")
     static let hike = ActivityStyle("figure.hiking", .yellow, "Hike")
     static let swim = ActivityStyle("figure.pool.swim", .blue, "Swim")
-    static let football = ActivityStyle("figure.soccer", .indigo, "Football")
+    static let football = ActivityStyle("figure.soccer", Color(red: 0.20, green: 0.62, blue: 0.36), "Football")
     static let golf = ActivityStyle("figure.golf", .mint, "Golf")
     static let ride = ActivityStyle("figure.outdoor.cycle", .green, "Ride")
     static let bike = ActivityStyle("figure.indoor.cycle", .green, "Bike")

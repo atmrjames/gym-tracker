@@ -99,7 +99,7 @@ enum HealthWorkout {
 
     struct BackfillReport: Sendable {
         var checked = 0, noHealthWorkout = 0, rated = 0, estimated = 0, weather = 0, weatherKit = 0, weatherMissing = 0, symbols = 0
-        var heartRate = 0
+        var heartRate = 0, endTimes = 0
         var text: String {
             "Checked \(checked) workouts. Effort added to \(rated + estimated)"
                 + (estimated > 0 ? " (\(estimated) estimated by Apple)" : "") + "; weather added to \(weather + weatherKit)" + (weatherKit > 0 ? " (\(weatherKit) from Apple Weather's history for where you are now)" : "") + "."
@@ -117,7 +117,7 @@ enum HealthWorkout {
     @discardableResult
     static func backfill(_ context: ModelContext, full: Bool = false) async -> BackfillReport? {
         guard UserDefaults.standard.bool(forKey: askedKey) else { return nil }
-        let lastKey = "health.backfill.v4"   // v4: heart rate and calories too, so one full pass
+        let lastKey = "health.backfill.v5"   // v5: heart rate, calories and FitBod end times, so one full pass
         let last = full ? nil : UserDefaults.standard.object(forKey: lastKey) as? Date
         if let last, last > .now.addingTimeInterval(-20 * 3600) { return nil }
         _ = await authorise()   // asks once more for Apple's estimated effort, added in this version
@@ -127,7 +127,8 @@ enum HealthWorkout {
             $0.statusRaw == "completed" && $0.startedAt != nil
         })) else { return nil }
         let candidates = all.filter {
-            ($0.sessionRPE == nil || $0.temperatureC == nil || $0.weatherSymbol == nil || $0.avgHeartRate == nil || $0.activeCalories == nil)
+            ($0.sessionRPE == nil || $0.temperatureC == nil || $0.weatherSymbol == nil || $0.avgHeartRate == nil
+                || $0.activeCalories == nil || $0.endedAt == nil)
                 && ($0.startedAt ?? .distantPast) >= since
         }
         var report = BackfillReport()
@@ -150,6 +151,12 @@ enum HealthWorkout {
             if w.avgHeartRate == nil, let hk {
                 (w.avgHeartRate, w.maxHeartRate) = heartRate(of: hk)
                 if w.avgHeartRate != nil { report.heartRate += 1 }
+            }
+            if w.endedAt == nil, let hk, hk.endDate > start {
+                // FitBod's export has no end time: Health's copy of the session does (James, 11 Dec: gym rows had
+                // no duration).
+                w.endedAt = start.addingTimeInterval(hk.duration)
+                report.endTimes += 1
             }
             if w.activeCalories == nil, let hk {
                 w.activeCalories = hk.statistics(for: HKQuantityType(.activeEnergyBurned))?.sumQuantity()?.doubleValue(for: .kilocalorie())
@@ -196,7 +203,7 @@ enum HealthWorkout {
         }
         try? context.save()
         if report.rated + report.estimated + report.weather + report.weatherKit + report.symbols > 0 { Exporter.shared.schedule() }
-        if report.heartRate > 0 { await ActivityLog.shared.refresh(context.container, force: true) }
+        if report.heartRate + report.endTimes > 0 { await ActivityLog.shared.refresh(context.container, force: true) }
         UserDefaults.standard.set(Date.now, forKey: lastKey)
         return report
     }

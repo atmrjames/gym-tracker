@@ -122,7 +122,7 @@ struct CycleSection: View {
                         .background(.white.opacity(0.22), in: .circle)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(live == nil ? "Start workout" : "Resume workout").font(.title3.bold())
-                        Text(live?.title ?? next?.title ?? "Empty workout, add exercises as you go")
+                        Text(live?.title ?? next?.title ?? "Empty workout")
                             .font(.subheadline).opacity(0.85).lineLimit(1)
                     }
                     Spacer(minLength: 0)
@@ -231,13 +231,7 @@ struct WeeksChart: View {
     var body: some View {
         let bars = self.bars
         VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Text("Active days, last 8 weeks").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                Spacer()
-                ForEach(Array(Set(bars.map(\.style))).sorted { $0.tag < $1.tag }, id: \.self) { st in
-                    Label(st.tag, systemImage: "circle.fill").font(.caption2).foregroundStyle(st.colour).labelStyle(.titleAndIcon)
-                }
-            }
+            Text("Active days, last 8 weeks").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
             Chart {
                 ForEach(bars) { b in
                     BarMark(x: .value("Week", b.week, unit: .weekOfYear), y: .value("Days", b.days))
@@ -252,6 +246,12 @@ struct WeeksChart: View {
             .chartYAxis { AxisMarks(values: [0, 3, 5, 7]) }
             .chartXAxis { AxisMarks(values: .stride(by: .weekOfYear, count: 2)) { _ in AxisValueLabel(format: .dateTime.day().month(.abbreviated)) } }
             .frame(height: 120)
+            HStack(spacing: 10) {
+                ForEach(Array(Set(bars.map(\.style))).sorted { ($0 == .gym ? "" : $0.tag) < ($1 == .gym ? "" : $1.tag) }, id: \.self) { st in
+                    HStack(spacing: 3) { Circle().fill(st.colour).frame(width: 7, height: 7); Text(st.tag) }
+                }
+            }
+            .font(.caption2).foregroundStyle(.secondary)
         }
         .padding(.vertical, 4)
     }

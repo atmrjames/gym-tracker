@@ -63,13 +63,15 @@ struct LibraryView: View {
                     ExerciseIcon(exercise: e, name: e.name)
                     VStack(alignment: .leading, spacing: 2) {
                         HStack {
-                            Text(e.name)
+                            Text(e.name).lineLimit(1)
                             if let p = e.preferenceRaw, p != ExercisePreference.occasional.rawValue {
                                 Text(p.capitalized).font(.caption2).padding(.horizontal, 4)
-                                    .background(.quaternary, in: .capsule)
+                                    .background(.quaternary, in: .capsule).fixedSize()
                             }
                         }
-                        Text([e.muscleGroup.label, Fmt.muscles(e.primaryMuscles), usage[e.persistentModelID]?.last.map { "last " + $0.formatted(.dateTime.day().month().year()) } ?? ""]
+                        let muscles = Fmt.muscles(e.primaryMuscles)
+                        Text([muscles == e.muscleGroup.label ? "" : e.muscleGroup.label, muscles,
+                              usage[e.persistentModelID]?.last.map { "last " + $0.formatted(.dateTime.day().month().year()) } ?? ""]
                                 .filter { !$0.isEmpty }.joined(separator: " · "))
                             .font(.caption).foregroundStyle(.secondary)
                     }

@@ -193,15 +193,14 @@ struct EquipmentDetailView: View {
             }
             if !item.availableKg.isEmpty {
                 Section("Weights") {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 6) {
-                            ForEach(item.availableKg, id: \.self) { kg in
-                                Text(Fmt.kg(kg)).font(.caption.monospacedDigit())
-                                    .padding(.horizontal, 8).padding(.vertical, 4)
-                                    .background(item.colour.opacity(0.15), in: .capsule)
-                            }
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 62), spacing: 6)], spacing: 6) {
+                        ForEach(item.availableKg, id: \.self) { kg in
+                            Text(Fmt.kg(kg)).font(.caption.monospacedDigit())
+                                .frame(maxWidth: .infinity).padding(.vertical, 4)
+                                .background(item.colour.opacity(0.15), in: .capsule)
                         }
                     }
+                    .padding(.vertical, 4)
                 }
             }
             ForEach(MuscleGroup.allCases.filter { groups[$0] != nil }, id: \.self) { g in

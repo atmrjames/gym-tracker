@@ -62,12 +62,17 @@ struct SummarySections<Exercises: View>: View {
     var body: some View {
         Section {
             // Sets and volume stay in the AI's copy, not on screen (James, 11 Dec).
+            // A FitBod run or walk has no end time: the same session from Apple Health fills in (James, 11 Dec).
+            let health = matchingHealth
             if let s = summary {
-                info("Duration", "clock", s.durationS.map(Fmt.minutes) ?? "–")
+                info("Duration", "clock", (s.durationS ?? health.map { $0.minutes * 60 }).map(Fmt.minutes) ?? "–")
             } else {
                 ProgressView().frame(maxWidth: .infinity)
             }
-            if let calories { info("Active calories", "flame.fill", "\(Int(calories.rounded())) kcal") }
+            if let km = health?.km, km > 0 { info("Distance", "point.topleft.down.to.point.bottomright.curvepath", String(format: "%.2f km", km)) }
+            if let kcal = calories ?? workout.activeCalories ?? health?.calories {
+                info("Active calories", "flame.fill", "\(Int(kcal.rounded())) kcal")
+            }
             if let t = workout.temperatureC {
                 LabeledContent {
                     HStack(spacing: 6) {
@@ -145,6 +150,14 @@ struct SummarySections<Exercises: View>: View {
             }
         }
         .buttonStyle(.borderless)
+    }
+
+    /// The Health workout for the same session, for a run, walk or swim the app only knows from FitBod.
+    private var matchingHealth: Activity? {
+        guard let start = workout.startedAt else { return nil }
+        return ActivityLog.shared.health.first { a in
+            a.kind != .gym && abs(a.date.timeIntervalSince(start)) < 15 * 60
+        }
     }
 
     private func info(_ title: String, _ icon: String, _ value: String) -> some View {

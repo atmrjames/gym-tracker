@@ -238,8 +238,16 @@ struct ActivityRowLayout: View {
             ActivityBadge(style: style)
             VStack(alignment: .leading, spacing: 3) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    Text(style.tag.uppercased()).font(.caption2.weight(.heavy)).foregroundStyle(style.colour)
+                    Text(style.tag.uppercased()).font(.caption2.weight(.heavy)).foregroundStyle(style.colour).fixedSize()
                     Text(title).font(.body.weight(.semibold)).lineLimit(1)
+                    if let t = temperatureC {
+                        // Weather beside the title, so the line below has room for time and calories.
+                        HStack(spacing: 2) {
+                            if let weatherSymbol { WeatherIcon(symbol: weatherSymbol) }
+                            Text("\(Int(t.rounded()))°")
+                        }
+                        .font(.caption).foregroundStyle(.secondary).fixedSize()
+                    }
                 }
                 HStack(spacing: 6) {
                     if let date {
@@ -248,12 +256,6 @@ struct ActivityRowLayout: View {
                         Text(plannedFor)
                     }
                     if !detail.isEmpty { Text("· " + detail) }
-                    if let t = temperatureC {
-                        HStack(spacing: 2) {
-                            if let weatherSymbol { WeatherIcon(symbol: weatherSymbol) }
-                            Text("\(Int(t.rounded()))°")
-                        }
-                    }
                 }
                 .font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
@@ -363,9 +365,10 @@ struct MonthCalendar: View {
                 }
             }
             HStack(spacing: 12) {
-                legend(Circle().fill(ActivityStyle.gym.colour), "Gym")
-                legend(Circle().fill(ActivityStyle.run.colour), "Run")
-                legend(Circle().fill(ActivityStyle.swim.colour), "Swim")
+                // The types this month actually has, gym first.
+                let shown = cells.compactMap { $0 }.compactMap { marks[$0] == .other ? styles[$0] ?? .other : nil }
+                let kinds = [ActivityStyle.gym] + Array(Set(shown)).sorted { $0.tag < $1.tag }
+                ForEach(kinds, id: \.self) { st in legend(Circle().fill(st.colour), st.tag) }
                 legend(Circle().stroke(Color.primary, lineWidth: 1.5), "Light")
             }
             .font(.caption2).foregroundStyle(.secondary)

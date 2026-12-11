@@ -59,6 +59,9 @@ public struct ExerciseClass: Equatable, Sendable {
         // Legs: SF Symbols has no leg machines, so the barbell figure for squats, presses, curls and extensions.
         if region == .lower || has("squat", "deadlift", "hip thrust", "glute bridge") { return "figure.strengthtraining.traditional" }
         if has("curl", "raise", "fly", "flye", "pushdown", "push-down", "kickback", "extension", "shrug", "face pull", "pullover", "pull over") {
+            // Isolation work: a dumbbell, unless it's on a machine or a cable.
+            if has("machine", "pec deck") { return "figure.strengthtraining.traditional" }
+            if has("cable", "pulley", "rope", "pushdown", "push-down", "face pull") { return "figure.strengthtraining.functional" }
             return "dumbbell.fill"
         }
         if has("pulldown", "pull-down", "pull-up", "pull up", "chin", "row", "cable") { return "figure.strengthtraining.functional" }
