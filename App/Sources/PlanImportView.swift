@@ -7,6 +7,8 @@ import GymStore
 struct PendingPlan: Identifiable {
     let id = UUID()
     let text: String
+    /// A workout to add the plan to (pasted into a workout started with no plan) instead of saving a new one.
+    var appendTo: UUID? = nil
 }
 
 @MainActor @Observable
@@ -30,6 +32,7 @@ final class AppRouter {
 /// Spec section 3: the plan as it will run, with flags to resolve before saving. Nothing is snapped silently.
 struct PlanImportView: View {
     let text: String
+    var appendTo: UUID? = nil
     @Environment(\.modelContext) private var context
     @Environment(\.dismiss) private var dismiss
 
@@ -46,7 +49,7 @@ struct PlanImportView: View {
     private var adjusted: Plan? { plan.map { PlanReview.apply($0, loads: loadChoices, mapping: mapping) } }
     private var canSave: Bool {
         parsed?.canSave == true && problems.allSatisfy { loadChoices[$0.line] != nil }
-            && (existing == nil || existing == .planned)
+            && (appendTo != nil || existing == nil || existing == .planned)
     }
 
     var body: some View {
@@ -68,7 +71,7 @@ struct PlanImportView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) { Button("Save") { save() }.disabled(!canSave) }
+                ToolbarItem(placement: .confirmationAction) { Button(appendTo == nil ? "Save" : "Add") { save() }.disabled(!canSave) }
             }
             .task { load() }
         }
@@ -82,11 +85,15 @@ struct PlanImportView: View {
                     .compactMap { $0 }.joined(separator: " · "))
                     .font(.caption).foregroundStyle(.secondary)
             }
+            if appendTo != nil {
+                Label("Adds these exercises after the ones already in this workout.", systemImage: "text.badge.plus")
+            } else {
             switch existing {
             case .planned?: Label("Replaces the saved plan with the same PlanID.", systemImage: "arrow.triangle.2.circlepath")
             case .some: Label("This plan has already been started, so it can't be replaced.", systemImage: "xmark.octagon")
                 .foregroundStyle(.red)
             case nil: EmptyView()
+            }
             }
             if let saveError { Text(saveError).foregroundStyle(.red) }
         }
@@ -186,7 +193,14 @@ struct PlanImportView: View {
                 }
             }
             try store.upsert(library: lib)
-            try store.savePlan(WorkoutRecord(plan: adjusted))
+            if let appendTo {
+                guard let w = try store.workout(uid: appendTo) else { saveError = "That workout is no longer here."; return }
+                try store.append(WorkoutRecord(plan: adjusted), to: w)
+                LiveWorkout.update(w)
+                Exporter.shared.schedule()
+            } else {
+                try store.savePlan(WorkoutRecord(plan: adjusted))
+            }
             dismiss()
         } catch {
             saveError = error.localizedDescription

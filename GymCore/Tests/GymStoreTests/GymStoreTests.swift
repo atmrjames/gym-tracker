@@ -205,6 +205,24 @@ func legacyRows(_ store: GymStore, sessionOrder: [String]) throws -> [FitBodRow]
         #expect(throws: GymStore.StoreError.self) { try store.savePlan(WorkoutRecord(plan: plan)) }
     }
 
+    @Test func planPastedIntoAStartedWorkoutGoesAfterItAndLeavesTheSavedPlanAlone() throws {
+        let (container, store) = try makeStore()
+        let url = try #require(Bundle.module.url(forResource: "Fixtures/chatgpt-test-plan.csv", withExtension: nil))
+        let plan = try #require(PlanParser.parse(try String(contentsOf: url, encoding: .utf8)).plan)
+        let record = WorkoutRecord(plan: plan)
+        try store.savePlan(record)
+        let empty = Workout(uid: UUID(), name: "Workout")
+        empty.statusRaw = WorkoutStatus.active.rawValue
+        container.mainContext.insert(empty)
+        try store.append(record, to: empty)
+        try store.append(record, to: empty)
+        #expect(empty.name == plan.workoutName)
+        #expect(empty.orderedBlocks.count == 2 * record.blocks.count)
+        #expect(try count(WorkoutSet.self, store) == 3 * plan.rows.count)
+        let saved = try #require(try store.workout(uid: record.id))
+        #expect(saved.orderedBlocks.flatMap(\.orderedExercises).flatMap(\.orderedSets).count == plan.rows.count)
+    }
+
     /// The real export, kept out of the repo. Run with GYM_FITBOD_EXPORT=/path/to/WorkoutExport.csv.
     @Test(.enabled(if: ProcessInfo.processInfo.environment["GYM_FITBOD_EXPORT"] != nil))
     func realHistoryLoadsAndExportsUnchanged() throws {
