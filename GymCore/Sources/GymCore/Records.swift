@@ -98,6 +98,9 @@ public struct WorkoutRecord: Equatable, Codable, Sendable {
     public var sessionRPE: Double? = nil
     public var notes: String? = nil
     public var healthKitWorkoutID: UUID? = nil
+    /// Outside weather where the workout was, when it started: °C and relative humidity (0-1).
+    public var temperatureC: Double? = nil
+    public var humidity: Double? = nil
 
     public init(id: UUID, planID: String? = nil, name: String, status: WorkoutStatus, source: WorkoutSource,
                 plannedFor: String? = nil, startedAt: Date? = nil, estimatedMinutes: Int? = nil, legacyDate: String? = nil,

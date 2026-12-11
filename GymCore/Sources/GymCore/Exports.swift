@@ -83,7 +83,7 @@ public enum HistoryCSV {
         "Exercise", "ExerciseID", "WeightMode", "SideMode", "SetType", "SetNo", "TargetReps", "TargetWeightKg",
         "TargetDurationS", "TargetRIR", "RestS", "Cue", "Progression", "SetStatus", "Reps", "WeightKg", "DurationS",
         "DistanceM", "Level", "LoggedAt", "AvgHR", "MaxHR", "EffortValue", "EffortScale", "FeedbackTags", "ExerciseNote", "Note",
-        "RepsRight", "WeightKgRight", "EffortValueRight",
+        "RepsRight", "WeightKgRight", "EffortValueRight", "TemperatureC", "HumidityPct",
     ]
 
     /// App tags as written in exports (spec section 6).
@@ -153,6 +153,8 @@ public enum HistoryCSV {
                         lastOfExercise ? e.feedbackTags.map { tagCodes[$0] ?? $0 }.joined(separator: ";") : "",
                         lastOfExercise ? (e.notes ?? "") : "", s.note ?? "",
                         s.repsRight.map(String.init) ?? "", num(s.weightKgRight), effortRight ?? "",
+                        firstRow(w, bi, ei, s) ? num(w.temperatureC.map { ($0 * 10).rounded() / 10 }) : "",
+                        firstRow(w, bi, ei, s) ? num(w.humidity.map { ($0 * 100).rounded() }) : "",
                     ])
                 }
             }
@@ -301,6 +303,8 @@ public enum ContextPack {
                 "- eachSide exercises are usually logged once for both sides. When logged side by side, Reps, WeightKg and "
                     + "EffortValue are the left side and RepsRight, WeightKgRight and EffortValueRight the right; volume then "
                     + "adds the two sides instead of doubling.",
+                "- TemperatureC and HumidityPct are the outside weather where the workout was, when it started, on the "
+                    + "workout's first row (from the app's workouts only).",
                 "- Source fitbod rows come from FitBod: no gym, effort or feedback, and supersets appear as separate exercises."]
         return out.joined(separator: "\n") + "\n"
     }
@@ -340,6 +344,8 @@ public extension WorkoutSummary {
                                 ? nil : "\(block.kind.rawValue.capitalized) \(bi + 1)",
                             effortRPERight: e.effortRPERight)
         } })
+        temperatureC = w.temperatureC
+        humidity = w.humidity
     }
 }
 

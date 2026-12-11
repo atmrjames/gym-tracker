@@ -103,12 +103,18 @@ import Testing
         #expect(WorkoutSummary.line(curl) == "Standing Leg Curl: 35 x 12/10, 30 x 10 / 25 x 8 | RIR left 2, right 3")
         let entry = ExerciseEntry(exercise: "Standing Leg Curl", sideMode: .eachSide, sets: [left])
         let block = BlockRecord(kind: .single, rounds: 1, exercises: [entry])
-        let workout = WorkoutRecord(id: UUID(), planID: nil, name: "Legs", status: .completed, source: .app, plannedFor: nil,
+        var workout = WorkoutRecord(id: UUID(), planID: nil, name: "Legs", status: .completed, source: .app, plannedFor: nil,
                                     startedAt: Date(), estimatedMinutes: nil, legacyDate: nil, blocks: [block])
+        workout.temperatureC = 30.64
+        workout.humidity = 0.705
         let csv = HistoryCSV.write([workout], exportedAt: Date())
         let rows = CSV.parse(csv)
-        #expect(rows[0].suffix(3) == ["RepsRight", "WeightKgRight", "EffortValueRight"])
-        #expect(rows[1].suffix(3) == ["10", "35", ""])
+        #expect(rows[0].suffix(5) == ["RepsRight", "WeightKgRight", "EffortValueRight", "TemperatureC", "HumidityPct"])
+        #expect(rows[1].suffix(5) == ["10", "35", "", "30.6", "71"])
+        var summary = WorkoutSummary(name: "Legs", startedAt: nil, endedAt: nil, exercises: [])
+        summary.temperatureC = 30.64
+        summary.humidity = 0.705
+        #expect(summary.weather == "31°C, 71% humidity")
     }
 
     @Test func versusLastNamesTheDateAndSupersetsAreGrouped() throws {

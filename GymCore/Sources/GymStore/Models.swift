@@ -75,6 +75,9 @@ import GymCore
     /// FitBod's session timestamp exactly as written (identity and legacy export).
     public var legacyDate: String?
     public var healthKitWorkoutID: UUID?
+    /// Outside weather where the workout was, when it started: °C and relative humidity (0-1).
+    public var temperatureC: Double?
+    public var humidity: Double?
     /// When the current rest ends; persisted so the timer survives the app being killed.
     public var restEndsAt: Date?
     public var gym: Gym?

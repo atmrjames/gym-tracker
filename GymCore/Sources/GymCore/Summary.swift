@@ -69,11 +69,20 @@ public struct WorkoutSummary: Equatable, Sendable {
     public var notes: String?
     public var estimatedMinutes: Int?
     public var exercises: [Exercise]
+    /// Outside weather when the workout started: °C and relative humidity (0-1).
+    public var temperatureC: Double?
+    public var humidity: Double?
 
     public init(name: String, startedAt: Date?, endedAt: Date?, sessionRPE: Double? = nil, notes: String? = nil,
                 estimatedMinutes: Int? = nil, exercises: [Exercise]) {
         self.name = name; self.startedAt = startedAt; self.endedAt = endedAt; self.sessionRPE = sessionRPE
         self.notes = notes; self.estimatedMinutes = estimatedMinutes; self.exercises = Self.merged(exercises)
+    }
+
+    /// "31°C, 70% humidity"
+    public var weather: String? {
+        guard let t = temperatureC else { return nil }
+        return "\(Int(t.rounded()))°C" + (humidity.map { ", \(Int(($0 * 100).rounded()))% humidity" } ?? "")
     }
 
     /// Completed working sets and the working sets the plan had (planned sets that were skipped count too).
@@ -159,6 +168,7 @@ public struct WorkoutSummary: Equatable, Sendable {
         if sets.planned > 0 { header.append(sets.done == sets.planned ? "\(sets.done) working sets" : "\(sets.done) of \(sets.planned) working sets") }
         if volumeKg > 0 { header.append("volume \(Self.number(volumeKg.rounded())) kg") }
         if let sessionRPE { header.append("session effort \(Self.number(sessionRPE))/10") }
+        if let weather { header.append(weather) }
         var lines = [header.joined(separator: " · ")]
         var lastGroup: String?
         for e in exercises where !e.done.isEmpty || !e.sets.isEmpty {

@@ -50,8 +50,10 @@ enum HealthWorkout {
                 configuration.locationType = .indoor
                 let builder = HKWorkoutBuilder(healthStore: store, configuration: configuration, device: .local())
                 try await builder.beginCollection(at: start)
-                try await builder.addMetadata([HKMetadataKeyExternalUUID: w.uid.uuidString,
-                                               HKMetadataKeyWorkoutBrandName: w.title])
+                var metadata: [String: Any] = [HKMetadataKeyExternalUUID: w.uid.uuidString, HKMetadataKeyWorkoutBrandName: w.title]
+                if let t = w.temperatureC { metadata[HKMetadataKeyWeatherTemperature] = HKQuantity(unit: .degreeCelsius(), doubleValue: t) }
+                if let h = w.humidity { metadata[HKMetadataKeyWeatherHumidity] = HKQuantity(unit: .percent(), doubleValue: h * 100) }
+                try await builder.addMetadata(metadata)
                 try await builder.endCollection(at: end)
                 guard let saved = try await builder.finishWorkout() else { return }
                 hk = saved

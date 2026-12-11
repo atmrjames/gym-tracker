@@ -12,7 +12,7 @@ extension Workout {
             use.orderedSets.filter { $0.status == .completed && $0.kind == .working }.map(\.record)
         }
         let entries = orderedBlocks.flatMap(\.orderedExercises)
-        return WorkoutSummary(
+        var summary = WorkoutSummary(
             name: sourceRaw == WorkoutSource.fitbod.rawValue ? "" : name, startedAt: startedAt, endedAt: endedAt,
             sessionRPE: sessionRPE, notes: notes, estimatedMinutes: estimatedMinutes,
             exercises: entries.map { e in
@@ -38,6 +38,9 @@ extension Workout {
                              group: grouped ? "\(block!.kindRaw.capitalized) \(block!.order + 1)" : nil,
                              effortRPERight: e.effortRPERight)
             })
+        summary.temperatureC = temperatureC
+        summary.humidity = humidity
+        return summary
     }
 }
 
@@ -58,6 +61,7 @@ struct WorkoutSummaryView: View {
                 LabeledContent("Sets", value: "\(s.completedSets)" + (s.skippedSets > 0 ? " (\(s.skippedSets) skipped)" : ""))
                 if s.volumeKg > 0 { LabeledContent("Volume", value: Fmt.kg(s.volumeKg.rounded())) }
                 if let calories { LabeledContent("Active calories", value: "\(Int(calories.rounded())) kcal") }
+                if let weather = s.weather { LabeledContent("Weather", value: weather) }
                 if !s.musclesWorked.isEmpty {
                     LabeledContent("Muscles", value: s.musclesWorked.map(\.displayName).joined(separator: ", "))
                 }
