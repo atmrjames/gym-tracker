@@ -132,7 +132,7 @@ struct StartSection: View {
                         .background(.white.opacity(0.22), in: .circle)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(live == nil ? "Start workout" : "Resume workout").font(.title3.bold())
-                        Text(live?.title ?? "Uses the plan on your clipboard, else starts empty")
+                        Text(live?.title ?? "Plan from clipboard, or empty")
                             .font(.subheadline).opacity(0.85).lineLimit(1).minimumScaleFactor(0.8)
                     }
                     Spacer(minLength: 0)
