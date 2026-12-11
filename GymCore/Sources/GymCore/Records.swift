@@ -31,6 +31,9 @@ public struct SetRecord: Equatable, Codable, Sendable {
     public var loggedAt: Date? = nil
     public var avgHR: Double? = nil
     public var maxHR: Double? = nil
+    /// Each-side exercises logged side by side: reps and weightKg are the left side, these the right.
+    public var repsRight: Int? = nil
+    public var weightKgRight: Double? = nil
 
     public init(id: UUID, roundNo: Int, kind: SetType, targetReps: RepRange? = nil, targetWeightKg: Double? = nil,
                 targetDurationS: Double? = nil, targetRIR: Int? = nil, restS: Int? = nil, status: SetStatus, reps: Int? = nil,
@@ -54,6 +57,8 @@ public struct ExerciseEntry: Equatable, Codable, Sendable {
     // Filled from the store for exports.
     public var exerciseID: UUID? = nil
     public var effortRPE: Double? = nil
+    /// The right side's effort when logged per side (effortRPE is then the left).
+    public var effortRPERight: Double? = nil
     public var feedbackTags: [String] = []
     public var notes: String? = nil
 

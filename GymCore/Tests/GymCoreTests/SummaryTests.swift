@@ -89,6 +89,28 @@ import Testing
         #expect(WorkoutSummary(name: "", startedAt: nil, endedAt: nil, exercises: [curl]).volumeKg == 22 * 35 * 2)
     }
 
+    @Test func setsLoggedSideBySideAddTheSidesInsteadOfDoubling() {
+        var left = set(12, 35)
+        left.repsRight = 10
+        left.weightKgRight = 35
+        var uneven = set(10, 30)
+        uneven.repsRight = 8
+        uneven.weightKgRight = 25
+        var curl = WorkoutSummary.Exercise(name: "Standing Leg Curl", sets: [left, uneven], effortRPE: 8, volumeFactor: 2)
+        curl.effortRPERight = 7
+        let expected: Double = 420 + 350 + 300 + 200   // 12x35 + 10x35, then 10x30 + 8x25
+        #expect(curl.volumeKg == expected)
+        #expect(WorkoutSummary.line(curl) == "Standing Leg Curl: 35 x 12/10, 30 x 10 / 25 x 8 | RIR left 2, right 3")
+        let entry = ExerciseEntry(exercise: "Standing Leg Curl", sideMode: .eachSide, sets: [left])
+        let block = BlockRecord(kind: .single, rounds: 1, exercises: [entry])
+        let workout = WorkoutRecord(id: UUID(), planID: nil, name: "Legs", status: .completed, source: .app, plannedFor: nil,
+                                    startedAt: Date(), estimatedMinutes: nil, legacyDate: nil, blocks: [block])
+        let csv = HistoryCSV.write([workout], exportedAt: Date())
+        let rows = CSV.parse(csv)
+        #expect(rows[0].suffix(3) == ["RepsRight", "WeightKgRight", "EffortValueRight"])
+        #expect(rows[1].suffix(3) == ["10", "35", ""])
+    }
+
     @Test func versusLastNamesTheDateAndSupersetsAreGrouped() throws {
         let start = Date(timeIntervalSince1970: 1_765_000_000)
         let row = WorkoutSummary.Exercise(name: "Lat Pulldown", sets: [set(12, 100)], lastTime: [set(12, 100)],

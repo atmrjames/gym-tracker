@@ -35,7 +35,8 @@ extension Workout {
                              lastTime: last?.sets ?? [], lastDate: last?.date,
                              volumeFactor: volumeFactor(e.exercise?.weightModeRaw.flatMap(WeightMode.init(rawValue:)),
                                                         e.exercise?.sideModeRaw.flatMap(SideMode.init(rawValue:))),
-                             group: grouped ? "\(block!.kindRaw.capitalized) \(block!.order + 1)" : nil)
+                             group: grouped ? "\(block!.kindRaw.capitalized) \(block!.order + 1)" : nil,
+                             effortRPERight: e.effortRPERight)
             })
     }
 }
