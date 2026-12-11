@@ -113,6 +113,8 @@ enum Session {
         LiveWorkout.update(workout)
         WatchLink.shared.start(workout)
         WorkoutWeather.record(workout, context)
+        GymActions.syncWidget()
+        ShortcutHooks.run(.start)
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
     }
 
@@ -172,6 +174,8 @@ enum Session {
         Exporter.shared.schedule()
         Task { await HealthWorkout.save(workout, context) }
         Task { await ActivityLog.shared.refresh(context.container) }
+        GymActions.syncWidget()
+        ShortcutHooks.run(.end)
     }
 
     static func setEffort(rir: Int?, right: Bool = false, _ entry: WorkoutExercise, _ context: ModelContext) {

@@ -1,3 +1,4 @@
+import CoreLocation
 import Foundation
 import HealthKit
 import SwiftData
@@ -23,7 +24,8 @@ enum HealthWorkout {
     static func authorise() async -> Bool {
         guard HKHealthStore.isHealthDataAvailable() else { return false }
         let share: Set<HKSampleType> = [HKObjectType.workoutType(), effort]
-        let read: Set<HKObjectType> = [HKObjectType.workoutType(), effort, HKQuantityType(.activeEnergyBurned), HKQuantityType(.heartRate)]
+        let read: Set<HKObjectType> = [HKObjectType.workoutType(), effort, HKQuantityType(.estimatedWorkoutEffortScore),
+                                       HKQuantityType(.activeEnergyBurned), HKQuantityType(.heartRate)]
         do {
             try await store.requestAuthorization(toShare: share, read: read)
             UserDefaults.standard.set(true, forKey: askedKey)
@@ -93,6 +95,137 @@ enum HealthWorkout {
             $0.statusRaw == "completed" && $0.healthKitWorkoutID == nil && $0.sourceRaw != "fitbod"
         }))) ?? []
         for w in unsaved where (w.endedAt ?? .distantPast) > since && belongsInHealth(w) { await save(w, context) }
+    }
+
+    struct BackfillReport: Sendable {
+        var checked = 0, noHealthWorkout = 0, rated = 0, estimated = 0, weather = 0, weatherKit = 0, weatherMissing = 0, symbols = 0
+        var text: String {
+            "Checked \(checked) workouts. Effort added to \(rated + estimated)"
+                + (estimated > 0 ? " (\(estimated) estimated by Apple)" : "") + "; weather added to \(weather + weatherKit)" + (weatherKit > 0 ? " (\(weatherKit) from Apple Weather's history for where you are now)" : "") + "."
+                + (symbols > 0 ? " Conditions added to \(symbols)." : "")
+                + (noHealthWorkout > 0 ? " \(noHealthWorkout) have no matching workout in Health." : "")
+                + (weatherMissing > 0 ? " \(weatherMissing) still have no weather." : "")
+        }
+    }
+
+    /// Fills finished workouts' missing session effort and weather from the matching workout in Apple Health (as
+    /// Fitness shows them): the effort you rated, else Apple's estimate, else a rating saved at that time but not
+    /// linked; weather from the workout's own metadata. Never overwrites what the app has. Runs once in full, then
+    /// at most daily over the last 30 days; Data › Fill from Apple Health runs it in full again.
+    @discardableResult
+    static func backfill(_ context: ModelContext, full: Bool = false) async -> BackfillReport? {
+        guard UserDefaults.standard.bool(forKey: askedKey) else { return nil }
+        let lastKey = "health.backfill.v2"
+        let last = full ? nil : UserDefaults.standard.object(forKey: lastKey) as? Date
+        if let last, last > .now.addingTimeInterval(-20 * 3600) { return nil }
+        _ = await authorise()   // asks once more for Apple's estimated effort, added in this version
+        let since = last.map { $0.addingTimeInterval(-30 * 86_400) } ?? .distantPast
+        // The "anything missing" test is done here: in the #Predicate it was too much for the type checker.
+        guard let all = try? context.fetch(FetchDescriptor<Workout>(predicate: #Predicate {
+            $0.statusRaw == "completed" && $0.startedAt != nil
+        })) else { return nil }
+        let candidates = all.filter {
+            ($0.sessionRPE == nil || $0.temperatureC == nil || $0.weatherSymbol == nil) && ($0.startedAt ?? .distantPast) >= since
+        }
+        var report = BackfillReport()
+        guard !candidates.isEmpty else { UserDefaults.standard.set(Date.now, forKey: lastKey); return report }
+        let when = HKQuery.predicateForSamples(withStart: since == .distantPast ? nil : since.addingTimeInterval(-86_400), end: nil)
+        guard let health = try? await HKSampleQueryDescriptor(predicates: [.workout(when)], sortDescriptors: [])
+            .result(for: store) else { return nil }
+        // Not the proof-of-concept app's test workouts, nor anything under 3 minutes.
+        let usable = health.filter { $0.sourceRevision.source.bundleIdentifier != "com.atmrjames.gympoc" && $0.duration >= 180 }
+        let gym = usable.filter { gymTypes.contains($0.workoutActivityType) }
+        var here: CLLocation?? = nil   // looked up once, only if Health has no weather for something
+        for w in candidates {
+            guard let start = w.startedAt else { continue }
+            report.checked += 1
+            // FitBod's export included runs, walks and swims from Health as one-exercise workouts: when no gym
+            // workout matches, those match any type.
+            var hk = match(start: start, end: w.endedAt, in: gym)
+            if hk == nil, w.exerciseNames.count == 1 { hk = match(start: start, end: w.endedAt, in: usable) }
+            if hk == nil { report.noHealthWorkout += 1 }
+            if w.sessionRPE == nil, let hk, let e = await effort(for: hk) {
+                w.sessionRPE = e.score.rounded()
+                if e.estimated { report.estimated += 1 } else { report.rated += 1 }
+            }
+            if w.temperatureC == nil {
+                if let hk, let weather = HealthWeather(hk) {
+                    w.temperatureC = weather.temperatureC
+                    w.humidity = weather.humidity
+                    w.weatherCondition = weather.condition
+                    w.weatherSymbol = weather.symbol
+                    report.weather += 1
+                } else if start > weatherKitHistoryStarts {
+                    // No weather in Health (an indoor workout the Watch didn't record): Apple Weather's history for
+                    // that hour, where the phone is now (the gym is nearby).
+                    if here == nil { here = .some(await WorkoutWeather.location()) }
+                    if let location = here ?? nil, let c = try? await WorkoutWeather.conditions(at: location, on: start) {
+                        w.temperatureC = c.temperature
+                        w.humidity = c.humidity
+                        w.weatherCondition = c.condition
+                        w.weatherSymbol = c.symbol
+                        report.weatherKit += 1
+                    } else {
+                        report.weatherMissing += 1
+                    }
+                } else {
+                    report.weatherMissing += 1
+                }
+            }
+            if w.temperatureC != nil, w.weatherSymbol == nil, start > weatherKitHistoryStarts {
+                // Health's weather often has no condition: take the condition and symbol from Apple Weather's
+                // history, keeping Health's temperature.
+                if here == nil { here = .some(await WorkoutWeather.location()) }
+                if let location = here ?? nil, let c = try? await WorkoutWeather.conditions(at: location, on: start) {
+                    w.weatherCondition = c.condition
+                    w.weatherSymbol = c.symbol
+                    report.symbols += 1
+                }
+            }
+            if report.checked % 100 == 0 { try? context.save() }
+        }
+        try? context.save()
+        if report.rated + report.estimated + report.weather + report.weatherKit + report.symbols > 0 { Exporter.shared.schedule() }
+        UserDefaults.standard.set(Date.now, forKey: lastKey)
+        return report
+    }
+
+    /// Apple Weather's hourly history goes back to August 2021.
+    private static let weatherKitHistoryStarts = DateComponents(calendar: .current, year: 2021, month: 8, day: 1).date!
+
+    /// Workout types a gym session is saved as (FitBod, the Watch's Workout app, this app); not runs or rides.
+    private static let gymTypes: Set<HKWorkoutActivityType> = [
+        .traditionalStrengthTraining, .functionalStrengthTraining, .coreTraining, .crossTraining,
+        .highIntensityIntervalTraining, .mixedCardio, .flexibility, .other,
+    ]
+
+    /// The Health workout that overlaps this one most; else the one starting nearest it within two hours (FitBod's
+    /// times can be the end, or a few minutes out).
+    private static func match(start: Date, end: Date?, in health: [HKWorkout]) -> HKWorkout? {
+        let finish = max(end ?? start.addingTimeInterval(3600), start.addingTimeInterval(60))
+        func overlap(_ hk: HKWorkout) -> TimeInterval { min(finish, hk.endDate).timeIntervalSince(max(start, hk.startDate)) }
+        if let best = health.filter({ overlap($0) > 0 }).max(by: { overlap($0) < overlap($1) }) { return best }
+        return health.filter { abs($0.startDate.timeIntervalSince(start)) < 2 * 3600 || abs($0.endDate.timeIntervalSince(start)) < 2 * 3600 }
+            .min { abs($0.startDate.timeIntervalSince(start)) < abs($1.startDate.timeIntervalSince(start)) }
+    }
+
+    /// The effort Fitness shows for a workout: the one rated, else Apple's estimate, else a rating saved during it.
+    static func effort(for hk: HKWorkout) async -> (score: Double, estimated: Bool)? {
+        let related = HKQuery.predicateForWorkoutEffortSamplesRelated(workout: hk, activity: nil)
+        if let v = await latest(effort, related) { return (v, false) }
+        if let v = await latest(estimatedEffort, related) { return (v, true) }
+        let during = HKQuery.predicateForSamples(withStart: hk.startDate.addingTimeInterval(-60), end: hk.endDate.addingTimeInterval(60))
+        if let v = await latest(effort, during) { return (v, false) }
+        return nil
+    }
+
+    private static let estimatedEffort = HKQuantityType(.estimatedWorkoutEffortScore)
+
+    private static func latest(_ type: HKQuantityType, _ predicate: NSPredicate) async -> Double? {
+        let samples = try? await HKSampleQueryDescriptor(predicates: [.quantitySample(type: type, predicate: predicate)],
+                                                         sortDescriptors: [SortDescriptor(\.startDate, order: .reverse)], limit: 1)
+            .result(for: store)
+        return samples?.first?.quantity.doubleValue(for: .appleEffortScore())
     }
 
     /// Average and peak heart rate for each set, from its start to when it was logged (needs the Watch).

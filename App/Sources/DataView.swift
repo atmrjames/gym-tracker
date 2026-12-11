@@ -18,6 +18,10 @@ struct DataView: View {
     enum Picking: Hashable { case fitbod, library, restore, export(ExportFile), contextLog }
     @State private var pendingRestore: Backup?
     @State private var activity = ActivityLog.shared
+    @AppStorage("shortcut.start") private var startShortcut = ""
+    @State private var backfilling = false
+    @State private var backfillReport: String?
+    @AppStorage("shortcut.end") private var endShortcut = ""
 
     var body: some View {
         NavigationStack {
@@ -48,10 +52,32 @@ struct DataView: View {
                         Button("Connect Apple Health") { Task { await activity.connectHealth() } }
                     }
                     if let problem = activity.healthProblem { Text(problem).font(.caption).foregroundStyle(.orange) }
+                    Button {
+                        backfilling = true
+                        Task {
+                            backfillReport = await HealthWorkout.backfill(context, full: true)?.text ?? "Connect Apple Health first."
+                            backfilling = false
+                        }
+                    } label: {
+                        HStack {
+                            Label("Fill effort and weather from Apple Health", systemImage: "arrow.down.heart")
+                            if backfilling { Spacer(); ProgressView() }
+                        }
+                    }
+                    .disabled(backfilling)
+                    if let backfillReport { Text(backfillReport).font(.caption).foregroundStyle(.secondary) }
                 } header: {
                     Text("Apple Health")
                 } footer: {
-                    Text("Gym workouts are saved to Health with their effort score. Runs, swims, football, long walks and other workouts count towards the 3-on/1-off cycle and go in the context pack. If something is missing, check Settings > Health > Data Access > Gym.")
+                    Text("Gym workouts are saved to Health with their effort score, and finished workouts without an effort or weather take them from the matching workout in Apple Health (as Fitness shows them). Runs, swims, football, long walks and other workouts count towards the 3-on/1-off cycle and go in the context pack. If something is missing, check Settings > Health > Data Access > Gym.")
+                }
+                Section {
+                    TextField("Shortcut to run at the start", text: $startShortcut)
+                    TextField("Shortcut to run at the end", text: $endShortcut)
+                } header: {
+                    Text("Shortcuts")
+                } footer: {
+                    Text("The exact name of a shortcut in the Shortcuts app. It runs when you start or end a workout on the iPhone, then Shortcuts comes back here. The app's own actions (Start workout, End workout, Get cycle status, Get last workout summary, Import plan) are in Shortcuts under Gym.")
                 }
                 Section("Gym equipment") {
                     ForEach(equipment) { item in

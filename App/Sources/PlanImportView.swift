@@ -13,6 +13,8 @@ struct PendingPlan: Identifiable {
 
 @MainActor @Observable
 final class AppRouter {
+    /// One router, so Shortcuts actions and the widget can open things too.
+    static let shared = AppRouter()
     var pendingPlan: PendingPlan?
     var notice: String?
     /// A workout for Home to open (a plan started straight from its preview).
@@ -20,6 +22,7 @@ final class AppRouter {
 
     /// Routes a file opened from another app or the share sheet.
     func open(_ url: URL) {
+        guard url.isFileURL || url.scheme != "gymtracker" else { return }   // back from a shortcut: nothing to open
         do {
             let text = try ImportModel.read(url)
             let kind = CSVKind.detect(text)

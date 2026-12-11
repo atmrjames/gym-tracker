@@ -61,7 +61,8 @@ struct GymTrackerApp: App {
 
 struct RootView: View {
     @Environment(\.modelContext) private var context
-    @State private var router = AppRouter()
+    @State private var router = AppRouter.shared
+    @Environment(\.scenePhase) private var phase
 
     var body: some View {
         TabView {
@@ -75,10 +76,12 @@ struct RootView: View {
             Exporter.shared.attach(context.container)
             LiveWorkout.resume(context)
             await HealthWorkout.retryUnsaved(context)
+            await HealthWorkout.backfill(context)
             await ActivityLog.shared.loadHealth()
             Exporter.shared.catchUp()   // anything changed since the last export
         }
         .onOpenURL { router.open($0) }
+        .onChange(of: phase) { _, p in if p == .background { GymActions.syncWidget() } }
         .sheet(item: $router.pendingPlan) { PlanImportView(text: $0.text, appendTo: $0.appendTo).environment(router) }
         .alert("Can't open that", isPresented: Binding(get: { router.notice != nil }, set: { if !$0 { router.notice = nil } })) {
             Button("OK") { router.notice = nil }

@@ -1,4 +1,5 @@
 import CoreLocation
+import HealthKit
 import SwiftData
 import WeatherKit
 import GymCore
@@ -17,15 +18,18 @@ enum WorkoutWeather {
     /// Fills in a recent app workout's weather if it's missing. Returns why it couldn't, for the summary to show;
     /// nil when it's there, or the workout is too old or imported (no point asking where it was).
     static func fill(_ workout: Workout, _ context: ModelContext) async -> String? {
-        guard workout.temperatureC == nil, workout.sourceRaw == WorkoutSource.app.rawValue || workout.sourceRaw == WorkoutSource.plan.rawValue,
+        // Workouts from before conditions were kept get them too.
+        guard workout.temperatureC == nil || workout.weatherSymbol == nil, workout.sourceRaw == WorkoutSource.app.rawValue || workout.sourceRaw == WorkoutSource.plan.rawValue,
               let started = workout.startedAt, started > .now.addingTimeInterval(-2 * 86_400) else { return nil }
         guard let location = await location() else {
             return "No location. Allow it in Settings › Gym › Location (While Using)."
         }
         do {
-            let (temperature, humidity) = try await conditions(at: location, on: started)
-            workout.temperatureC = temperature
-            workout.humidity = humidity
+            let c = try await conditions(at: location, on: started)
+            workout.temperatureC = c.temperature
+            workout.humidity = c.humidity
+            workout.weatherCondition = c.condition
+            workout.weatherSymbol = c.symbol
             try? context.save()
             Exporter.shared.schedule()
             return nil
@@ -35,22 +39,23 @@ enum WorkoutWeather {
     }
 
     /// Current conditions within 15 minutes of the start, else the forecast hour nearest it.
-    private static func conditions(at location: CLLocation, on date: Date) async throws -> (Double, Double) {
+    static func conditions(at location: CLLocation, on date: Date) async throws
+        -> (temperature: Double, humidity: Double, condition: String, symbol: String) {
         if abs(date.timeIntervalSinceNow) < 15 * 60 {
             let c = try await WeatherService.shared.weather(for: location, including: .current)
-            return (c.temperature.converted(to: .celsius).value, c.humidity)
+            return (c.temperature.converted(to: .celsius).value, c.humidity, c.condition.description, c.symbolName)
         }
         let hours = try await WeatherService.shared.weather(
             for: location, including: .hourly(startDate: date.addingTimeInterval(-3600), endDate: date.addingTimeInterval(3600)))
         guard let h = hours.min(by: { abs($0.date.timeIntervalSince(date)) < abs($1.date.timeIntervalSince(date)) }) else {
             throw CocoaError(.featureUnsupported)
         }
-        return (h.temperature.converted(to: .celsius).value, h.humidity)
+        return (h.temperature.converted(to: .celsius).value, h.humidity, h.condition.description, h.symbolName)
     }
 
     /// One fix, asking for permission the first time; nil if refused or nothing within a minute (time to answer
     /// the permission prompt).
-    private static func location() async -> CLLocation? {
+    static func location() async -> CLLocation? {
         let session = CLServiceSession(authorization: .whenInUse)
         defer { session.invalidate() }
         return await withTaskGroup(of: CLLocation?.self) { group in
@@ -67,6 +72,57 @@ enum WorkoutWeather {
             let first = await group.next() ?? nil
             group.cancelAll()
             return first
+        }
+    }
+}
+
+/// Health's weather conditions (saved with workouts by the Watch and other apps) as words and SF Symbols.
+enum WeatherNames {
+    static func of(_ c: HKWeatherCondition) -> (name: String, symbol: String)? {
+        switch c {
+        case .clear: ("Clear", "sun.max.fill")
+        case .fair: ("Fair", "sun.min.fill")
+        case .partlyCloudy: ("Partly Cloudy", "cloud.sun.fill")
+        case .mostlyCloudy: ("Mostly Cloudy", "cloud.sun.fill")
+        case .cloudy: ("Cloudy", "cloud.fill")
+        case .foggy: ("Foggy", "cloud.fog.fill")
+        case .haze: ("Haze", "sun.haze.fill")
+        case .windy, .blustery: ("Windy", "wind")
+        case .smoky: ("Smoky", "smoke.fill")
+        case .dust: ("Dust", "sun.dust.fill")
+        case .snow: ("Snow", "cloud.snow.fill")
+        case .hail: ("Hail", "cloud.hail.fill")
+        case .sleet, .mixedRainAndSleet, .mixedSnowAndSleet: ("Sleet", "cloud.sleet.fill")
+        case .freezingDrizzle, .drizzle: ("Drizzle", "cloud.drizzle.fill")
+        case .freezingRain, .mixedRainAndHail, .mixedRainAndSnow: ("Rain", "cloud.rain.fill")
+        case .scatteredShowers: ("Scattered Showers", "cloud.sun.rain.fill")
+        case .showers: ("Showers", "cloud.heavyrain.fill")
+        case .thunderstorms: ("Thunderstorms", "cloud.bolt.rain.fill")
+        case .tropicalStorm: ("Tropical Storm", "tropicalstorm")
+        case .hurricane: ("Hurricane", "hurricane")
+        case .tornado: ("Tornado", "tornado")
+        case .none: nil
+        @unknown default: nil
+        }
+    }
+}
+
+/// The weather a Health workout was saved with (the Watch saves it for outdoor ones, some apps for any).
+struct HealthWeather {
+    var temperatureC: Double
+    var humidity: Double?
+    var condition: String?
+    var symbol: String?
+
+    init?(_ hk: HKWorkout) {
+        guard let t = hk.metadata?[HKMetadataKeyWeatherTemperature] as? HKQuantity else { return nil }
+        temperatureC = t.doubleValue(for: .degreeCelsius())
+        humidity = (hk.metadata?[HKMetadataKeyWeatherHumidity] as? HKQuantity)
+            .map { $0.doubleValue(for: .percent()) }.map { $0 > 1 ? $0 / 100 : $0 }   // stored as 0-1; some apps write 0-100
+        if let raw = hk.metadata?[HKMetadataKeyWeatherCondition] as? NSNumber,
+           let c = HKWeatherCondition(rawValue: raw.intValue), let d = WeatherNames.of(c) {
+            condition = d.name
+            symbol = d.symbol
         }
     }
 }

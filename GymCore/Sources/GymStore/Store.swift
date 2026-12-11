@@ -150,6 +150,8 @@ public struct GymStore {
             if let v = record.healthKitWorkoutID { workout.healthKitWorkoutID = v }
             if let v = record.temperatureC { workout.temperatureC = v }
             if let v = record.humidity { workout.humidity = v }
+            if let v = record.weatherCondition { workout.weatherCondition = v }
+            if let v = record.weatherSymbol { workout.weatherSymbol = v }
 
             let blocks = workout.orderedBlocks
             for (bi, b) in record.blocks.enumerated() {
@@ -309,6 +311,8 @@ public struct GymStore {
         r.healthKitWorkoutID = w.healthKitWorkoutID
         r.temperatureC = w.temperatureC
         r.humidity = w.humidity
+        r.weatherCondition = w.weatherCondition
+        r.weatherSymbol = w.weatherSymbol
         return r
     }
 

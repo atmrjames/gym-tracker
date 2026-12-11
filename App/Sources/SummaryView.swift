@@ -40,6 +40,7 @@ extension Workout {
             })
         summary.temperatureC = temperatureC
         summary.humidity = humidity
+        summary.weatherCondition = weatherCondition
         return summary
     }
 }
@@ -69,7 +70,15 @@ struct SummarySections<Exercises: View>: View {
             }
             if let calories { LabeledContent("Active calories", value: "\(Int(calories.rounded())) kcal") }
             if let t = workout.temperatureC {
-                LabeledContent("Weather", value: WorkoutSummary.weatherText(temperatureC: t, humidity: workout.humidity))
+                LabeledContent {
+                    Text(WorkoutSummary.weatherText(temperatureC: t, humidity: workout.humidity, condition: workout.weatherCondition))
+                } label: {
+                    Label {
+                        Text("Weather")
+                    } icon: {
+                        Image(systemName: workout.weatherSymbol ?? "thermometer.medium").symbolRenderingMode(.multicolor)
+                    }
+                }
             } else if let weatherProblem {
                 LabeledContent("Weather", value: weatherProblem).foregroundStyle(.secondary)
             }

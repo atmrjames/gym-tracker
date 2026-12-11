@@ -8,6 +8,12 @@ public struct Activity: Equatable, Sendable {
     public var name: String
     public var minutes: Double
     public var km: Double
+    /// From Apple Health: the effort rated in Fitness (or Apple's estimate), and the weather saved with it.
+    public var effort: Double? = nil
+    public var effortEstimated = false
+    public var temperatureC: Double? = nil
+    public var humidity: Double? = nil
+    public var weatherCondition: String? = nil
 
     public init(date: Date, kind: Kind, name: String, minutes: Double = 0, km: Double = 0) {
         self.date = date; self.kind = kind; self.name = name; self.minutes = minutes; self.km = km
@@ -52,9 +58,22 @@ public extension Activity {
         var parts = [name]
         if minutes > 0 { parts.append("\(Int(minutes.rounded())) min") }
         if km > 0 { parts.append(String(format: "%.1f km", km)) }
+        parts += details
         let f = DateFormatter()
         f.calendar = calendar; f.timeZone = calendar.timeZone; f.locale = Locale(identifier: "en_AU"); f.dateFormat = "EEE d MMM yyyy"
         return "\(f.string(from: date)) " + parts.joined(separator: ", ") + (counts ? "" : " (light workout: doesn't count towards the cycle)")
+    }
+
+    /// "effort 6 (Moderate)", "effort 5 (estimated)", then the weather.
+    public var details: [String] {
+        var out: [String] = []
+        if let e = effort {
+            let n = Int(e.rounded())
+            let band = switch n { case ...3: "Easy"; case 4...6: "Moderate"; case 7...8: "Hard"; default: "All out" }
+            out.append("effort \(n) (" + band + (effortEstimated ? ", estimated" : "") + ")")
+        }
+        if let t = temperatureC { out.append(WorkoutSummary.weatherText(temperatureC: t, humidity: humidity, condition: weatherCondition)) }
+        return out
     }
 }
 
