@@ -83,6 +83,7 @@ public enum HistoryCSV {
         "Exercise", "ExerciseID", "WeightMode", "SideMode", "SetType", "SetNo", "TargetReps", "TargetWeightKg",
         "TargetDurationS", "TargetRIR", "RestS", "Cue", "Progression", "SetStatus", "Reps", "WeightKg", "DurationS",
         "DistanceM", "Level", "LoggedAt", "AvgHR", "MaxHR", "EffortValue", "EffortScale", "FeedbackTags", "ExerciseNote", "Note",
+        "RepsRight", "WeightKgRight", "EffortValueRight",
     ]
 
     /// App tags as written in exports (spec section 6).
@@ -135,6 +136,7 @@ public enum HistoryCSV {
                     let firstOfExercise = e.sets.first?.id == s.id
                     let effortSet = e.sets.last { $0.status == .completed && $0.kind == .working }
                     let effort = effortSet?.id == s.id ? e.effortRPE.map { PlanParser.format(10 - $0) } : nil
+                    let effortRight = effortSet?.id == s.id ? e.effortRPERight.map { PlanParser.format(10 - $0) } : nil
                     let lastOfExercise = e.sets.last?.id == s.id
                     rows.append([
                         "1", exported, w.id.uuidString, s.id.uuidString, w.source.rawValue, w.planID ?? "", w.name,
@@ -150,6 +152,7 @@ public enum HistoryCSV {
                         "", timestamp(s.loggedAt), num(s.avgHR), num(s.maxHR), effort ?? "", effort == nil ? "" : "RIR",
                         lastOfExercise ? e.feedbackTags.map { tagCodes[$0] ?? $0 }.joined(separator: ";") : "",
                         lastOfExercise ? (e.notes ?? "") : "", s.note ?? "",
+                        s.repsRight.map(String.init) ?? "", num(s.weightKgRight), effortRight ?? "",
                     ])
                 }
             }
@@ -282,7 +285,6 @@ public enum ContextPack {
         out += ["", "## Known gaps", ""]
         if input.cardio == nil { out.append("- Apple Health isn't connected, so the cycle counts gym days (and FitBod runs and walks) only.") }
         out += [
-                "- Heart rate per set isn't in the app yet.",
                 "- FitBod history has no gym, effort or feedback, and its supersets show as separate exercises.",
                 "", "## Plan format (CSV FormatVersion 1)", ""]
         out += PlanFormat.rules.map { "- " + $0 }
@@ -296,6 +298,9 @@ public enum ContextPack {
                 "- FeedbackTags (pain, reducedROM, compensation, stoppedEarly, goodTechnique) and ExerciseNote are on the "
                     + "exercise's last row; Note is per set; WorkoutNote is on the workout's first row.",
                 "- Volume = weight × reps, doubled for perSide weights or eachSide reps (see WeightMode and SideMode).",
+                "- eachSide exercises are usually logged once for both sides. When logged side by side, Reps, WeightKg and "
+                    + "EffortValue are the left side and RepsRight, WeightKgRight and EffortValueRight the right; volume then "
+                    + "adds the two sides instead of doubling.",
                 "- Source fitbod rows come from FitBod: no gym, effort or feedback, and supersets appear as separate exercises."]
         return out.joined(separator: "\n") + "\n"
     }
@@ -332,7 +337,8 @@ public extension WorkoutSummary {
                             effortRPE: e.effortRPE, tags: e.feedbackTags, notes: e.notes,
                             volumeFactor: volumeFactor(e.weightMode ?? ref?.weightMode, e.sideMode ?? ref?.sideMode),
                             group: block.kind == .single || !e.sets.contains { $0.kind == .working }
-                                ? nil : "\(block.kind.rawValue.capitalized) \(bi + 1)")
+                                ? nil : "\(block.kind.rawValue.capitalized) \(bi + 1)",
+                            effortRPERight: e.effortRPERight)
         } })
     }
 }

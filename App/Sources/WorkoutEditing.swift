@@ -193,6 +193,7 @@ struct SetEditor: View {
 
     private var finished: Bool { self.set.workoutExercise?.block?.workout?.status == .completed }
     private var planned: Bool { self.set.status == .planned }
+    private var eachSide: Bool { self.set.workoutExercise?.logsEachSide == true || self.set.repsRight != nil }
     private var inGroup: Bool { self.set.workoutExercise?.block.map { $0.kindRaw != BlockType.single.rawValue } ?? false }
 
     private func int(_ path: ReferenceWritableKeyPath<WorkoutSet, Int?>) -> Binding<Double?> {
@@ -212,8 +213,12 @@ struct SetEditor: View {
                     }
                 } else {
                 Section {
-                    NumberField(label: "Reps", digits: 0, value: Binding(get: { set.reps.map(Double.init) }, set: { set.reps = $0.map { Int($0.rounded()) } }))
-                    NumberField(label: "Weight (kg)", digits: 2, value: $set.weightKg)
+                    NumberField(label: eachSide ? "Reps left" : "Reps", digits: 0, value: Binding(get: { set.reps.map(Double.init) }, set: { set.reps = $0.map { Int($0.rounded()) } }))
+                    NumberField(label: eachSide ? "Weight left (kg)" : "Weight (kg)", digits: 2, value: $set.weightKg)
+                    if eachSide {
+                        NumberField(label: "Reps right", digits: 0, value: int(\.repsRight))
+                        NumberField(label: "Weight right (kg)", digits: 2, value: $set.weightKgRight)
+                    }
                     NumberField(label: "Time (seconds)", digits: 0, value: $set.durationS)
                     NumberField(label: "Distance (km)", digits: 2, value: Binding(get: { set.distanceM.map { $0 / 1000 } }, set: { set.distanceM = $0.map { $0 * 1000 } }))
                 }

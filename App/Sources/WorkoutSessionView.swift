@@ -208,6 +208,7 @@ struct ExerciseCard: View {
         VStack(alignment: .leading, spacing: 8) {
             let last = entry.lastTime(excluding: workout)
             let precaution = entry.exercise?.precautions
+            let eachSide = (entry.sideModeRaw ?? entry.exercise?.sideModeRaw) == SideMode.eachSide.rawValue
             let hasInfo = precaution != nil || entry.cue != nil || entry.progression != nil
             HStack(spacing: 10) {
                 ExerciseIcon(exercise: entry.exercise, name: entry.exerciseName)
@@ -222,6 +223,15 @@ struct ExerciseCard: View {
                             .symbolVariant(showHistory ? .fill : .none)
                     }
                     .accessibilityLabel("Last time")
+                }
+                if eachSide {
+                    // Each-side exercises are logged once for both sides unless this is on.
+                    Button { Session.toggleEachSide(entry, context) } label: {
+                        Text("L | R").font(.caption.bold()).padding(.horizontal, 6).padding(.vertical, 3)
+                            .background(entry.logsEachSide ? Color.accentColor.opacity(0.2) : Color.clear, in: .capsule)
+                            .overlay(Capsule().stroke(entry.logsEachSide ? Color.accentColor : Color.secondary.opacity(0.5)))
+                    }
+                    .accessibilityLabel(entry.logsEachSide ? "Logging each side separately" : "Log each side separately")
                 }
                 if hasInfo {
                     Button { showInfo.toggle() } label: {
@@ -253,18 +263,27 @@ struct ExerciseCard: View {
         .padding(.vertical, 4)
     }
 
+    private func rir(_ label: String, _ stored: Double?, right: Bool) -> some View {
+        HStack {
+            Text(label).font(.caption).frame(minWidth: 30, alignment: .leading)
+            ForEach(0...4, id: \.self) { rir in
+                let chosen = stored.map { Int(10 - $0) } == rir
+                Button("\(rir)\(rir == 4 ? "+" : "")") { Session.setEffort(rir: chosen ? nil : rir, right: right, entry, context) }
+                    .buttonStyle(.bordered).tint(chosen ? Color.accentColor : Color.gray)
+            }
+        }
+    }
+
     private var feedback: some View {
         VStack(alignment: .leading, spacing: 6) {
             // Effort only means something for working sets, not a warm-up spin or mobility drill.
             if entry.orderedSets.contains(where: { $0.status == .completed && $0.kind == .working }) {
-            HStack {
-                Text("RIR").font(.caption)
-                ForEach(0...4, id: \.self) { rir in
-                    let chosen = entry.effortRPE.map { Int(10 - $0) } == rir
-                    Button("\(rir)\(rir == 4 ? "+" : "")") { Session.setEffort(rir: chosen ? nil : rir, entry, context) }
-                        .buttonStyle(.bordered).tint(chosen ? Color.accentColor : Color.gray)
+                if entry.logsEachSide {
+                    rir("RIR L", entry.effortRPE, right: false)
+                    rir("RIR R", entry.effortRPERight, right: true)
+                } else {
+                    rir("RIR", entry.effortRPE, right: false)
                 }
-            }
             }
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack {
@@ -289,7 +308,11 @@ struct SetRow: View {
     @State private var reps = ""
     @State private var weight = ""
     @State private var seconds = ""
+    @State private var repsRight = ""
+    @State private var weightRight = ""
 
+    /// Each-side exercise the person chose to log side by side.
+    private var bySide: Bool { self.set.workoutExercise?.logsEachSide == true && !timed }
     private var measurement: GymCore.Measurement { self.set.workoutExercise?.measurement ?? .repsWeight }
     private var showsWeight: Bool { measurement == .repsWeight || self.set.targetWeightKg != nil }
     private var timed: Bool { self.set.isTimed }
@@ -319,6 +342,19 @@ struct SetRow: View {
                                 } label: { Image(systemName: "play.circle.fill").font(.system(size: 30)).foregroundStyle(.orange) }
                                 .frame(minWidth: 44, minHeight: 44)
                                 .accessibilityLabel("Start countdown")
+                            }
+                        } else if bySide {
+                            VStack(alignment: .leading, spacing: 4) {
+                                HStack(spacing: 6) {
+                                    Text("L").font(.caption.bold()).foregroundStyle(.secondary)
+                                    NumberEntry(unit: "reps", text: $reps, decimals: false)
+                                    if showsWeight { NumberEntry(unit: "kg", text: $weight, decimals: true) }
+                                }
+                                HStack(spacing: 6) {
+                                    Text("R").font(.caption.bold()).foregroundStyle(.secondary)
+                                    NumberEntry(unit: "reps", text: $repsRight, decimals: false)
+                                    if showsWeight { NumberEntry(unit: "kg", text: $weightRight, decimals: true) }
+                                }
                             }
                         } else {
                             NumberEntry(unit: "reps", text: $reps, decimals: false)
@@ -361,6 +397,9 @@ struct SetRow: View {
         reps = (self.set.reps ?? self.set.targetRepsMin).map(String.init) ?? ""
         weight = (self.set.weightKg ?? self.set.targetWeightKg).map { $0 == $0.rounded() ? String(Int($0)) : String($0) } ?? ""
         seconds = (self.set.durationS ?? self.set.targetDurationS).map { String(Int($0)) } ?? ""
+        repsRight = (self.set.repsRight ?? self.set.reps ?? self.set.targetRepsMin).map(String.init) ?? ""
+        weightRight = (self.set.weightKgRight ?? self.set.weightKg ?? self.set.targetWeightKg)
+            .map { $0 == $0.rounded() ? String(Int($0)) : String($0) } ?? ""
     }
 
     private func log() {
@@ -369,9 +408,12 @@ struct SetRow: View {
         let r = Int(reps) ?? self.set.reps ?? self.set.targetRepsMin
         let kg = number(weight) ?? self.set.weightKg ?? self.set.targetWeightKg
         let sec = number(seconds) ?? self.set.durationS ?? self.set.targetDurationS
+        let rRight = bySide ? Int(repsRight) ?? self.set.repsRight ?? r : nil
+        let kgRight = bySide && showsWeight ? number(weightRight) ?? self.set.weightKgRight ?? kg : nil
         hideKeyboard()
         Session.log(self.set, reps: timed ? nil : r, weightKg: timed || !showsWeight ? nil : kg,
-                    durationS: timed ? sec : nil, distanceM: nil, in: workout, context)
+                    durationS: timed ? sec : nil, distanceM: nil, repsRight: rRight, weightKgRight: kgRight,
+                    in: workout, context)
     }
 
     static func target(_ s: WorkoutSet) -> String {

@@ -88,10 +88,13 @@ enum Session {
     }
 
     static func log(_ set: WorkoutSet, reps: Int?, weightKg: Double?, durationS: Double?, distanceM: Double?,
+                    repsRight: Int? = nil, weightKgRight: Double? = nil,
                     in workout: Workout, _ context: ModelContext) {
         let previous = workout.executionOrder.filter { $0.status == .completed }.compactMap(\.loggedAt).max()
         set.reps = reps
         set.weightKg = weightKg
+        set.repsRight = repsRight
+        set.weightKgRight = weightKgRight
         set.durationS = durationS
         set.distanceM = distanceM
         set.startedAt = [workout.restEndsAt, previous].compactMap { $0 }.max() ?? workout.startedAt
@@ -142,8 +145,16 @@ enum Session {
         Task { await ActivityLog.shared.refresh(context.container) }
     }
 
-    static func setEffort(rir: Int?, _ entry: WorkoutExercise, _ context: ModelContext) {
-        entry.effortRPE = rir.map { Double(10 - $0) }   // RIR is shown; RPE is stored (spec section 6)
+    static func setEffort(rir: Int?, right: Bool = false, _ entry: WorkoutExercise, _ context: ModelContext) {
+        let rpe = rir.map { Double(10 - $0) }   // RIR is shown; RPE is stored (spec section 6)
+        if right { entry.effortRPERight = rpe } else { entry.effortRPE = rpe }
+        save(context)
+    }
+
+    /// Log the two sides separately, or together again (each-side exercises only).
+    static func toggleEachSide(_ entry: WorkoutExercise, _ context: ModelContext) {
+        entry.logsEachSide.toggle()
+        if !entry.logsEachSide { entry.effortRPERight = nil }
         save(context)
     }
 

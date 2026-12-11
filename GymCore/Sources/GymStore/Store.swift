@@ -169,6 +169,7 @@ public struct GymStore {
                     we.cue = e.cue
                     we.progression = e.progression
                     if let v = e.effortRPE { we.effortRPE = v }
+                    if let v = e.effortRPERight { we.effortRPERight = v; we.logsEachSide = true }
                     if !e.feedbackTags.isEmpty { we.feedbackTags = e.feedbackTags }
                     if let v = e.notes { we.notes = v }
                     for (si, s) in e.sets.enumerated() {
@@ -294,6 +295,7 @@ public struct GymStore {
                                           sets: e.orderedSets.map(\.record))
                 entry.exerciseID = e.exercise?.uid
                 entry.effortRPE = e.effortRPE
+                entry.effortRPERight = e.effortRPERight
                 entry.feedbackTags = e.feedbackTags
                 entry.notes = e.notes
                 return entry
@@ -339,6 +341,8 @@ public struct GymStore {
         if let v = s.loggedAt { update(\.loggedAt, v) }
         if let v = s.avgHR { update(\.avgHR, v) }
         if let v = s.maxHR { update(\.maxHR, v) }
+        if let v = s.repsRight { update(\.repsRight, v) }
+        if let v = s.weightKgRight { update(\.weightKgRight, v) }
         return changed
     }
 

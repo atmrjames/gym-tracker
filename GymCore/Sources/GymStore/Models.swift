@@ -113,6 +113,10 @@ import GymCore
     public var progression: String?
     public var notes: String?
     public var effortRPE: Double?
+    /// Each-side exercise logged side by side: effortRPE is then the left side, this the right.
+    public var effortRPERight: Double?
+    /// The person chose to log this exercise's sides separately (only offered for eachSide exercises).
+    public var logsEachSide: Bool = false
     /// Quick feedback (spec section 11): pain, reduced range, compensation, stopped early, good technique.
     public var feedbackTags: [String] = []
     public var block: WorkoutBlock?
@@ -144,6 +148,9 @@ import GymCore
     public var loggedAt: Date?
     public var avgHR: Double?
     public var maxHR: Double?
+    /// Right side when logged side by side (reps and weightKg are then the left).
+    public var repsRight: Int?
+    public var weightKgRight: Double?
     public var legacyMultiplier: Double?
     public var legacyIncline: Double?
     public var legacyResistance: Double?
@@ -186,6 +193,8 @@ public extension WorkoutSet {
         r.loggedAt = loggedAt
         r.avgHR = avgHR
         r.maxHR = maxHR
+        r.repsRight = repsRight
+        r.weightKgRight = weightKgRight
         return r
     }
 }

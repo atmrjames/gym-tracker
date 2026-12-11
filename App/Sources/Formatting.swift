@@ -27,7 +27,11 @@ extension WorkoutSet {
     /// "W  10 × 45 kg", "5:00", "3.2 km in 25:00".
     var summary: String {
         var parts: [String] = []
-        if let reps { parts.append(weightKg.map { "\(reps) × \(Fmt.kg($0))" } ?? "\(reps) reps") }
+        if let reps, let right = repsRight {   // logged side by side
+            let kg = weightKg.map { " × " + Fmt.kg($0) } ?? ""
+            let kgRight = (weightKgRight ?? weightKg).map { " × " + Fmt.kg($0) } ?? ""
+            parts.append(weightKgRight == nil || weightKgRight == weightKg ? "L \(reps) R \(right)\(kg)" : "L \(reps)\(kg) R \(right)\(kgRight)")
+        } else if let reps { parts.append(weightKg.map { "\(reps) × \(Fmt.kg($0))" } ?? "\(reps) reps") }
         else if let weightKg { parts.append(Fmt.kg(weightKg)) }
         if let distanceM, distanceM > 0 { parts.append(Fmt.km(distanceM)) }
         if let durationS, durationS > 0 { parts.append(Fmt.duration(durationS)) }

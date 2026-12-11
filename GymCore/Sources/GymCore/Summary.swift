@@ -8,6 +8,8 @@ public struct WorkoutSummary: Equatable, Sendable {
         public var primaryMuscles: [Muscle]
         public var sets: [SetRecord]
         public var effortRPE: Double?
+        /// The right side's effort when logged per side.
+        public var effortRPERight: Double?
         public var tags: [String]
         public var notes: String?
         /// Completed working sets of this exercise in earlier workouts, any order (for PRs).
@@ -22,7 +24,8 @@ public struct WorkoutSummary: Equatable, Sendable {
 
         public init(name: String, primaryMuscles: [Muscle] = [], sets: [SetRecord], effortRPE: Double? = nil,
                     tags: [String] = [], notes: String? = nil, history: [SetRecord] = [], lastTime: [SetRecord] = [],
-                    lastDate: Date? = nil, volumeFactor: Double = 1, group: String? = nil) {
+                    lastDate: Date? = nil, volumeFactor: Double = 1, group: String? = nil, effortRPERight: Double? = nil) {
+            self.effortRPERight = effortRPERight
             self.name = name; self.primaryMuscles = primaryMuscles; self.sets = sets; self.effortRPE = effortRPE
             self.tags = tags; self.notes = notes; self.history = history; self.lastTime = lastTime
             self.lastDate = lastDate; self.volumeFactor = volumeFactor; self.group = group
@@ -30,8 +33,13 @@ public struct WorkoutSummary: Equatable, Sendable {
 
         /// Reps × kg over completed working sets, times the volume factor.
         public var volumeKg: Double { Self.volume(working, factor: volumeFactor) }
+        /// A set logged per side counts each side once, whatever the factor.
         static func volume(_ sets: [SetRecord], factor: Double) -> Double {
-            sets.reduce(0) { $0 + Double($1.reps ?? 0) * ($1.weightKg ?? 0) } * factor
+            sets.reduce(0) { total, s in
+                let left = Double(s.reps ?? 0) * (s.weightKg ?? 0)
+                guard let right = s.repsRight else { return total + left * factor }
+                return total + left + Double(right) * (s.weightKgRight ?? s.weightKg ?? 0)
+            }
         }
 
         var done: [SetRecord] { sets.filter { $0.status == .completed } }
@@ -81,6 +89,7 @@ public struct WorkoutSummary: Equatable, Sendable {
             guard let i = result.firstIndex(where: { $0.name == e.name }) else { result.append(e); continue }
             result[i].sets += e.sets
             result[i].effortRPE = e.effortRPE ?? result[i].effortRPE
+            result[i].effortRPERight = e.effortRPERight ?? result[i].effortRPERight
             result[i].tags += e.tags.filter { !result[i].tags.contains($0) }
             result[i].notes = [result[i].notes, e.notes].compactMap { $0 }.joined(separator: "; ").nilIfEmpty
             if result[i].primaryMuscles.isEmpty { result[i].primaryMuscles = e.primaryMuscles }
@@ -177,7 +186,9 @@ public struct WorkoutSummary: Equatable, Sendable {
         if !e.working.isEmpty { parts.append(group(e.working)) }
         let skipped = e.sets.filter { $0.status == .skipped }.count
         if skipped > 0 { parts.append(e.done.isEmpty ? "skipped" : "\(skipped) skipped") }
-        if let rpe = e.effortRPE { parts.append("RPE \(number(rpe)) (RIR \(number(10 - rpe)))") }
+        if let rpe = e.effortRPE, let right = e.effortRPERight {
+            parts.append("RIR left \(number(10 - rpe)), right \(number(10 - right))")
+        } else if let rpe = e.effortRPE { parts.append("RPE \(number(rpe)) (RIR \(number(10 - rpe)))") }
         if let change = planChange(e) { parts.append(change) }
         if let vs = versusLast(e) { parts.append(vs) }
         if !e.tags.isEmpty { parts.append(e.tags.joined(separator: ", ").lowercased()) }
@@ -190,15 +201,20 @@ public struct WorkoutSummary: Equatable, Sendable {
         var runs: [(kg: Double?, values: [String])] = []
         for s in sets {
             let value: String
-            if let reps = s.reps { value = "\(reps)" }
+            if let reps = s.reps { value = s.repsRight.map { "\(reps)/\($0)" } ?? "\(reps)" }
             else if let d = s.durationS { value = duration(d) + (s.distanceM.map { " \(number(($0 / 10).rounded() / 100)) km" } ?? "") }
             else { value = s.status == .completed ? "done" : "?" }
             let kg = (s.weightKg ?? 0) > 0 ? s.weightKg : nil
+            if let right = s.weightKgRight, right != s.weightKg, let reps = s.reps {   // different weights per side
+                runs.append((nil, ["\(number(s.weightKg ?? 0)) x \(reps) / \(number(right)) x \(s.repsRight ?? 0)"]))
+                continue
+            }
             if let last = runs.last, last.kg == kg { runs[runs.count - 1].values.append(value) }
             else { runs.append((kg, [value])) }
         }
         return runs.map { run in
             guard let kg = run.kg else {
+                if run.values.first?.contains(" x ") == true { return run.values.joined(separator: ", ") }   // uneven sides
                 return run.values.joined(separator: ", ") + (sets.first?.reps != nil ? " reps" : "")
             }
             return "\(number(kg)) x " + run.values.joined(separator: ", ")
@@ -232,14 +248,17 @@ public struct WorkoutSummary: Equatable, Sendable {
         let when = e.lastDate.map { "vs " + dayMonth($0) } ?? "vs last"
         var parts: [String] = []
         let topText = setText(top)
-        if top.weightKg == lastTop.weightKg && top.reps == lastTop.reps { parts.append("top set \(topText) (same)") }
+        if top.weightKg == lastTop.weightKg && top.reps == lastTop.reps && top.repsRight == lastTop.repsRight
+            && top.weightKgRight == lastTop.weightKgRight { parts.append("top set \(topText) (same)") }
         else { parts.append("top set \(topText) (was \(setText(lastTop)))") }
-        let v = Exercise.volume(now, factor: 1), lastV = Exercise.volume(before, factor: 1)
+        // The exercise's factor both times, so sets logged per side compare fairly with sets logged as one.
+        let v = Exercise.volume(now, factor: e.volumeFactor), lastV = Exercise.volume(before, factor: e.volumeFactor)
         if v > 0, lastV > 0 {
             let pct = Int(((v / lastV - 1) * 100).rounded())
             parts.append(pct == 0 ? "volume same" : "volume \(pct > 0 ? "+" : "−")\(abs(pct))%")
         } else {
-            let reps = now.compactMap(\.reps).reduce(0, +), lastReps = before.compactMap(\.reps).reduce(0, +)
+            let reps = now.reduce(0) { $0 + ($1.reps ?? 0) + ($1.repsRight ?? 0) }
+            let lastReps = before.reduce(0) { $0 + ($1.reps ?? 0) + ($1.repsRight ?? 0) }
             if reps != lastReps { parts.append("reps \(lastReps) → \(reps)") }
         }
         if now.count != before.count { parts.append("\(now.count) set\(now.count == 1 ? "" : "s") (was \(before.count))") }
@@ -251,7 +270,8 @@ public struct WorkoutSummary: Equatable, Sendable {
     }
 
     static func setText(_ s: SetRecord) -> String {
-        (s.weightKg ?? 0) > 0 ? "\(number(s.weightKg!)) x \(s.reps ?? 0)" : "\(s.reps ?? 0) reps"
+        let reps = s.repsRight.map { "\(s.reps ?? 0)/\($0)" } ?? "\(s.reps ?? 0)"
+        return (s.weightKg ?? 0) > 0 ? "\(number(s.weightKg!)) x \(reps)" : "\(reps) reps"
     }
 
     static func dayMonth(_ d: Date) -> String {
