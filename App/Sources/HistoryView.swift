@@ -166,7 +166,8 @@ struct MonthCalendar: View {
                         Circle().stroke(Color.primary, lineWidth: 1.5).padding(-3)
                     }
                 }
-                .overlay { if isSelected { Circle().stroke(.primary, lineWidth: 2) } }
+                // Selection: a soft rounded square behind the day, so it never reads as the light-workout ring.
+                .background { if isSelected { RoundedRectangle(cornerRadius: 10).fill(Color.secondary.opacity(0.35)).padding(.horizontal, 2).padding(.vertical, -3) } }
         }
         .buttonStyle(.plain)
         .disabled(mark == nil)
