@@ -43,7 +43,7 @@ struct WorkoutSessionView: View {
                     }
                 } header: {
                     if block.kindRaw != BlockType.single.rawValue {
-                        Text("\(block.kindRaw.capitalized) · \(block.rounds) rounds")
+                        Text("\(block.kindRaw.capitalized) · \(block.rounds) round\(block.rounds == 1 ? "" : "s")")
                     }
                 }
             }

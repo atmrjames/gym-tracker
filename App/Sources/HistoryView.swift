@@ -199,7 +199,7 @@ struct WorkoutDetailView: View {
     private var details: some View {
         List {
             ForEach(workout.orderedBlocks) { block in
-                Section(block.kindRaw == BlockType.single.rawValue ? "" : "\(block.kindRaw.capitalized) · \(block.rounds) rounds") {
+                Section(block.kindRaw == BlockType.single.rawValue ? "" : "\(block.kindRaw.capitalized) · \(block.rounds) round\(block.rounds == 1 ? "" : "s")") {
                     ForEach(block.orderedExercises) { entry in
                         VStack(alignment: .leading, spacing: 4) {
                             HStack(spacing: 6) {
