@@ -6,9 +6,16 @@ import GymCore
 import GymStore
 
 /// Builds the export texts off the main thread.
-@ModelActor
-actor ExportBuilder {
-    func build(exportedAt: Date, contextLog: (name: String, modified: Date?)?, cardio: [Activity]?) throws -> [ExportFile: String] {
+enum ExportBuilder {
+    static func build(_ container: ModelContainer, exportedAt: Date, contextLog: (name: String, modified: Date?)?,
+                      cardio: [Activity]?) async throws -> [ExportFile: String] {
+        try await Background.run(container) { context in
+            try texts(context, exportedAt: exportedAt, contextLog: contextLog, cardio: cardio)
+        }
+    }
+
+    private static func texts(_ modelContext: ModelContext, exportedAt: Date, contextLog: (name: String, modified: Date?)?,
+                              cardio: [Activity]?) throws -> [ExportFile: String] {
         let store = GymStore(modelContext)
         let records = try store.records()
         let library = try store.library()
@@ -134,7 +141,7 @@ final class Exporter {
         let now = Date()
         let texts: [ExportFile: String]
         do {
-            texts = try await ExportBuilder.background(container, ExportBuilder.init(modelContainer:)).build(exportedAt: now, contextLog: contextLogInfo(),
+            texts = try await ExportBuilder.build(container, exportedAt: now, contextLog: contextLogInfo(),
                                                                                     cardio: ActivityLog.shared.cardio)
         } catch {
             for file in ExportFile.allCases where fileNames[file] != nil { problems[file] = error.localizedDescription }

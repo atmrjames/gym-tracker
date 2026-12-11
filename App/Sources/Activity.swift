@@ -41,13 +41,12 @@ final class ActivityLog {
     /// Rebuilds the gym days off the main thread (840 workouts' sets take seconds to walk), only when the
     /// workouts have changed since the last build: tab switches used to rebuild every time.
     func refresh(_ container: ModelContainer, force: Bool = false) async {
-        let builder = await ActivityBuilder.background(container, ActivityBuilder.init(modelContainer:))
-        guard let key = try? await builder.key(), force || key != builtFor else {
+        guard let key = try? await Background.run(container, ActivityBuilder.key), force || key != builtFor else {
             if !Calendar.current.isDateInToday(computedOn) { recompute() }   // a new day moves the cycle on
             return
         }
         builtFor = key
-        if let built = try? await builder.build() { gym = built.days; usage = built.usage }
+        if let built = try? await Background.run(container, ActivityBuilder.build) { gym = built.days; usage = built.usage }
     }
 
     /// Asks for read access to workouts. iOS shows the sheet once; after that the answer lives in Settings.
@@ -90,10 +89,9 @@ struct ExerciseUsage: Sendable {
     var last: Date?
 }
 
-@ModelActor
-actor ActivityBuilder {
+enum ActivityBuilder {
     /// Changes when a workout is added, finished, deleted or edited (its sets' times or count change).
-    func key() throws -> String {
+    @Sendable static func key(_ modelContext: ModelContext) throws -> String {
         let done = #Predicate<Workout> { $0.statusRaw == "completed" }
         var latest = FetchDescriptor<Workout>(predicate: done, sortBy: [SortDescriptor(\.endedAt, order: .reverse)])
         latest.fetchLimit = 1
@@ -106,7 +104,7 @@ actor ActivityBuilder {
     /// Four flat fetches, then walking each completed set up to its workout: to-one links between objects already
     /// loaded need no further trips to the database. (Building full WorkoutRecords fetched every workout's blocks,
     /// exercises and sets separately: about 4.5 s for 838 workouts.)
-    func build() throws -> (days: [Activity], usage: [PersistentIdentifier: ExerciseUsage]) {
+    @Sendable static func build(_ modelContext: ModelContext) throws -> Built {
         let workouts = try modelContext.fetch(FetchDescriptor<Workout>(predicate: #Predicate { $0.statusRaw == "completed" }))
         _ = try modelContext.fetch(FetchDescriptor<WorkoutBlock>())
         let uses = try modelContext.fetch(FetchDescriptor<WorkoutExercise>())
@@ -137,15 +135,21 @@ actor ActivityBuilder {
             if let d = use.block?.workout?.startedAt, d > (u.last ?? .distantPast) { u.last = d }
             usage[id] = u
         }
-        return (days, usage)
+        return Built(days: days, usage: usage)
+    }
+
+    struct Built: Sendable {
+        var days: [Activity]
+        var usage: [PersistentIdentifier: ExerciseUsage]
     }
 }
 
-/// A model actor runs on the queue it was made on, so one made on the main actor does its work there and freezes
-/// the app. These make them off the main thread.
-extension ModelActor {
-    static func background(_ container: ModelContainer, _ make: @escaping @Sendable (ModelContainer) -> Self) async -> Self {
-        await Task.detached { make(container) }.value
+/// Runs SwiftData work off the main thread with its own context. (A model actor made via Task.detached still ran
+/// on the main thread when profiled, freezing launch for about a second.) Only Sendable values come back.
+enum Background {
+    static func run<T: Sendable>(_ container: ModelContainer,
+                                 _ body: @escaping @Sendable (ModelContext) throws -> T) async throws -> T {
+        try await Task.detached(priority: .userInitiated) { try body(ModelContext(container)) }.value
     }
 }
 
