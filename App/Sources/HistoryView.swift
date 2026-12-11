@@ -53,12 +53,12 @@ struct HistorySections: View {
     /// The tapped day's workouts; else, when browsing an earlier month, that month's; else the latest (newest first).
     private var range: DateInterval {
         let cal = Calendar.current
-        if let day = selectedDay { return cal.dateInterval(of: .day, for: day) }
+        if let day = selectedDay { return cal.dateInterval(of: .day, for: day) ?? DateInterval(start: day, duration: 86_400) }
         if showingThisMonth {
             let end = cal.date(byAdding: .day, value: 1, to: cal.startOfDay(for: .now))!
             return DateInterval(start: cal.date(byAdding: .day, value: -recentDays, to: end)!, end: end)
         }
-        return cal.dateInterval(of: .month, for: month)
+        return cal.dateInterval(of: .month, for: month) ?? DateInterval(start: month, duration: 31 * 86_400)
     }
 }
 
