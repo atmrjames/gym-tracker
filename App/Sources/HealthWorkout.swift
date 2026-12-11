@@ -98,10 +98,11 @@ enum HealthWorkout {
     }
 
     struct BackfillReport: Sendable {
-        var checked = 0, noHealthWorkout = 0, rated = 0, estimated = 0, weather = 0, weatherKit = 0, weatherMissing = 0
+        var checked = 0, noHealthWorkout = 0, rated = 0, estimated = 0, weather = 0, weatherKit = 0, weatherMissing = 0, symbols = 0
         var text: String {
             "Checked \(checked) workouts. Effort added to \(rated + estimated)"
                 + (estimated > 0 ? " (\(estimated) estimated by Apple)" : "") + "; weather added to \(weather + weatherKit)" + (weatherKit > 0 ? " (\(weatherKit) from Apple Weather's history for where you are now)" : "") + "."
+                + (symbols > 0 ? " Conditions added to \(symbols)." : "")
                 + (noHealthWorkout > 0 ? " \(noHealthWorkout) have no matching workout in Health." : "")
                 + (weatherMissing > 0 ? " \(weatherMissing) still have no weather." : "")
         }
@@ -120,7 +121,8 @@ enum HealthWorkout {
         _ = await authorise()   // asks once more for Apple's estimated effort, added in this version
         let since = last.map { $0.addingTimeInterval(-30 * 86_400) } ?? .distantPast
         guard let all = try? context.fetch(FetchDescriptor<Workout>(predicate: #Predicate {
-            $0.statusRaw == "completed" && $0.startedAt != nil && ($0.sessionRPE == nil || $0.temperatureC == nil)
+            $0.statusRaw == "completed" && $0.startedAt != nil
+                && ($0.sessionRPE == nil || $0.temperatureC == nil || $0.weatherSymbol == nil)
         })) else { return nil }
         let candidates = all.filter { ($0.startedAt ?? .distantPast) >= since }
         var report = BackfillReport()
@@ -135,9 +137,10 @@ enum HealthWorkout {
         for w in candidates {
             guard let start = w.startedAt else { continue }
             report.checked += 1
-            // FitBod's export included runs and walks from Health as one-exercise workouts: match those to any type.
-            let cardio = Activity.kind(exercises: Set(w.exerciseNames.map { $0.lowercased() })) != .gym
-            let hk = match(start: start, end: w.endedAt, in: cardio ? usable : gym)
+            // FitBod's export included runs, walks and swims from Health as one-exercise workouts: when no gym
+            // workout matches, those match any type.
+            var hk = match(start: start, end: w.endedAt, in: gym)
+            if hk == nil, w.exerciseNames.count == 1 { hk = match(start: start, end: w.endedAt, in: usable) }
             if hk == nil { report.noHealthWorkout += 1 }
             if w.sessionRPE == nil, let hk, let e = await effort(for: hk) {
                 w.sessionRPE = e.score.rounded()
@@ -167,10 +170,20 @@ enum HealthWorkout {
                     report.weatherMissing += 1
                 }
             }
+            if w.temperatureC != nil, w.weatherSymbol == nil, start > weatherKitHistoryStarts {
+                // Health's weather often has no condition: take the condition and symbol from Apple Weather's
+                // history, keeping Health's temperature.
+                if here == nil { here = .some(await WorkoutWeather.location()) }
+                if let location = here ?? nil, let c = try? await WorkoutWeather.conditions(at: location, on: start) {
+                    w.weatherCondition = c.condition
+                    w.weatherSymbol = c.symbol
+                    report.symbols += 1
+                }
+            }
             if report.checked % 100 == 0 { try? context.save() }
         }
         try? context.save()
-        if report.rated + report.estimated + report.weather + report.weatherKit > 0 { Exporter.shared.schedule() }
+        if report.rated + report.estimated + report.weather + report.weatherKit + report.symbols > 0 { Exporter.shared.schedule() }
         UserDefaults.standard.set(Date.now, forKey: lastKey)
         return report
     }
