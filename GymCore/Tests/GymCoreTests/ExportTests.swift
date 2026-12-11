@@ -87,7 +87,7 @@ import Testing
         #expect(withHealth.contains("- Now: 2 of 3 active."))
         #expect(withHealth.contains("- Latest Apple Health workout: 2025-12-09T"))
         #expect(withHealth.contains("Running, 32 min, 5.1 km\n"))
-        #expect(withHealth.contains("Walking, 40 min, 3.0 km (doesn't count towards the cycle)"))
+        #expect(withHealth.contains("Walking, 40 min, 3.0 km (light workout: doesn't count towards the cycle)"))
         #expect(!withHealth.contains("Apple Health isn't connected"))
     }
 

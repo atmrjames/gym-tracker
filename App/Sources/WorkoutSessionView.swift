@@ -24,6 +24,7 @@ struct WorkoutSessionView: View {
 
     private var session: some View {
         let next = workout.nextSet
+        let ramps = workout.carriedRamps
         return List {
             if workout.orderedBlocks.isEmpty {
                 Section {
@@ -33,14 +34,16 @@ struct WorkoutSessionView: View {
                     Text("Copy the plan's CSV from ChatGPT, or build the workout as you go.")
                 }
             }
-            ForEach(workout.orderedBlocks) { block in
+            // Ramp-only blocks done inside a superset are drawn inside its card, in the order they're done.
+            ForEach(workout.orderedBlocks.filter { !ramps.hidden.contains($0.persistentModelID) }) { block in
                 Section {
                     ForEach(block.orderedExercises) { entry in
-                        ExerciseCard(entry: entry, workout: workout, next: next, active: active)
+                        ExerciseCard(entry: entry, workout: workout, next: next, active: active,
+                                     extraSets: ramps.extra[entry.persistentModelID] ?? [])
                     }
                 } header: {
                     if block.kindRaw != BlockType.single.rawValue {
-                        Text("\(block.kindRaw.capitalized) · \(block.rounds) rounds")
+                        Text("\(block.kindRaw.capitalized) · \(block.rounds) round\(block.rounds == 1 ? "" : "s")")
                     }
                 }
             }
@@ -76,11 +79,13 @@ struct WorkoutSessionView: View {
             }
             if active, let start = workout.startedAt {
                 ToolbarItem(placement: .principal) {
-                    HStack(spacing: 14) {
-                        Label { Text(start, style: .timer).monospacedDigit() } icon: { Image(systemName: "stopwatch") }
+                    HStack(spacing: 10) {
+                        // A timer Text takes all the width it's offered, which squeezed the heart rate to "…".
+                        Label { Text(start, style: .timer).monospacedDigit().frame(maxWidth: 72, alignment: .leading) }
+                            icon: { Image(systemName: "stopwatch") }
                             .labelStyle(.titleAndIcon)   // toolbars show icons only otherwise
                             .font(.headline)
-                        if let hr = WatchLink.shared.heartRate { HeartRateBadge(bpm: hr) }
+                        if let hr = WatchLink.shared.heartRate { HeartRateBadge(bpm: hr).fixedSize().layoutPriority(1) }
                     }
                 }
                 ToolbarItem(placement: .confirmationAction) {
@@ -200,8 +205,11 @@ struct ExerciseCard: View {
     let workout: Workout
     let next: WorkoutSet?
     let active: Bool
+    /// Ramps from a ramp-only block that's done inside this superset.
+    var extraSets: [WorkoutSet] = []
     @Environment(\.modelContext) private var context
     @State private var showInfo = false
+    @State private var showTips = false
     @State private var showHistory = false
 
     var body: some View {
@@ -209,7 +217,7 @@ struct ExerciseCard: View {
             let last = entry.lastTime(excluding: workout)
             let precaution = entry.exercise?.precautions
             let eachSide = (entry.sideModeRaw ?? entry.exercise?.sideModeRaw) == SideMode.eachSide.rawValue
-            let hasInfo = precaution != nil || entry.cue != nil || entry.progression != nil
+            let hasTips = entry.cue != nil || entry.progression != nil
             HStack(spacing: 10) {
                 ExerciseIcon(exercise: entry.exercise, name: entry.exerciseName)
                 Text(entry.exerciseName).font(.headline).foregroundStyle(.tint)
@@ -233,19 +241,26 @@ struct ExerciseCard: View {
                     }
                     .accessibilityLabel(entry.logsEachSide ? "Logging each side separately" : "Log each side separately")
                 }
-                if hasInfo {
-                    Button { showInfo.toggle() } label: {
-                        // Orange when there's a precaution, so it's never missed even though it's tucked away.
-                        Image(systemName: precaution != nil ? "exclamationmark.triangle" : "info.circle").font(.title3)
-                            .symbolVariant(showInfo ? .fill : .none)
-                            .foregroundStyle(precaution != nil ? Color.orange : Color.accentColor)
+                if hasTips {
+                    Button { showTips.toggle() } label: {
+                        Image(systemName: "lightbulb").font(.title3).symbolVariant(showTips ? .fill : .none)
                     }
-                    .accessibilityLabel("Notes")
+                    .accessibilityLabel("Tips")
+                }
+                if precaution != nil {
+                    Button { showInfo.toggle() } label: {
+                        // Orange, so it's never missed even though it's tucked away.
+                        Image(systemName: "exclamationmark.triangle").font(.title3)
+                            .symbolVariant(showInfo ? .fill : .none).foregroundStyle(.orange)
+                    }
+                    .accessibilityLabel("Precautions")
                 }
             }
             .buttonStyle(.borderless)
-            if showInfo {
-                if let p = precaution { Label(p, systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.orange) }
+            if showInfo, let p = precaution {
+                Label(p, systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.orange)
+            }
+            if showTips {
                 if let cue = entry.cue { Label(cue, systemImage: "lightbulb").font(.caption) }
                 if let progression = entry.progression { Label(progression, systemImage: "chart.line.uptrend.xyaxis").font(.caption).foregroundStyle(.secondary) }
             }
@@ -254,7 +269,7 @@ struct ExerciseCard: View {
                       + last.sets.map(\.summary).joined(separator: ", "), systemImage: "clock.arrow.circlepath")
                     .font(.caption).foregroundStyle(.secondary)
             }
-            ForEach(entry.orderedSets) { set in
+            ForEach(extraSets + entry.orderedSets) { set in
                 SetRow(set: set, workout: workout, isNext: set === next, active: active)
             }
             if active && entry.orderedSets.allSatisfy({ $0.status != .planned })
@@ -369,8 +384,9 @@ struct SetRow: View {
                     }
                 }
             }
-            if self.set.status == .planned && active {
-                Text(Self.target(self.set)).font(.caption2).foregroundStyle(.secondary).padding(.leading, 22).lineLimit(2)
+            // Only what the boxes don't already show: a rep range, the RIR, or a target you've moved away from.
+            if self.set.status == .planned && active, let extra = extraTarget {
+                Text(extra).font(.caption2).foregroundStyle(.secondary).padding(.leading, 22).lineLimit(2)
             }
             // Rest after this set, so the plan's pacing is visible at a glance.
             let rest = self.set.status == .planned ? workout.restAfter(self.set) : 0
@@ -414,6 +430,24 @@ struct SetRow: View {
         Session.log(self.set, reps: timed ? nil : r, weightKg: timed || !showsWeight ? nil : kg,
                     durationS: timed ? sec : nil, distanceM: nil, repsRight: rRight, weightKgRight: kgRight,
                     in: workout, context)
+    }
+
+    private var extraTarget: String? {
+        let s = self.set
+        var parts: [String] = []
+        if timed {
+            if let d = s.targetDurationS, Double(seconds) != d { parts.append("target " + Fmt.duration(d)) }
+        } else {
+            if let lo = s.targetRepsMin {
+                if let hi = s.targetRepsMax, hi != lo { parts.append("\(lo)-\(hi) reps") }
+                else if Int(reps) != lo { parts.append("target \(lo) reps") }
+            }
+            if let kg = s.targetWeightKg, Double(weight.replacingOccurrences(of: ",", with: ".")) != kg {
+                parts.append("target " + Fmt.kg(kg))
+            }
+        }
+        if let rir = s.targetRIR { parts.append("RIR \(rir)") }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
     static func target(_ s: WorkoutSet) -> String {
