@@ -23,7 +23,8 @@ enum HealthWorkout {
     static func authorise() async -> Bool {
         guard HKHealthStore.isHealthDataAvailable() else { return false }
         let share: Set<HKSampleType> = [HKObjectType.workoutType(), effort]
-        let read: Set<HKObjectType> = [HKObjectType.workoutType(), effort, HKQuantityType(.activeEnergyBurned), HKQuantityType(.heartRate)]
+        let read: Set<HKObjectType> = [HKObjectType.workoutType(), effort, HKQuantityType(.estimatedWorkoutEffortScore),
+                                       HKQuantityType(.activeEnergyBurned), HKQuantityType(.heartRate)]
         do {
             try await store.requestAuthorization(toShare: share, read: read)
             UserDefaults.standard.set(true, forKey: askedKey)
@@ -95,48 +96,100 @@ enum HealthWorkout {
         for w in unsaved where (w.endedAt ?? .distantPast) > since && belongsInHealth(w) { await save(w, context) }
     }
 
-    /// Session effort for finished workouts that have none (FitBod history, or ones rated later in Fitness): the
-    /// effort score rated in Apple Fitness on the strength workout in Health at the same time. Never overwrites an
-    /// effort set in the app. The first run looks at all of Health; later runs (at most daily) at the last 30 days.
-    static func importEfforts(_ context: ModelContext) async {
-        guard UserDefaults.standard.bool(forKey: askedKey) else { return }
-        let lastKey = "health.effort.imported"
-        let last = UserDefaults.standard.object(forKey: lastKey) as? Date
-        if let last, last > .now.addingTimeInterval(-20 * 3600) { return }
-        let since = last.map { $0.addingTimeInterval(-30 * 86_400) } ?? .distantPast
-        guard let missing = try? context.fetch(FetchDescriptor<Workout>(predicate: #Predicate {
-            $0.statusRaw == "completed" && $0.sessionRPE == nil && $0.startedAt != nil
-        })) else { return }
-        let candidates = missing.filter { ($0.startedAt ?? .distantPast) >= since }
-        guard !candidates.isEmpty else { UserDefaults.standard.set(Date.now, forKey: lastKey); return }
-        let strength = HKQuery.predicateForWorkouts(with: .traditionalStrengthTraining)
-        let functional = HKQuery.predicateForWorkouts(with: .functionalStrengthTraining)
-        let when = HKQuery.predicateForSamples(withStart: since == .distantPast ? nil : since, end: nil)
-        let predicate = NSCompoundPredicate(andPredicateWithSubpredicates: [
-            when, NSCompoundPredicate(orPredicateWithSubpredicates: [strength, functional])])
-        guard let health = try? await HKSampleQueryDescriptor(predicates: [.workout(predicate)], sortDescriptors: [])
-            .result(for: store), !health.isEmpty else { return }
-        var changed = 0
-        for w in candidates {
-            guard let start = w.startedAt else { continue }
-            // The Health workout running when this one started (FitBod's start can be a few minutes out).
-            let match = health.filter { $0.startDate.addingTimeInterval(-15 * 60) <= start && start <= $0.endDate }
-                .min { abs($0.startDate.timeIntervalSince(start)) < abs($1.startDate.timeIntervalSince(start)) }
-            guard let hk = match, let score = await ratedEffort(hk) else { continue }
-            w.sessionRPE = score.rounded()
-            changed += 1
+    struct BackfillReport: Sendable {
+        var checked = 0, noHealthWorkout = 0, rated = 0, estimated = 0, weather = 0, weatherMissing = 0
+        var text: String {
+            "Checked \(checked) workouts. Effort added to \(rated + estimated)"
+                + (estimated > 0 ? " (\(estimated) estimated by Apple)" : "") + "; weather added to \(weather)."
+                + (noHealthWorkout > 0 ? " \(noHealthWorkout) have no matching workout in Health." : "")
+                + (weatherMissing > 0 ? " \(weatherMissing) matched workouts have no weather in Health." : "")
         }
-        if changed > 0 {
-            try? context.save()
-            Exporter.shared.schedule()
-        }
-        UserDefaults.standard.set(Date.now, forKey: lastKey)
     }
 
-    /// The effort score rated for a Health workout (in Fitness, or by the app that saved it); nil if none.
-    private static func ratedEffort(_ hk: HKWorkout) async -> Double? {
+    /// Fills finished workouts' missing session effort and weather from the matching workout in Apple Health (as
+    /// Fitness shows them): the effort you rated, else Apple's estimate, else a rating saved at that time but not
+    /// linked; weather from the workout's own metadata. Never overwrites what the app has. Runs once in full, then
+    /// at most daily over the last 30 days; Data › Fill from Apple Health runs it in full again.
+    @discardableResult
+    static func backfill(_ context: ModelContext, full: Bool = false) async -> BackfillReport? {
+        guard UserDefaults.standard.bool(forKey: askedKey) else { return nil }
+        let lastKey = "health.backfill.v2"
+        let last = full ? nil : UserDefaults.standard.object(forKey: lastKey) as? Date
+        if let last, last > .now.addingTimeInterval(-20 * 3600) { return nil }
+        _ = await authorise()   // asks once more for Apple's estimated effort, added in this version
+        let since = last.map { $0.addingTimeInterval(-30 * 86_400) } ?? .distantPast
+        guard let all = try? context.fetch(FetchDescriptor<Workout>(predicate: #Predicate {
+            $0.statusRaw == "completed" && $0.startedAt != nil && ($0.sessionRPE == nil || $0.temperatureC == nil)
+        })) else { return nil }
+        let candidates = all.filter { ($0.startedAt ?? .distantPast) >= since }
+        var report = BackfillReport()
+        guard !candidates.isEmpty else { UserDefaults.standard.set(Date.now, forKey: lastKey); return report }
+        let when = HKQuery.predicateForSamples(withStart: since == .distantPast ? nil : since.addingTimeInterval(-86_400), end: nil)
+        guard let health = try? await HKSampleQueryDescriptor(predicates: [.workout(when)], sortDescriptors: [])
+            .result(for: store) else { return nil }
+        let gym = health.filter { gymTypes.contains($0.workoutActivityType) }
+        for w in candidates {
+            guard let start = w.startedAt else { continue }
+            report.checked += 1
+            guard let hk = match(start: start, end: w.endedAt, in: gym) else { report.noHealthWorkout += 1; continue }
+            if w.sessionRPE == nil, let e = await effort(for: hk) {
+                w.sessionRPE = e.score.rounded()
+                if e.estimated { report.estimated += 1 } else { report.rated += 1 }
+            }
+            if w.temperatureC == nil {
+                if let t = hk.metadata?[HKMetadataKeyWeatherTemperature] as? HKQuantity {
+                    w.temperatureC = t.doubleValue(for: .degreeCelsius())
+                    if let h = (hk.metadata?[HKMetadataKeyWeatherHumidity] as? HKQuantity)?.doubleValue(for: .percent()) {
+                        w.humidity = h > 1 ? h / 100 : h   // stored as 0-1; some apps write 0-100
+                    }
+                    if let raw = hk.metadata?[HKMetadataKeyWeatherCondition] as? NSNumber,
+                       let c = HKWeatherCondition(rawValue: raw.intValue), let d = WeatherNames.of(c) {
+                        w.weatherCondition = d.name
+                        w.weatherSymbol = d.symbol
+                    }
+                    report.weather += 1
+                } else {
+                    report.weatherMissing += 1
+                }
+            }
+            if report.checked % 100 == 0 { try? context.save() }
+        }
+        try? context.save()
+        if report.rated + report.estimated + report.weather > 0 { Exporter.shared.schedule() }
+        UserDefaults.standard.set(Date.now, forKey: lastKey)
+        return report
+    }
+
+    /// Workout types a gym session is saved as (FitBod, the Watch's Workout app, this app); not runs or rides.
+    private static let gymTypes: Set<HKWorkoutActivityType> = [
+        .traditionalStrengthTraining, .functionalStrengthTraining, .coreTraining, .crossTraining,
+        .highIntensityIntervalTraining, .mixedCardio, .flexibility, .other,
+    ]
+
+    /// The Health workout that overlaps this one most; else the one starting nearest it within two hours (FitBod's
+    /// times can be the end, or a few minutes out).
+    private static func match(start: Date, end: Date?, in health: [HKWorkout]) -> HKWorkout? {
+        let finish = max(end ?? start.addingTimeInterval(3600), start.addingTimeInterval(60))
+        func overlap(_ hk: HKWorkout) -> TimeInterval { min(finish, hk.endDate).timeIntervalSince(max(start, hk.startDate)) }
+        if let best = health.filter({ overlap($0) > 0 }).max(by: { overlap($0) < overlap($1) }) { return best }
+        return health.filter { abs($0.startDate.timeIntervalSince(start)) < 2 * 3600 || abs($0.endDate.timeIntervalSince(start)) < 2 * 3600 }
+            .min { abs($0.startDate.timeIntervalSince(start)) < abs($1.startDate.timeIntervalSince(start)) }
+    }
+
+    /// The effort Fitness shows for a workout: the one rated, else Apple's estimate, else a rating saved during it.
+    private static func effort(for hk: HKWorkout) async -> (score: Double, estimated: Bool)? {
         let related = HKQuery.predicateForWorkoutEffortSamplesRelated(workout: hk, activity: nil)
-        let samples = try? await HKSampleQueryDescriptor(predicates: [.quantitySample(type: effort, predicate: related)],
+        if let v = await latest(effort, related) { return (v, false) }
+        if let v = await latest(estimatedEffort, related) { return (v, true) }
+        let during = HKQuery.predicateForSamples(withStart: hk.startDate.addingTimeInterval(-60), end: hk.endDate.addingTimeInterval(60))
+        if let v = await latest(effort, during) { return (v, false) }
+        return nil
+    }
+
+    private static let estimatedEffort = HKQuantityType(.estimatedWorkoutEffortScore)
+
+    private static func latest(_ type: HKQuantityType, _ predicate: NSPredicate) async -> Double? {
+        let samples = try? await HKSampleQueryDescriptor(predicates: [.quantitySample(type: type, predicate: predicate)],
                                                          sortDescriptors: [SortDescriptor(\.startDate, order: .reverse)], limit: 1)
             .result(for: store)
         return samples?.first?.quantity.doubleValue(for: .appleEffortScore())

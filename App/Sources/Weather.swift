@@ -1,4 +1,5 @@
 import CoreLocation
+import HealthKit
 import SwiftData
 import WeatherKit
 import GymCore
@@ -71,6 +72,37 @@ enum WorkoutWeather {
             let first = await group.next() ?? nil
             group.cancelAll()
             return first
+        }
+    }
+}
+
+/// Health's weather conditions (saved with workouts by the Watch and other apps) as words and SF Symbols.
+enum WeatherNames {
+    static func of(_ c: HKWeatherCondition) -> (name: String, symbol: String)? {
+        switch c {
+        case .clear: ("Clear", "sun.max.fill")
+        case .fair: ("Fair", "sun.min.fill")
+        case .partlyCloudy: ("Partly Cloudy", "cloud.sun.fill")
+        case .mostlyCloudy: ("Mostly Cloudy", "cloud.sun.fill")
+        case .cloudy: ("Cloudy", "cloud.fill")
+        case .foggy: ("Foggy", "cloud.fog.fill")
+        case .haze: ("Haze", "sun.haze.fill")
+        case .windy, .blustery: ("Windy", "wind")
+        case .smoky: ("Smoky", "smoke.fill")
+        case .dust: ("Dust", "sun.dust.fill")
+        case .snow: ("Snow", "cloud.snow.fill")
+        case .hail: ("Hail", "cloud.hail.fill")
+        case .sleet, .mixedRainAndSleet, .mixedSnowAndSleet: ("Sleet", "cloud.sleet.fill")
+        case .freezingDrizzle, .drizzle: ("Drizzle", "cloud.drizzle.fill")
+        case .freezingRain, .mixedRainAndHail, .mixedRainAndSnow: ("Rain", "cloud.rain.fill")
+        case .scatteredShowers: ("Scattered Showers", "cloud.sun.rain.fill")
+        case .showers: ("Showers", "cloud.heavyrain.fill")
+        case .thunderstorms: ("Thunderstorms", "cloud.bolt.rain.fill")
+        case .tropicalStorm: ("Tropical Storm", "tropicalstorm")
+        case .hurricane: ("Hurricane", "hurricane")
+        case .tornado: ("Tornado", "tornado")
+        case .none: nil
+        @unknown default: nil
         }
     }
 }
