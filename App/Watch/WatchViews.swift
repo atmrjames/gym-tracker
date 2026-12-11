@@ -27,6 +27,11 @@ struct WatchRootView: View {
 /// Like the Workout app's left page: end the workout (with its session effort), from anywhere.
 struct ControlsPage: View {
     let workout: WatchWorkout
+
+    /// Apple Fitness's effort labels.
+    static func label(_ n: Int) -> String {
+        switch n { case ...3: "Easy"; case 4...6: "Moderate"; case 7...8: "Hard"; default: "All out" }
+    }
     @State private var confirming = false
     @State private var askingEffort = false
     @State private var effort = 7
@@ -44,7 +49,9 @@ struct ControlsPage: View {
         .sheet(isPresented: $askingEffort) {
             VStack {
                 Text("How hard was it?").font(.headline)
-                Picker("Effort", selection: $effort) { ForEach(1...10, id: \.self) { Text("\($0)").tag($0) } }
+                Picker("Effort", selection: $effort) {
+                    ForEach(1...10, id: \.self) { n in Text("\(n) · \(Self.label(n))").tag(n) }
+                }
                     .pickerStyle(.wheel).frame(height: 60)
                 Button("Save") { askingEffort = false; workout.end(rpe: Double(effort)) }.tint(.green)
                 Button("Skip") { askingEffort = false; workout.end(rpe: nil) }.font(.footnote)
@@ -92,19 +99,42 @@ struct RestView: View {
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { context in
-            VStack(spacing: 6) {
-                Text("Rest").font(.caption).foregroundStyle(.secondary)
-                if context.date < ends {
-                    Text(timerInterval: context.date...ends, countsDown: true).font(.system(size: 40, weight: .semibold).monospacedDigit())
+            VStack(spacing: 4) {
+                HStack(spacing: 4) {
+                    Image("Logo").resizable().frame(width: 18, height: 18).clipShape(.rect(cornerRadius: 4))
+                    Text("Rest").font(.caption).foregroundStyle(.secondary)
+                    Spacer()
+                    if let hr = workout.heartRate { Label("\(Int(hr))", systemImage: "heart.fill").font(.caption).foregroundStyle(.red) }
                 }
-                if let next { Text("Next: \(next.exercise)").font(.caption2).lineLimit(1) }
+                if context.date < ends {
+                    Text(timerInterval: context.date...ends, countsDown: true, showsHours: false)
+                        .font(.system(size: 40, weight: .semibold, design: .rounded).monospacedDigit())
+                        .foregroundStyle(.tint)
+                }
+                if let next {
+                    VStack(spacing: 0) {
+                        Text(next.exercise).font(.footnote.bold()).lineLimit(1)
+                        Text(Self.values(next)).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                }
                 HStack {
-                    Button("+30 s") { workout.addRest() }
+                    Button("+10 s") { workout.addRest() }
                     Button("Skip") { workout.skipRest() }
                 }
                 .font(.footnote)
             }
         }
+    }
+
+    /// "12 reps × 100 kg · Set 2 of 4"
+    static func values(_ s: WatchSet) -> String {
+        var v: [String] = []
+        if s.timed { v.append("\(Int(s.seconds ?? 0)) s") }
+        else {
+            if let r = s.reps { v.append("\(r) reps") }
+            if let kg = s.kg { v.append(LogSetView.kg(kg)) }
+        }
+        return v.joined(separator: " × ") + " · " + s.label
     }
 }
 

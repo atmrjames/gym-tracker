@@ -36,13 +36,15 @@ struct GymLiveActivity: Widget {
                 Image(systemName: "dumbbell.fill").foregroundStyle(.tint)
             } compactTrailing: {
                 if let end = s.restEnds, end > .now {
-                    Text(timerInterval: Date.now...end, countsDown: true).monospacedDigit().frame(maxWidth: 44)
+                    Text(timerInterval: Date.now...end, countsDown: true, showsHours: false).monospacedDigit()
+                        .multilineTextAlignment(.trailing).frame(width: 46)
                 } else {
                     Text("\(s.done)/\(s.total)").monospacedDigit()
                 }
             } minimal: {
                 if let end = s.restEnds, end > .now {
-                    Text(timerInterval: Date.now...end, countsDown: true).monospacedDigit().frame(maxWidth: 36)
+                    Text(timerInterval: Date.now...end, countsDown: true, showsHours: false).monospacedDigit()
+                        .multilineTextAlignment(.center).frame(width: 40)
                 } else {
                     Image(systemName: "dumbbell.fill")
                 }
@@ -85,8 +87,8 @@ struct RestTimer: View {
     let ends: Date?
     var body: some View {
         if let ends, ends > .now {
-            Text(timerInterval: Date.now...ends, countsDown: true)
-                .monospacedDigit().multilineTextAlignment(.trailing).frame(maxWidth: 80)
+            Text(timerInterval: Date.now...ends, countsDown: true, showsHours: false)
+                .monospacedDigit().multilineTextAlignment(.trailing).frame(width: 80)
         }
     }
 }

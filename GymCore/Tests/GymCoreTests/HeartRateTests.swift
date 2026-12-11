@@ -16,3 +16,10 @@ import Testing
         #expect(result[b] == nil && result[c] == nil)
     }
 }
+
+@Suite struct Zones {
+    @Test func matchesFitness() {
+        let z = HeartZones.mine
+        #expect([100, 130, 131, 143, 144, 156, 157, 168, 169, 190].map { z.zone(for: Double($0)) } == [1, 1, 2, 2, 3, 3, 4, 4, 5, 5])
+    }
+}
