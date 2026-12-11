@@ -84,7 +84,7 @@ struct ExportsSection: View {
             }
             Button("Copy context pack", systemImage: "doc.on.doc") {
                 Task {
-                    let texts = try? await ExportBuilder(modelContainer: context.container).build(exportedAt: .now, contextLog: nil,
+                    let texts = try? await ExportBuilder.build(context.container, exportedAt: .now, contextLog: nil,
                                                                                                                        cardio: ActivityLog.shared.cardio)
                     UIPasteboard.general.string = texts?[.context]
                 }

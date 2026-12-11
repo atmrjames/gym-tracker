@@ -139,6 +139,7 @@ enum Session {
         LiveWorkout.update(workout)
         Exporter.shared.schedule()
         Task { await HealthWorkout.save(workout, context) }
+        Task { await ActivityLog.shared.refresh(context.container) }
     }
 
     static func setEffort(rir: Int?, _ entry: WorkoutExercise, _ context: ModelContext) {

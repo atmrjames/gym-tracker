@@ -6,9 +6,16 @@ import GymCore
 import GymStore
 
 /// Builds the export texts off the main thread.
-@ModelActor
-actor ExportBuilder {
-    func build(exportedAt: Date, contextLog: (name: String, modified: Date?)?, cardio: [Activity]?) throws -> [ExportFile: String] {
+enum ExportBuilder {
+    static func build(_ container: ModelContainer, exportedAt: Date, contextLog: (name: String, modified: Date?)?,
+                      cardio: [Activity]?) async throws -> [ExportFile: String] {
+        try await Background.run(container) { context in
+            try texts(context, exportedAt: exportedAt, contextLog: contextLog, cardio: cardio)
+        }
+    }
+
+    private static func texts(_ modelContext: ModelContext, exportedAt: Date, contextLog: (name: String, modified: Date?)?,
+                              cardio: [Activity]?) throws -> [ExportFile: String] {
         let store = GymStore(modelContext)
         let records = try store.records()
         let library = try store.library()
@@ -118,6 +125,7 @@ final class Exporter {
 
     /// Exports a few seconds after the last change, so a burst of edits writes once.
     func schedule() {
+        defaults.set(true, forKey: "export.dirty")   // so a change is still exported if the app is closed first
         pending?.cancel()
         pending = Task {
             try? await Task.sleep(for: .seconds(3))
@@ -133,7 +141,7 @@ final class Exporter {
         let now = Date()
         let texts: [ExportFile: String]
         do {
-            texts = try await ExportBuilder(modelContainer: container).build(exportedAt: now, contextLog: contextLogInfo(),
+            texts = try await ExportBuilder.build(container, exportedAt: now, contextLog: contextLogInfo(),
                                                                                     cardio: ActivityLog.shared.cardio)
         } catch {
             for file in ExportFile.allCases where fileNames[file] != nil { problems[file] = error.localizedDescription }
@@ -153,6 +161,13 @@ final class Exporter {
             lastExport = now
             defaults.set(now, forKey: "export.last")
         }
+        if problems.isEmpty { defaults.set(false, forKey: "export.dirty") }
+    }
+
+    /// At launch: export only if something changed that wasn't exported yet. A full export walks every workout,
+    /// which made the first seconds after opening the app sluggish.
+    func catchUp() {
+        if defaults.object(forKey: "export.dirty") == nil || defaults.bool(forKey: "export.dirty") { schedule() }
     }
 
     /// Nil on success, else what went wrong.

@@ -175,6 +175,8 @@ enum WorkoutEdit {
             LiveWorkout.update(workout)   // also refreshes the Watch
         } else {
             Exporter.shared.schedule()
+            // Tells the cycle and library to rebuild (a date or exercise may have changed).
+            UserDefaults.standard.set(UserDefaults.standard.integer(forKey: "workouts.edits") + 1, forKey: "workouts.edits")
         }
     }
 }

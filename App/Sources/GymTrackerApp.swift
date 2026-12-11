@@ -77,7 +77,7 @@ struct RootView: View {
             LiveWorkout.resume(context)
             await HealthWorkout.retryUnsaved(context)
             await ActivityLog.shared.loadHealth()
-            Exporter.shared.schedule()   // catch up on anything changed since the last export
+            Exporter.shared.catchUp()   // anything changed since the last export
         }
         .onOpenURL { router.open($0) }
         .sheet(item: $router.pendingPlan) { PlanImportView(text: $0.text, appendTo: $0.appendTo) }
