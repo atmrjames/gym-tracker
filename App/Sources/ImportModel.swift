@@ -4,15 +4,17 @@ import GymCore
 import GymStore
 
 /// Loads FitBod history off the main thread, saving in batches so progress can be shown.
-@ModelActor
-actor HistoryImporter {
-    func importFitBod(text: String, progress: @escaping @Sendable (Double) -> Void) throws -> GymStore.LoadResult {
-        let rows = try FitBod.parse(text)
-        return try GymStore(modelContext).importFitBod(rows, progress: progress)
+enum HistoryImporter {
+    static func importFitBod(_ container: ModelContainer, text: String,
+                             progress: @escaping @Sendable (Double) -> Void) async throws -> GymStore.LoadResult {
+        try await Background.run(container) { context in
+            try GymStore(context).importFitBod(try FitBod.parse(text), progress: progress)
+        }
     }
 
-    func restore(_ backup: Backup, progress: @escaping @Sendable (Double) -> Void) throws -> GymStore.LoadResult {
-        try GymStore(modelContext).restore(backup, progress: progress)
+    static func restore(_ container: ModelContainer, _ backup: Backup,
+                        progress: @escaping @Sendable (Double) -> Void) async throws -> GymStore.LoadResult {
+        try await Background.run(container) { context in try GymStore(context).restore(backup, progress: progress) }
     }
 }
 
@@ -36,7 +38,7 @@ final class ImportModel {
                 return
             }
             status = "Importing your history…"
-            let result = try await HistoryImporter.background(container, HistoryImporter.init(modelContainer:)).importFitBod(text: text) { [weak self] p in
+            let result = try await HistoryImporter.importFitBod(container, text: text) { [weak self] p in
                 Task { @MainActor in self?.progress = p }
             }
             status = "FitBod history: \(result.workoutsAdded) workouts and \(result.setsAdded) sets added, "
@@ -64,7 +66,7 @@ final class ImportModel {
         progress = 0
         status = "Restoring…"
         do {
-            let result = try await HistoryImporter.background(container, HistoryImporter.init(modelContainer:)).restore(backup) { [weak self] p in
+            let result = try await HistoryImporter.restore(container, backup) { [weak self] p in
                 Task { @MainActor in self?.progress = p }
             }
             status = "Restored: \(result.workoutsAdded) workouts and \(result.setsAdded) sets added, "
