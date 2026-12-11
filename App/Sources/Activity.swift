@@ -29,8 +29,12 @@ final class ActivityLog {
     private(set) var rows: [PersistentIdentifier: WorkoutRowInfo] = [:]
     @ObservationIgnored private var builtFor: String?
     @ObservationIgnored private var computedOn = Date.now
+    /// False while init fills in the cache: the setters' recompute would reach GymActions.syncWidget, which reads
+    /// ActivityLog.shared while it is still being made, and that crashes (dispatch_once locked recursively).
+    @ObservationIgnored private var ready = false
 
     private func recompute() {
+        guard ready else { return }
         computedOn = .now
         status = CycleStatus.compute(all)
         marks = ActivityCalendar.marks(all)
@@ -68,6 +72,7 @@ final class ActivityLog {
             marks = ActivityCalendar.marks(gym + health)
             lightDays = Set((gym + health).filter { !$0.counts }.map { Calendar.current.startOfDay(for: $0.date) })
         }
+        ready = true
     }
 
     /// Rebuilds the gym days off the main thread (840 workouts' sets take seconds to walk), only when the
