@@ -1,3 +1,4 @@
+import CoreLocation
 import Foundation
 import HealthKit
 import SwiftData
@@ -97,12 +98,12 @@ enum HealthWorkout {
     }
 
     struct BackfillReport: Sendable {
-        var checked = 0, noHealthWorkout = 0, rated = 0, estimated = 0, weather = 0, weatherMissing = 0
+        var checked = 0, noHealthWorkout = 0, rated = 0, estimated = 0, weather = 0, weatherKit = 0, weatherMissing = 0
         var text: String {
             "Checked \(checked) workouts. Effort added to \(rated + estimated)"
-                + (estimated > 0 ? " (\(estimated) estimated by Apple)" : "") + "; weather added to \(weather)."
+                + (estimated > 0 ? " (\(estimated) estimated by Apple)" : "") + "; weather added to \(weather + weatherKit)" + (weatherKit > 0 ? " (\(weatherKit) from Apple Weather's history for where you are now)" : "") + "."
                 + (noHealthWorkout > 0 ? " \(noHealthWorkout) have no matching workout in Health." : "")
-                + (weatherMissing > 0 ? " \(weatherMissing) matched workouts have no weather in Health." : "")
+                + (weatherMissing > 0 ? " \(weatherMissing) still have no weather." : "")
         }
     }
 
@@ -127,22 +128,41 @@ enum HealthWorkout {
         let when = HKQuery.predicateForSamples(withStart: since == .distantPast ? nil : since.addingTimeInterval(-86_400), end: nil)
         guard let health = try? await HKSampleQueryDescriptor(predicates: [.workout(when)], sortDescriptors: [])
             .result(for: store) else { return nil }
-        let gym = health.filter { gymTypes.contains($0.workoutActivityType) }
+        // Not the proof-of-concept app's test workouts, nor anything under 3 minutes.
+        let usable = health.filter { $0.sourceRevision.source.bundleIdentifier != "com.atmrjames.gympoc" && $0.duration >= 180 }
+        let gym = usable.filter { gymTypes.contains($0.workoutActivityType) }
+        var here: CLLocation?? = nil   // looked up once, only if Health has no weather for something
         for w in candidates {
             guard let start = w.startedAt else { continue }
             report.checked += 1
-            guard let hk = match(start: start, end: w.endedAt, in: gym) else { report.noHealthWorkout += 1; continue }
-            if w.sessionRPE == nil, let e = await effort(for: hk) {
+            // FitBod's export included runs and walks from Health as one-exercise workouts: match those to any type.
+            let cardio = Activity.kind(exercises: Set(w.exerciseNames.map { $0.lowercased() })) != .gym
+            let hk = match(start: start, end: w.endedAt, in: cardio ? usable : gym)
+            if hk == nil { report.noHealthWorkout += 1 }
+            if w.sessionRPE == nil, let hk, let e = await effort(for: hk) {
                 w.sessionRPE = e.score.rounded()
                 if e.estimated { report.estimated += 1 } else { report.rated += 1 }
             }
             if w.temperatureC == nil {
-                if let weather = HealthWeather(hk) {
+                if let hk, let weather = HealthWeather(hk) {
                     w.temperatureC = weather.temperatureC
                     w.humidity = weather.humidity
                     w.weatherCondition = weather.condition
                     w.weatherSymbol = weather.symbol
                     report.weather += 1
+                } else if start > weatherKitHistoryStarts {
+                    // No weather in Health (an indoor workout the Watch didn't record): Apple Weather's history for
+                    // that hour, where the phone is now (the gym is nearby).
+                    if here == nil { here = .some(await WorkoutWeather.location()) }
+                    if let location = here ?? nil, let c = try? await WorkoutWeather.conditions(at: location, on: start) {
+                        w.temperatureC = c.temperature
+                        w.humidity = c.humidity
+                        w.weatherCondition = c.condition
+                        w.weatherSymbol = c.symbol
+                        report.weatherKit += 1
+                    } else {
+                        report.weatherMissing += 1
+                    }
                 } else {
                     report.weatherMissing += 1
                 }
@@ -150,10 +170,13 @@ enum HealthWorkout {
             if report.checked % 100 == 0 { try? context.save() }
         }
         try? context.save()
-        if report.rated + report.estimated + report.weather > 0 { Exporter.shared.schedule() }
+        if report.rated + report.estimated + report.weather + report.weatherKit > 0 { Exporter.shared.schedule() }
         UserDefaults.standard.set(Date.now, forKey: lastKey)
         return report
     }
+
+    /// Apple Weather's hourly history goes back to August 2021.
+    private static let weatherKitHistoryStarts = DateComponents(calendar: .current, year: 2021, month: 8, day: 1).date!
 
     /// Workout types a gym session is saved as (FitBod, the Watch's Workout app, this app); not runs or rides.
     private static let gymTypes: Set<HKWorkoutActivityType> = [

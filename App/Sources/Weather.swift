@@ -39,7 +39,7 @@ enum WorkoutWeather {
     }
 
     /// Current conditions within 15 minutes of the start, else the forecast hour nearest it.
-    private static func conditions(at location: CLLocation, on date: Date) async throws
+    static func conditions(at location: CLLocation, on date: Date) async throws
         -> (temperature: Double, humidity: Double, condition: String, symbol: String) {
         if abs(date.timeIntervalSinceNow) < 15 * 60 {
             let c = try await WeatherService.shared.weather(for: location, including: .current)
@@ -55,7 +55,7 @@ enum WorkoutWeather {
 
     /// One fix, asking for permission the first time; nil if refused or nothing within a minute (time to answer
     /// the permission prompt).
-    private static func location() async -> CLLocation? {
+    static func location() async -> CLLocation? {
         let session = CLServiceSession(authorization: .whenInUse)
         defer { session.invalidate() }
         return await withTaskGroup(of: CLLocation?.self) { group in
