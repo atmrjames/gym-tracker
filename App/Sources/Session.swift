@@ -37,6 +37,34 @@ extension Workout {
         return out
     }
 
+    /// Ramp-only blocks that ExecutionOrder pulls into the superset after them (same rule): which blocks to hide
+    /// and which superset entry shows their sets.
+    var carriedRamps: (hidden: Set<PersistentIdentifier>, extra: [PersistentIdentifier: [WorkoutSet]]) {
+        var hidden = Set<PersistentIdentifier>()
+        var extra: [PersistentIdentifier: [WorkoutSet]] = [:]
+        var waiting: [(block: WorkoutBlock, entry: WorkoutExercise)] = []
+        for block in orderedBlocks {
+            let entries = block.orderedExercises
+            if block.kindRaw == BlockType.single.rawValue {
+                if entries.count == 1, !entries[0].orderedSets.isEmpty,
+                   entries[0].orderedSets.allSatisfy({ $0.kind == .ramp || $0.kind == .warmup }) {
+                    waiting.append((block, entries[0]))
+                } else {
+                    waiting = []
+                }
+                continue
+            }
+            for w in waiting {
+                guard let target = entries.first(where: { $0.exerciseName.lowercased() == w.entry.exerciseName.lowercased() })
+                else { continue }
+                hidden.insert(w.block.persistentModelID)
+                extra[target.persistentModelID, default: []] += w.entry.orderedSets
+            }
+            waiting = []
+        }
+        return (hidden, extra)
+    }
+
     var nextSet: WorkoutSet? { executionOrder.first { $0.status == .planned } }
 }
 

@@ -21,6 +21,8 @@ final class ActivityLog {
     /// Worked out once per change, not on every redraw of Home and History.
     private(set) var status = CycleStatus.compute([])
     private(set) var marks: [Date: ActivityCalendar.Mark] = [:]
+    /// Start of each day with a light workout (one that doesn't count towards the cycle).
+    private(set) var lightDays: Set<Date> = []
     /// Exercise use counts and last dates for the library, built with the gym days.
     private(set) var usage: [PersistentIdentifier: ExerciseUsage] = [:]
     @ObservationIgnored private var builtFor: String?
@@ -30,6 +32,7 @@ final class ActivityLog {
         computedOn = .now
         status = CycleStatus.compute(all)
         marks = ActivityCalendar.marks(all)
+        lightDays = Set(all.filter { !$0.counts }.map { Calendar.current.startOfDay(for: $0.date) })
     }
     /// What the context pack gets: nil when Health isn't connected.
     var cardio: [Activity]? { healthConnected ? health : nil }

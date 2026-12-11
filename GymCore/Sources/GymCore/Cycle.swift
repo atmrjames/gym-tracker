@@ -54,7 +54,7 @@ public extension Activity {
         if km > 0 { parts.append(String(format: "%.1f km", km)) }
         let f = DateFormatter()
         f.calendar = calendar; f.timeZone = calendar.timeZone; f.locale = Locale(identifier: "en_AU"); f.dateFormat = "EEE d MMM yyyy"
-        return "\(f.string(from: date)) " + parts.joined(separator: ", ") + (counts ? "" : " (doesn't count towards the cycle)")
+        return "\(f.string(from: date)) " + parts.joined(separator: ", ") + (counts ? "" : " (light workout: doesn't count towards the cycle)")
     }
 }
 

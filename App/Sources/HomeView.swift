@@ -12,15 +12,9 @@ struct HomeView: View {
     @State private var exporter = Exporter.shared
     @State private var activity = ActivityLog.shared
     @Query(filter: #Predicate<Workout> { $0.statusRaw == "planned" }, sort: [SortDescriptor(\Workout.plannedFor)]) private var planned: [Workout]
-    @Query private var recent: [Workout]
     @Query(filter: #Predicate<Workout> { $0.statusRaw == "active" }) private var inProgress: [Workout]
 
-    init() {
-        var d = FetchDescriptor<Workout>(predicate: #Predicate { $0.statusRaw == "completed" },
-                                         sortBy: [SortDescriptor(\.startedAt, order: .reverse)])
-        d.fetchLimit = 5
-        _recent = Query(d)
-    }
+    @State private var added: UUID?
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -45,23 +39,7 @@ struct HomeView: View {
                         try? context.save()
                     }
                 }
-                Section {
-                    if recent.isEmpty {
-                        Text("Import your FitBod history from the Data tab.").foregroundStyle(.secondary)
-                    }
-                    ForEach(recent) { w in
-                        NavigationLink(value: w) { WorkoutRow(workout: w) }
-                    }
-                } header: {
-                    Text("Recent")
-                } footer: {
-                    if !exporter.problems.isEmpty {
-                        Label("An export didn't go through. See the Data tab.", systemImage: "exclamationmark.triangle")
-                            .foregroundStyle(.orange)
-                    } else if let last = exporter.lastExport {
-                        Text("Exported \(last.formatted(.relative(presentation: .named))).")
-                    }
-                }
+                HistorySections()
             }
             .navigationTitle("Gym")
             .task { await activity.refresh(context.container) }
@@ -74,6 +52,11 @@ struct HomeView: View {
                     }
                     Button("Open plan file", systemImage: "folder") { pickingFile = true }
                     Divider()
+                    Button("Add a past workout", systemImage: "calendar.badge.plus") {
+                        let w = WorkoutEdit.newWorkout(context)
+                        added = w.uid
+                        path.append(w)
+                    }
                     Button("Start empty workout", systemImage: "play") {
                         // Paste a plan or add exercises once it's going.
                         let w = Workout(uid: UUID(), name: "Workout")
@@ -87,7 +70,22 @@ struct HomeView: View {
             .fileImporter(isPresented: $pickingFile, allowedContentTypes: [.commaSeparatedText, .plainText, .text]) { result in
                 if case .success(let url) = result { router.open(url) }
             }
-            .navigationDestination(for: Workout.self) { WorkoutPage(workout: $0) }
+            .navigationDestination(for: Workout.self) { WorkoutPage(workout: $0, startEditing: $0.uid == added) }
+            .onChange(of: path.count) { _, count in
+                // A past workout added and left without any exercises isn't kept.
+                guard count == 0, let uid = added else { return }
+                added = nil
+                if let w = try? GymStore(context).workout(uid: uid), (w.blocks ?? []).isEmpty {
+                    context.delete(w)
+                    try? context.save()
+                }
+            }
+            .onChange(of: router.openWorkout) { _, uid in
+                // A plan started straight from its preview.
+                guard let uid, let w = try? GymStore(context).workout(uid: uid) else { return }
+                router.openWorkout = nil
+                path = [w]
+            }
         }
     }
 }
@@ -148,14 +146,16 @@ struct WorkoutRow: View {
 /// summary shows (choosing by the current status swapped in the plain detail page the moment it ended).
 struct WorkoutPage: View {
     let workout: Workout
+    var startEditing = false
     @State private var live: Bool
 
-    init(workout: Workout) {
+    init(workout: Workout, startEditing: Bool = false) {
         self.workout = workout
+        self.startEditing = startEditing
         _live = State(initialValue: workout.statusRaw != WorkoutStatus.completed.rawValue)
     }
 
     var body: some View {
-        if live { WorkoutSessionView(workout: workout) } else { WorkoutDetailView(workout: workout) }
+        if live { WorkoutSessionView(workout: workout) } else { WorkoutDetailView(workout: workout, startEditing: startEditing) }
     }
 }

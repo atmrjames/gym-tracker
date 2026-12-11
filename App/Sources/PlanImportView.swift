@@ -15,6 +15,8 @@ struct PendingPlan: Identifiable {
 final class AppRouter {
     var pendingPlan: PendingPlan?
     var notice: String?
+    /// A workout for Home to open (a plan started straight from its preview).
+    var openWorkout: UUID?
 
     /// Routes a file opened from another app or the share sheet.
     func open(_ url: URL) {
@@ -34,6 +36,7 @@ struct PlanImportView: View {
     let text: String
     var appendTo: UUID? = nil
     @Environment(\.modelContext) private var context
+    @Environment(AppRouter.self) private var router
     @Environment(\.dismiss) private var dismiss
 
     @State private var parsed: PlanImport?
@@ -72,6 +75,15 @@ struct PlanImportView: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) { Button(appendTo == nil ? "Save" : "Add") { save() }.disabled(!canSave) }
+                if appendTo == nil {
+                    ToolbarItem(placement: .bottomBar) {
+                        Button { save(start: true) } label: {
+                            Label("Start workout", systemImage: "play.fill").font(.headline).frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(!canSave)
+                    }
+                }
             }
             .task { load() }
         }
@@ -179,7 +191,7 @@ struct PlanImportView: View {
         }
     }
 
-    private func save() {
+    private func save(start: Bool = false) {
         guard let adjusted else { return }
         do {
             let store = GymStore(context)
@@ -199,7 +211,12 @@ struct PlanImportView: View {
                 LiveWorkout.update(w)
                 Exporter.shared.schedule()
             } else {
-                try store.savePlan(WorkoutRecord(plan: adjusted))
+                let record = WorkoutRecord(plan: adjusted)
+                try store.savePlan(record)
+                if start, let w = try store.workout(uid: record.id) {
+                    Session.start(w, context)
+                    router.openWorkout = w.uid
+                }
             }
             dismiss()
         } catch {

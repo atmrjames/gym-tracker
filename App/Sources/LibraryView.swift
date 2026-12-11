@@ -10,12 +10,19 @@ struct LibraryView: View {
     @AppStorage("library.sort") private var sort = Sort.used
     @State private var muscle: Muscle?
     @State private var region: ExerciseClass.Region?
+    @State private var pattern: ExerciseClass.Pattern?
     @State private var activity = ActivityLog.shared
     @Environment(\.modelContext) private var context
 
     enum Sort: String, CaseIterable { case used = "Most used", recent = "Recently done", name = "Name" }
 
     private var usage: [PersistentIdentifier: ExerciseUsage] { activity.usage }
+
+    private var title: String {
+        let parts = [region.map { ExerciseClass(region: $0).label }, pattern.map { $0.rawValue.capitalized },
+                     muscle.map(\.displayName)].compactMap { $0 }
+        return parts.isEmpty ? "Exercises (\(exercises.count))" : parts.joined(separator: " · ") + " (\(shown.count))"
+    }
 
     private var shown: [Exercise] {
         var list = exercises
@@ -26,6 +33,7 @@ struct LibraryView: View {
             }
         }
         if let region { list = list.filter { $0.exerciseClass.region == region } }
+        if let pattern { list = list.filter { $0.exerciseClass.pattern == pattern } }
         if let muscle { list = list.filter { $0.primaryMuscles.contains(muscle.rawValue) || $0.secondaryMuscles.contains(muscle.rawValue) } }
         switch sort {
         case .name: return list
@@ -59,10 +67,15 @@ struct LibraryView: View {
             }
             .searchable(text: $search, prompt: "Exercise or muscle")
             .task { await activity.refresh(context.container) }
-            .navigationTitle(region.map { "\(ExerciseClass(region: $0).label) (\(shown.count))" } ?? muscle.map { "\($0.displayName) (\(shown.count))" } ?? "Exercises (\(exercises.count))")
+            .navigationTitle(title)
             .toolbar {
                 Menu {
                     Picker("Sort", selection: $sort) { ForEach(Sort.allCases, id: \.self) { Text($0.rawValue) } }
+                    Picker("Push or pull", selection: $pattern) {
+                        Text("Push and pull").tag(ExerciseClass.Pattern?.none)
+                        Text("Push").tag(ExerciseClass.Pattern?.some(.push))
+                        Text("Pull").tag(ExerciseClass.Pattern?.some(.pull))
+                    }
                     Picker("Type", selection: $region) {
                         Text("All types").tag(ExerciseClass.Region?.none)
                         ForEach(ExerciseClass.Region.allCases, id: \.self) { Text(ExerciseClass(region: $0).label).tag(ExerciseClass.Region?.some($0)) }
@@ -112,6 +125,20 @@ struct ExerciseDetailView: View {
         let progress = exercise.progress
         let workouts = Dictionary((exercise.uses ?? []).compactMap { $0.block?.workout }.map { ($0.uid, $0) }) { a, _ in a }
         List {
+            let c = exercise.exerciseClass
+            Section {
+                HStack(spacing: 16) {
+                    Image(systemName: c.symbol(name: exercise.name))
+                        .font(.system(size: 44)).foregroundStyle(c.region.colour)
+                        .frame(width: 64, height: 64)
+                        .background(c.region.colour.opacity(0.12), in: .rect(cornerRadius: 14))
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(c.label).font(.title3.bold())
+                        Text(Fmt.muscles(exercise.primaryMuscles)).font(.subheadline).foregroundStyle(.secondary)
+                    }
+                }
+                .padding(.vertical, 4)
+            }
             if let p = exercise.precautions {
                 Section { Label(p, systemImage: "exclamationmark.triangle").foregroundStyle(.orange) }
             }
