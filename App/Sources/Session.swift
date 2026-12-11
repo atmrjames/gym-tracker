@@ -23,6 +23,13 @@ extension Workout {
 extension WorkoutSet {
     var status: SetStatus { SetStatus(rawValue: statusRaw) ?? .planned }
 
+    /// Logged as a time: the exercise is measured by time, or the plan gave this set a duration and no reps
+    /// (a 60 s mobility drill on an exercise the library measures in reps).
+    var isTimed: Bool {
+        let m = workoutExercise?.measurement
+        return m == .duration || m == .durationDistance || (targetDurationS != nil && targetRepsMin == nil && reps == nil)
+    }
+
     /// RestS from the plan; blank uses the exercise's default, else 90 s working, 60 s otherwise; 0 means none.
     var restSeconds: Int {
         restS ?? workoutExercise?.exercise?.defaultRestS ?? (kind == .working ? 90 : 60)

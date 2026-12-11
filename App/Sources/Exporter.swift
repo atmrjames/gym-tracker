@@ -59,6 +59,10 @@ final class Exporter {
     /// Remembers a picked existing file, if it's blank or one this app may overwrite.
     func choose(_ file: ExportFile, url: URL, created: Bool = false) -> String? {
         // A file just made with Create new file may not need (or allow) security-scoped access; try anyway.
+        // ChatGPT looks for the exact name, and OneDrive's save screen can add ".csv" or a timestamp to it.
+        guard url.lastPathComponent.caseInsensitiveCompare(file.fileName) == .orderedSame else {
+            return "This file is called \(url.lastPathComponent), but your AI looks for \(file.fileName). Rename it to \(file.fileName) in the OneDrive or Files app (delete any extra copies), then choose it here."
+        }
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
         let text: String
@@ -140,6 +144,10 @@ final class Exporter {
             if file == .legacy && !legacyEnabled { continue }
             problems[file] = write(texts[file] ?? "", to: file)
             if problems[file] == nil { wroteAny = true }
+            if problems[file] == nil, let name = fileNames[file], name.caseInsensitiveCompare(file.fileName) != .orderedSame {
+                // Linked before names were checked (OneDrive renamed it): still written, but your AI won't find it.
+                problems[file] = "Linked to \(name). Rename it to \(file.fileName) in OneDrive, then use Choose existing file… again."
+            }
         }
         if wroteAny {
             lastExport = now
@@ -151,6 +159,11 @@ final class Exporter {
     private func write(_ text: String, to file: ExportFile) -> String? {
         do {
             guard let url = try resolve(file.rawValue) else { return "Pick the file again." }
+            // A file renamed in OneDrive after linking can still resolve: show (and check) the name it has now.
+            if fileNames[file] != url.lastPathComponent {
+                fileNames[file] = url.lastPathComponent
+                defaults.set(url.lastPathComponent, forKey: "export.\(file.rawValue).name")
+            }
             guard url.startAccessingSecurityScopedResource() else { return "No access to \(url.lastPathComponent). Pick it again." }
             defer { url.stopAccessingSecurityScopedResource() }
             // A file that can't be read is never overwritten: it might hold FitBod sessions the app doesn't have.
