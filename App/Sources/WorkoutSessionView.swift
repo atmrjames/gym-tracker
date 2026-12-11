@@ -78,6 +78,7 @@ struct WorkoutSessionView: View {
                 ToolbarItem(placement: .principal) {
                     HStack(spacing: 14) {
                         Label { Text(start, style: .timer).monospacedDigit() } icon: { Image(systemName: "stopwatch") }
+                            .labelStyle(.titleAndIcon)   // toolbars show icons only otherwise
                             .font(.headline)
                         if let hr = WatchLink.shared.heartRate { HeartRateBadge(bpm: hr) }
                     }
