@@ -159,6 +159,11 @@ final class Exporter {
     private func write(_ text: String, to file: ExportFile) -> String? {
         do {
             guard let url = try resolve(file.rawValue) else { return "Pick the file again." }
+            // A file renamed in OneDrive after linking can still resolve: show (and check) the name it has now.
+            if fileNames[file] != url.lastPathComponent {
+                fileNames[file] = url.lastPathComponent
+                defaults.set(url.lastPathComponent, forKey: "export.\(file.rawValue).name")
+            }
             guard url.startAccessingSecurityScopedResource() else { return "No access to \(url.lastPathComponent). Pick it again." }
             defer { url.stopAccessingSecurityScopedResource() }
             // A file that can't be read is never overwritten: it might hold FitBod sessions the app doesn't have.
