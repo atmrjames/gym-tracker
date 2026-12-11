@@ -16,10 +16,10 @@ public enum PlanFormat {
         r.append("Single blocks hold one exercise, and every row has RoundNo 1 and Order 1.")
         r.append("Superset and circuit blocks: RoundNo counts the rounds (1, 2, 3…); Order is the exercise's place within the round (1, 2…). Every round lists every exercise, in the same Order.")
         r.append("SetType: \(setTypes). SetNo counts separately for each exercise and SetType within a block: ramps 1, 2 then working 1, 2, 3.")
-        r.append("Ramp sets for a superset exercise go in their own single block just before the superset; the app links them.")
+        r.append("Ramp sets for a superset exercise go in their own single block just before the superset. The app moves them into the superset and lines them up so every exercise's ramps finish in the same round, then its working sets likewise (the exercise with most sets starts, the others join).")
         r.append("WeightMode: \(weightModes) (perSide = the weight of one dumbbell or kettlebell, one in each hand). SideMode: \(sideModes) (eachSide = all reps on one side, then the other; TargetReps is per side). They're independent: Standing Leg Curl is stack + eachSide.")
         r.append("TargetReps is a number or range (10-12). TargetWeightKg must be a load the gym has. TargetDurationS is seconds for timed sets (leave TargetReps blank). TargetRIR is 0-4.")
-        r.append("RestS is the rest after that row: 0 between exercises within a superset round, the round's rest on its last row.")
+        r.append("RestS is the rest after that row: 0 between exercises within a superset round, the round's rest on its last row. A RestS above 0 on a working row mid-round is a rest between superset exercises.")
         r.append("Cue and Progression go on the first row of each exercise; PlanNote is for anything else.")
         return r
     }

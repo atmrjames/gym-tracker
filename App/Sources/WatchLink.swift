@@ -104,6 +104,7 @@ final class WatchLink: NSObject {
 
     static func snapshot(_ w: Workout) -> WatchSnapshot {
         let order = w.executionOrder
+        let rests = w.restsAfter()
         let sets = order.map { s -> WatchSet in
             let entry = s.workoutExercise
             let siblings = entry?.orderedSets ?? []
@@ -116,7 +117,7 @@ final class WatchLink: NSObject {
                 target: SetRow.target(s), timed: timed,
                 reps: s.reps ?? s.targetRepsMin ?? entry?.lastTime(excluding: w).sets.first?.reps,
                 kg: s.weightKg ?? s.targetWeightKg ?? entry?.lastTime(excluding: w).sets.first?.weightKg,
-                seconds: s.durationS ?? s.targetDurationS, restS: s.restSeconds,
+                seconds: s.durationS ?? s.targetDurationS, restS: rests[s.uid] ?? s.restSeconds,
                 status: WatchSet.Status(rawValue: s.statusRaw) ?? .planned,
                 precaution: entry?.exercise?.precautions, loads: loads)
         }

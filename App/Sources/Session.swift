@@ -7,14 +7,33 @@ import GymStore
 extension Workout {
     var status: WorkoutStatus { WorkoutStatus(rawValue: statusRaw) ?? .planned }
 
-    /// Sets in the order they're done: blocks in order; supersets and circuits round by round.
-    var executionOrder: [WorkoutSet] {
-        orderedBlocks.flatMap { block -> [WorkoutSet] in
-            let entries = block.orderedExercises
-            if block.kindRaw == BlockType.single.rawValue { return entries.flatMap(\.orderedSets) }
-            let rounds = Set(entries.flatMap { $0.orderedSets.map(\.roundNo) }).sorted()
-            return rounds.flatMap { r in entries.flatMap { $0.orderedSets.filter { $0.roundNo == r } } }
+    /// Sets in the order they're done (GymCore.ExecutionOrder): single blocks as written; supersets and circuits
+    /// round by round, with ramps lined up to finish together, then working sets likewise.
+    var executionSteps: [ExecutionOrder.Step<WorkoutSet>] {
+        let blocks = orderedBlocks.map { b in
+            ExecutionOrder.Block(kind: BlockType(rawValue: b.kindRaw) ?? .single,
+                                 exercises: b.orderedExercises.map { (name: $0.exerciseName, sets: $0.orderedSets) })
         }
+        return ExecutionOrder.order(blocks, kind: \.kind, round: \.roundNo)
+    }
+
+    var executionOrder: [WorkoutSet] { executionSteps.map(\.set) }
+
+    /// Rest after a set. Mid-round in a superset: none, unless the plan gave a working set its own RestS (rest
+    /// between superset exercises). End of a round: the set's rest, or the default when the plan wrote 0 because
+    /// the row was mid-round before ramps were lined up.
+    func restAfter(_ set: WorkoutSet) -> Int { restsAfter()[set.uid] ?? set.restSeconds }
+
+    /// restAfter for every set at once (the Watch snapshot needs them all).
+    func restsAfter() -> [UUID: Int] {
+        var out: [UUID: Int] = [:]
+        for step in executionSteps {
+            let set = step.set
+            if !step.endsRound { out[set.uid] = set.kind == .working ? (set.restS ?? 0) : 0; continue }
+            let inGroup = set.workoutExercise?.block.map { $0.kindRaw != BlockType.single.rawValue } ?? false
+            out[set.uid] = inGroup && set.restS == 0 ? set.defaultRestSeconds : set.restSeconds
+        }
+        return out
     }
 
     var nextSet: WorkoutSet? { executionOrder.first { $0.status == .planned } }
@@ -31,9 +50,9 @@ extension WorkoutSet {
     }
 
     /// RestS from the plan; blank uses the exercise's default, else 90 s working, 60 s otherwise; 0 means none.
-    var restSeconds: Int {
-        restS ?? workoutExercise?.exercise?.defaultRestS ?? (kind == .working ? 90 : 60)
-    }
+    var restSeconds: Int { restS ?? defaultRestSeconds }
+
+    var defaultRestSeconds: Int { workoutExercise?.exercise?.defaultRestS ?? (kind == .working ? 90 : 60) }
 }
 
 extension WorkoutExercise {
@@ -77,7 +96,7 @@ enum Session {
         set.startedAt = [workout.restEndsAt, previous].compactMap { $0 }.max() ?? workout.startedAt
         set.loggedAt = .now
         set.statusRaw = SetStatus.completed.rawValue
-        startRest(seconds: workout.nextSet == nil ? 0 : set.restSeconds, workout)
+        startRest(seconds: workout.nextSet == nil ? 0 : workout.restAfter(set), workout)
         save(context)
         LiveWorkout.update(workout)
     }
