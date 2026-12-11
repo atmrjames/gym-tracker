@@ -95,6 +95,10 @@ struct HeartRateChart: View {
         let avg = bpm.reduce(0, +) / Double(bpm.count)
         let current = selected.flatMap { t in points.min { abs($0.date.timeIntervalSince(t)) < abs($1.date.timeIntervalSince(t)) } }
         let span = selected.flatMap { t in spans.first { $0.start <= t && t <= $0.end } }
+        // The set logged nearest the finger, within a minute and a half.
+        let mark = selected.flatMap { t in
+            span?.marks.filter { abs($0.time.timeIntervalSince(t)) < 90 }.min { abs($0.time.timeIntervalSince(t)) < abs($1.time.timeIntervalSince(t)) }
+        }
 
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .firstTextBaseline) {
@@ -102,7 +106,8 @@ struct HeartRateChart: View {
                     VStack(alignment: .leading, spacing: 0) {
                         Text("\(Int(current.bpm.rounded())) bpm").font(.title3.bold().monospacedDigit())
                             .foregroundStyle(HeartZones.colour(zones.zone(for: current.bpm)))
-                        Text((span?.name ?? "Between exercises") + " · " + current.date.formatted(date: .omitted, time: .shortened))
+                        Text((span?.name ?? "Between exercises") + (mark.map { " · " + $0.label } ?? "") + " · "
+                             + current.date.formatted(date: .omitted, time: .shortened))
                             .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                     }
                 } else {
@@ -125,6 +130,15 @@ struct HeartRateChart: View {
                             .foregroundStyle(HeartZones.colour(seg.zone))
                             .lineStyle(StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round))
                             .interpolationMethod(.catmullRom)
+                    }
+                }
+                // Each set where it was logged, along the foot of the chart: ramps hollow, working sets filled.
+                ForEach(spans) { s in
+                    ForEach(s.marks) { m in
+                        PointMark(x: .value("Logged", m.time), y: .value("bpm", lo + 3))
+                            .symbol(m.ramp ? .circle : .circle)
+                            .symbolSize(m.ramp ? 18 : 30)
+                            .foregroundStyle(s.colour.opacity(m.ramp ? 0.55 : 1))
                     }
                 }
                 if let current {

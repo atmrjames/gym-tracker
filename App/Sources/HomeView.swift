@@ -16,6 +16,7 @@ struct HomeView: View {
     @Query(filter: #Predicate<Workout> { $0.statusRaw == "active" }) private var inProgress: [Workout]
 
     @State private var added: UUID?
+    @State private var showingSettings = false
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -42,10 +43,27 @@ struct HomeView: View {
                 }
                 HistorySections()
             }
-            .navigationTitle("Gym")
+            // The app's icon by the title, Settings beside the + menu (James, 12 Dec).
+            .navigationTitle("")
+            .navigationBarTitleDisplayMode(.inline)
+            .sheet(isPresented: $showingSettings) { DataView() }
             .task { await activity.refresh(context.container) }
             .refreshable { await activity.loadHealth() }
             .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    HStack(spacing: 10) {
+                        Image("AppIconImage").resizable().frame(width: 34, height: 34)
+                            .clipShape(.rect(cornerRadius: 8))
+                        Text("Gym").font(.title.bold())
+                    }
+                    .fixedSize()
+                    .accessibilityElement(children: .combine)
+                }
+                .sharedBackgroundVisibility(.hidden)
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Settings", systemImage: "gearshape") { showingSettings = true }
+                }
+                ToolbarItem(placement: .topBarTrailing) {
                 Menu {
                     Button("Paste plan", systemImage: "doc.on.clipboard") {
                         if let text = UIPasteboard.general.string { router.pendingPlan = PendingPlan(text: text) }
@@ -60,6 +78,7 @@ struct HomeView: View {
                     }
                     Button("Start empty workout", systemImage: "play", action: startEmpty)
                 } label: { Image(systemName: "plus") }
+                }
             }
             .fileImporter(isPresented: $pickingFile, allowedContentTypes: [.commaSeparatedText, .plainText, .text]) { result in
                 if case .success(let url) = result { router.open(url) }
@@ -130,11 +149,7 @@ struct StartSection: View {
                         .font(.title2.bold())
                         .frame(width: 52, height: 52)
                         .background(.white.opacity(0.22), in: .circle)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(live == nil ? "Start workout" : "Resume workout").font(.title3.bold())
-                        Text(live?.title ?? "Plan from clipboard, or empty")
-                            .font(.subheadline).opacity(0.85).lineLimit(1).minimumScaleFactor(0.8)
-                    }
+                    Text(live == nil ? "Start workout" : "Resume workout").font(.title3.bold())
                     Spacer(minLength: 0)
                 }
                 .padding(.vertical, 6)
@@ -172,7 +187,6 @@ struct CycleSection: View {
                             Image(systemName: "flame.fill").foregroundStyle(.orange).symbolEffect(.bounce, value: status.streak)
                             Text("\(status.streak)").font(.title.bold().monospacedDigit()).contentTransition(.numericText())
                         }
-                        Text("day streak · best \(status.longest)").font(.caption).foregroundStyle(.secondary)
                     }
                 }
                 lastFourDays(status)
@@ -305,7 +319,7 @@ struct WorkoutRow: View {
                           plannedFor: workout.plannedFor, detail: minutes.map { "\(Int($0.rounded())) min" } ?? "",
                           effort: workout.sessionRPE ?? health?.effort,
                           avgHR: workout.avgHeartRate ?? info?.avgHR ?? health?.avgHR, calories: calories,
-                          temperatureC: workout.temperatureC ?? health?.temperatureC, weatherSymbol: workout.weatherSymbol)
+                          temperatureC: workout.temperatureC ?? health?.temperatureC, weatherSymbol: workout.weatherSymbol, pr: info?.pr ?? false)
     }
 }
 

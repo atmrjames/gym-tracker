@@ -117,7 +117,7 @@ enum HealthWorkout {
     @discardableResult
     static func backfill(_ context: ModelContext, full: Bool = false) async -> BackfillReport? {
         guard UserDefaults.standard.bool(forKey: askedKey) else { return nil }
-        let lastKey = "health.backfill.v6"   // v6: heart rate, calories and FitBod end times, so one full pass
+        let lastKey = "health.backfill.v7"   // v7: heart rate (also from sets), calories, FitBod end times: one full pass
         let last = full ? nil : UserDefaults.standard.object(forKey: lastKey) as? Date
         if let last, last > .now.addingTimeInterval(-20 * 3600) { return nil }
         _ = await authorise()   // asks once more for Apple's estimated effort, added in this version
@@ -160,6 +160,15 @@ enum HealthWorkout {
             if w.avgHeartRate == nil, let hk {
                 (w.avgHeartRate, w.maxHeartRate) = heartRate(of: hk)
                 if w.avgHeartRate != nil { report.heartRate += 1 }
+            }
+            if w.avgHeartRate == nil {
+                // No Health workout, but the sets have the Watch's readings: their average.
+                let hrs = w.executionOrder.compactMap(\.avgHR)
+                if !hrs.isEmpty {
+                    w.avgHeartRate = (hrs.reduce(0, +) / Double(hrs.count)).rounded()
+                    w.maxHeartRate = w.executionOrder.compactMap(\.maxHR).max()
+                    report.heartRate += 1
+                }
             }
             if w.endedAt == nil, let hk, hk.endDate > start, (180...3 * 3600).contains(hk.duration) {
                 // FitBod's export has no end time: Health's copy of the session does (James, 11 Dec: gym rows had
@@ -264,6 +273,11 @@ enum HealthWorkout {
         let readings = await heartRates(from: start, to: end)
         let results = HeartRate.perSet(readings, windows: windows)
         for s in sets { if let r = results[s.uid] { s.avgHR = r.avg; s.maxHR = r.max } }
+        // The whole workout's too, so the recent list shows it straight away (James, 12 Dec).
+        if w.avgHeartRate == nil, !readings.isEmpty {
+            w.avgHeartRate = (readings.map(\.bpm).reduce(0, +) / Double(readings.count)).rounded()
+            w.maxHeartRate = readings.map(\.bpm).max()
+        }
     }
 
     /// Health's average and peak heart rate for a workout, in bpm.

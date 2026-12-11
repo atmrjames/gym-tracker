@@ -25,6 +25,8 @@ final class ActivityLog {
     private(set) var lightDays: Set<Date> = []
     /// Each non-gym active day's main activity type, for the calendar's colours.
     private(set) var dayStyles: [Date: ActivityStyle] = [:]
+    /// Each light day's main light workout type, for the calendar's ring colours.
+    private(set) var lightStyles: [Date: ActivityStyle] = [:]
     /// Exercise use counts and last dates for the library, built with the gym days.
     private(set) var usage: [PersistentIdentifier: ExerciseUsage] = [:]
     /// What each finished workout's row shows, so scrolling History doesn't walk every set as rows appear.
@@ -42,14 +44,15 @@ final class ActivityLog {
         marks = ActivityCalendar.marks(all)
         lightDays = Set(all.filter { !$0.counts }.map { Calendar.current.startOfDay(for: $0.date) })
         dayStyles = Self.styles(all)
+        lightStyles = Self.styles(all, counting: false)
         GymActions.syncWidget()
         Self.saveCache(Cache(gym: gym, health: health))
     }
 
     /// The longest counting non-gym activity of each day.
-    private static func styles(_ all: [Activity]) -> [Date: ActivityStyle] {
+    private static func styles(_ all: [Activity], counting: Bool = true) -> [Date: ActivityStyle] {
         var best: [Date: Activity] = [:]
-        for a in all where a.counts && a.kind != .gym {
+        for a in all where a.counts == counting && a.kind != .gym {
             let day = Calendar.current.startOfDay(for: a.date)
             if a.minutes > (best[day]?.minutes ?? -1) { best[day] = a }
         }
@@ -85,6 +88,7 @@ final class ActivityLog {
             marks = ActivityCalendar.marks(gym + health)
             lightDays = Set((gym + health).filter { !$0.counts }.map { Calendar.current.startOfDay(for: $0.date) })
             dayStyles = Self.styles(gym + health)
+            lightStyles = Self.styles(gym + health, counting: false)
         }
         ready = true
     }
@@ -156,6 +160,8 @@ struct WorkoutRowInfo: Sendable {
     var minutes: Double?
     /// Mean of the sets' heart rates, for workouts without Health's whole-workout average.
     var avgHR: Double?
+    /// A working set heavier than any before it for that exercise (James, 12 Dec: a trophy in the list).
+    var pr = false
 }
 
 struct ExerciseUsage: Sendable {
@@ -214,6 +220,28 @@ enum ActivityBuilder {
             if let d = w.startedAt, d > (u.last ?? .distantPast) { u.last = d }
             usage[id] = u
         }
+        // Personal records: walk each exercise's working sets in date order; a weight above every earlier one is
+        // a PR for that workout (not the first time an exercise is done).
+        var prs = Set<PersistentIdentifier>()
+        var byExercise: [String: [(date: Date, weight: Double, workout: PersistentIdentifier)]] = [:]
+        for s in sets where s.kindRaw == SetType.working.rawValue {
+            guard let kg = s.weightKg, kg > 0, let e = s.workoutExercise, let w = e.block?.workout, let date = w.startedAt else { continue }
+            byExercise[e.exerciseName.lowercased(), default: []].append((date, kg, w.persistentModelID))
+        }
+        for (_, list) in byExercise {
+            var best: Double?
+            var day: Date?
+            var dayBest = 0.0
+            // Sets of one workout compare against what came before that workout, not each other.
+            for entry in list.sorted(by: { $0.date < $1.date }) {
+                if entry.date != day {
+                    if day != nil { best = max(best ?? 0, dayBest) }
+                    day = entry.date; dayBest = 0
+                }
+                dayBest = max(dayBest, entry.weight)
+                if let best, entry.weight > best { prs.insert(entry.workout) }
+            }
+        }
         // Blocks, exercises and sets are all loaded above, so titles cost no more trips to the database.
         var rows: [PersistentIdentifier: WorkoutRowInfo] = [:]
         for w in workouts {
@@ -222,7 +250,7 @@ enum ActivityBuilder {
             rows[w.persistentModelID] = WorkoutRowInfo(
                 title: w.title, sets: d?.count ?? 0, kind: Activity.kind(exercises: Set((d?.names ?? []).map { $0.lowercased() })),
                 minutes: minutes.flatMap { $0 > 0 && $0 < 600 ? $0 : nil },
-                avgHR: d.flatMap { $0.hrSets > 0 ? $0.hr / Double($0.hrSets) : nil })
+                avgHR: d.flatMap { $0.hrSets > 0 ? $0.hr / Double($0.hrSets) : nil }, pr: prs.contains(w.persistentModelID))
         }
         return Built(days: days, usage: usage, rows: rows)
     }

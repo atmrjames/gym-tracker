@@ -66,12 +66,8 @@ struct RootView: View {
     @Environment(\.scenePhase) private var phase
 
     var body: some View {
-        TabView {
-            Tab("Home", systemImage: "house") { HomeView() }
-            Tab("Exercises", systemImage: "dumbbell") { LibraryView() }
-            Tab("Data", systemImage: "externaldrive") { DataView() }
-        }
-        .tabBarMinimizeBehavior(.onScrollDown)
+        // One screen (James, 12 Dec): Home, with Settings (and the exercise library in it) opened from its header.
+        HomeView()
         .environment(router)
         .task {
             _ = try? GymStore(context).seedGym()

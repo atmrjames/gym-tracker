@@ -16,7 +16,8 @@ struct HistorySections: View {
 
     var body: some View {
         Section {
-            MonthCalendar(month: $month, selected: $selectedDay, marks: activity.marks, light: activity.lightDays, styles: activity.dayStyles)
+            MonthCalendar(month: $month, selected: $selectedDay, marks: activity.marks, light: activity.lightDays, styles: activity.dayStyles,
+                          lightStyles: activity.lightStyles)
         } header: {
             Text("History")
         }
@@ -56,7 +57,7 @@ struct HistorySections: View {
                     Button("Show recent workouts") { selectedDay = nil; month = Self.thisMonth }.font(.footnote)
                 }
                 if !exporter.problems.isEmpty {
-                    Label("An export didn't go through. See the Data tab.", systemImage: "exclamationmark.triangle")
+                    Label("An export didn't go through. See Settings.", systemImage: "exclamationmark.triangle")
                         .foregroundStyle(.orange)
                 } else if let last = exporter.lastExport, total > 0 {
                     Text("\(total) workouts · exported \(last.formatted(.relative(presentation: .named))).")
@@ -175,7 +176,7 @@ private struct WorkoutListRows: View {
     var body: some View {
         let items = self.items
         if items.isEmpty {
-            Text(ActivityLog.shared.rows.isEmpty ? "Import your FitBod history from the Data tab." : "Nothing in these days.")
+            Text(ActivityLog.shared.rows.isEmpty ? "Import your FitBod history in Settings." : "Nothing in these days.")
                 .foregroundStyle(.secondary)
         }
         ForEach(items) { item in
@@ -232,14 +233,19 @@ struct ActivityRowLayout: View {
     var calories: Double? = nil
     let temperatureC: Double?
     let weatherSymbol: String?
+    var pr = false
 
     var body: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 10) {
             ActivityBadge(style: style)
             VStack(alignment: .leading, spacing: 3) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Text(style.tag.uppercased()).font(.caption2.weight(.heavy)).foregroundStyle(style.colour).fixedSize()
                     Text(title).font(.body.weight(.semibold)).lineLimit(1)
+                    if pr {
+                        Image(systemName: "trophy.fill").font(.caption).foregroundStyle(.yellow)
+                            .accessibilityLabel("Personal record")
+                    }
                 }
                 HStack(spacing: 6) {
                     if let date {
@@ -258,7 +264,7 @@ struct ActivityRowLayout: View {
                 }
                 .font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
-            Spacer(minLength: 4)
+            Spacer(minLength: 0)
             VStack(alignment: .trailing, spacing: 4) {
                 if let e = effort {
                     let n = Int(e.rounded())
@@ -287,7 +293,7 @@ struct ActivityRowLayout: View {
                     .accessibilityLabel("\(Int(kcal.rounded())) active calories")
                 }
             }
-            .frame(width: 50, alignment: .trailing)
+            .frame(width: 42, alignment: .trailing)
         }
         .padding(.vertical, 2)
     }
@@ -352,6 +358,8 @@ struct MonthCalendar: View {
     var light: Set<Date> = []
     /// A non-gym active day's type, so a run day is orange as runs are everywhere else.
     var styles: [Date: ActivityStyle] = [:]
+    /// A light workout's type: its ring in that colour (James, 12 Dec: a walk's ring is yellow, golf's mint).
+    var lightStyles: [Date: ActivityStyle] = [:]
     private let cal = Calendar.current
 
     var body: some View {
@@ -372,16 +380,38 @@ struct MonthCalendar: View {
                     if let day = cells[i] { dayCell(day) } else { Color.clear.frame(height: 32) }
                 }
             }
-            HStack(spacing: 12) {
-                // The types this month actually has, gym first.
-                let shown = cells.compactMap { $0 }.compactMap { marks[$0] == .other ? styles[$0] ?? .other : nil }
-                let kinds = [ActivityStyle.gym] + Array(Set(shown)).sorted { $0.tag < $1.tag }
-                ForEach(kinds, id: \.self) { st in legend(Circle().fill(st.colour), st.tag) }
-                legend(Circle().stroke(Color.primary, lineWidth: 1.5), "Light")
-            }
-            .font(.caption2).foregroundStyle(.secondary)
+            legendRow
         }
         .padding(.vertical, 4)
+        .contentShape(.rect)
+        // Swipe sideways for the next or previous month (James, 12 Dec).
+        .gesture(DragGesture(minimumDistance: 24).onEnded { g in
+            guard abs(g.translation.width) > abs(g.translation.height) * 1.5, abs(g.translation.width) > 50 else { return }
+            withAnimation(.snappy) { shift(g.translation.width < 0 ? 1 : -1) }
+        })
+        .sensoryFeedback(.selection, trigger: month)
+    }
+
+    /// The types this month has: filled for active days (gym first), rings for light ones.
+    private var legendRow: some View {
+        let days = cells.compactMap { $0 }
+        let active = Array(Set(days.compactMap { marks[$0] == .other ? styles[$0] ?? .other : nil })).sorted { $0.tag < $1.tag }
+        let lights = Array(Set(days.compactMap { light.contains($0) ? lightStyles[$0] : nil })).sorted { $0.tag < $1.tag }
+        return ViewThatFits {
+            HStack(spacing: 10) { legendItems(active: active, lights: lights) }
+            VStack(spacing: 4) {
+                HStack(spacing: 10) { legend(Circle().fill(ActivityStyle.gym.colour), "Gym"); ForEach(active, id: \.self) { legend(Circle().fill($0.colour), $0.tag) } }
+                HStack(spacing: 10) { ForEach(lights, id: \.self) { legend(Circle().stroke($0.colour, lineWidth: 1.5), $0.tag + " (light)") } }
+            }
+        }
+        .font(.caption2).foregroundStyle(.secondary)
+    }
+
+    @ViewBuilder
+    private func legendItems(active: [ActivityStyle], lights: [ActivityStyle]) -> some View {
+        legend(Circle().fill(ActivityStyle.gym.colour), "Gym")
+        ForEach(active, id: \.self) { legend(Circle().fill($0.colour), $0.tag) }
+        ForEach(lights, id: \.self) { legend(Circle().stroke($0.colour, lineWidth: 1.5), $0.tag + " (light)") }
     }
 
     private func dayCell(_ day: Date) -> some View {
@@ -398,14 +428,14 @@ struct MonthCalendar: View {
                     switch mark {
                     case .gym: Circle().fill(ActivityStyle.gym.colour)
                     case .other: Circle().fill((styles[day] ?? .other).colour)
-                    case .notCounted: Circle().stroke(Color.primary, lineWidth: 1.5)
+                    case .notCounted: Circle().stroke(lightStyles[day]?.colour ?? Color.primary, lineWidth: 2)
                     case nil: EmptyView()
                     }
                 }
                 .overlay {
                     // An active day that also had a light workout: a ring outside the filled circle.
                     if light.contains(day), mark == .gym || mark == .other {
-                        Circle().stroke(Color.primary, lineWidth: 1.5).padding(-3)
+                        Circle().stroke(lightStyles[day]?.colour ?? Color.primary, lineWidth: 2).padding(-3)
                     }
                 }
                 // Selection: a soft rounded square behind the day, so it never reads as the light-workout ring.
@@ -541,24 +571,45 @@ struct WorkoutDetailView: View {
 /// When each block of a finished workout ran: from its first set's start (or the previous block's last logged set,
 /// or the workout's start) to its last logged set. Blocks with nothing logged, such as FitBod imports, get none.
 enum BlockTimes {
+    struct Mark: Identifiable {
+        var id: UUID
+        var time: Date
+        var ramp: Bool
+        /// "Ramp 1", "Set 2"
+        var label: String
+    }
+
     struct Span: Identifiable {
         var id: PersistentIdentifier
         var name: String
         var start: Date
         var end: Date
         var colour: Color
+        /// When each set was logged (James, 12 Dec: show ramps and sets on the heart-rate timeline).
+        var marks: [Mark] = []
     }
 
+    /// Ramps count as part of their exercise: a block runs from its first set's start (a ramp logged without a
+    /// start time begins where the previous block ended) to its last logged set.
     @MainActor static func spans(_ blocks: [WorkoutBlock], start: Date?) -> [Span] {
         var out: [Span] = []
         var previousEnd = start
         for b in blocks {
-            let sets = b.orderedExercises.flatMap(\.orderedSets).filter { $0.statusRaw == SetStatus.completed.rawValue }
-            guard let end = sets.compactMap(\.loggedAt).max() else { continue }
-            if let from = sets.compactMap(\.startedAt).min() ?? previousEnd, end > from {
-                let entries = b.orderedExercises
+            let entries = b.orderedExercises
+            let sets = entries.flatMap(\.orderedSets).filter { $0.statusRaw == SetStatus.completed.rawValue && $0.loggedAt != nil }
+                .sorted { $0.loggedAt! < $1.loggedAt! }
+            guard let first = sets.first, let end = sets.last?.loggedAt else { continue }
+            let from = first.startedAt ?? previousEnd ?? first.loggedAt!
+            if end > from {
+                var ramps = 0, working = 0
+                let marks = sets.map { s -> Mark in
+                    let ramp = s.kindRaw == SetType.ramp.rawValue || s.kindRaw == SetType.warmup.rawValue
+                    if ramp { ramps += 1 } else { working += 1 }
+                    let who = entries.count > 1 ? (s.workoutExercise?.exerciseName ?? "") + " · " : ""
+                    return Mark(id: s.uid, time: s.loggedAt!, ramp: ramp, label: who + (ramp ? "Ramp \(ramps)" : "Set \(working)"))
+                }
                 out.append(Span(id: b.persistentModelID, name: entries.map(\.exerciseName).joined(separator: " + "),
-                                start: from, end: end, colour: entries.first?.exercise?.colour ?? .secondary))
+                                start: from, end: end, colour: entries.first?.exercise?.colour ?? .secondary, marks: marks))
             }
             previousEnd = end
         }

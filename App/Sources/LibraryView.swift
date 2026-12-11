@@ -49,7 +49,8 @@ struct LibraryView: View {
     }
 
     var body: some View {
-        NavigationStack {
+        // Pushed from Settings (James, 12 Dec: no tab bar), inside its navigation stack.
+        Group {
             List {
                 if filtered {
                     // Plain to see and one tap away (James, 11 Dec): the toolbar icon alone was easy to miss.
@@ -112,8 +113,6 @@ struct LibraryView: View {
             // A muscle already sits in one type (upper, lower, core), so the two filters replace each other.
             .onChange(of: muscle) { _, m in if m != nil { region = nil } }
             .onChange(of: region) { _, r in if r != nil { muscle = nil } }
-            .navigationDestination(for: Exercise.self) { ExerciseDetailView(exercise: $0) }
-            .navigationDestination(for: Workout.self) { WorkoutDetailView(workout: $0) }
         }
     }
 }

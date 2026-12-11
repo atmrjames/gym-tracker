@@ -4,9 +4,11 @@ import UniformTypeIdentifiers
 import GymCore
 import GymStore
 
+/// Settings (was the Data tab; James, 12 Dec): opened from Home. The exercise library and the gym's equipment
+/// are pages from here.
 struct DataView: View {
     @Environment(\.modelContext) private var context
-    @Query(sort: \GymEquipment.name) private var equipment: [GymEquipment]
+    @Environment(\.dismiss) private var dismiss
     @State private var model = ImportModel()
     @State private var picking: Picking = .fitbod
     @State private var showPicker = false
@@ -26,6 +28,10 @@ struct DataView: View {
     var body: some View {
         NavigationStack {
             List {
+                Section {
+                    NavigationLink { LibraryView() } label: { Label("Exercises", systemImage: "dumbbell.fill") }
+                    NavigationLink { EquipmentListView() } label: { Label("Gym equipment", systemImage: "square.stack.3d.up.fill") }
+                }
                 Section {
                     LabeledContent("Workouts", value: "\(counts.workouts)")
                     LabeledContent("Sets", value: "\(counts.sets)")
@@ -79,21 +85,9 @@ struct DataView: View {
                 } footer: {
                     Text("The exact name of a shortcut in the Shortcuts app. It runs when you start or end a workout on the iPhone, then Shortcuts comes back here. The app's own actions (Start workout, End workout, Get cycle status, Get last workout summary, Import plan) are in Shortcuts under Gym.")
                 }
-                Section("Gym equipment") {
-                    ForEach(equipment) { item in
-                        NavigationLink(value: item) {
-                            HStack(spacing: 12) {
-                                EquipmentBadge(item: item)
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(item.name)
-                                    Text(item.kindLabel + " · " + loads(item)).font(.caption).foregroundStyle(.secondary)
-                                }
-                            }
-                        }
-                    }
-                }
             }
-            .navigationTitle("Data")
+            .navigationTitle("Settings")
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
             .navigationDestination(for: GymEquipment.self) { EquipmentDetailView(item: $0) }
             .navigationDestination(for: Exercise.self) { ExerciseDetailView(exercise: $0) }
             .navigationDestination(for: Workout.self) { WorkoutDetailView(workout: $0) }
@@ -143,12 +137,6 @@ struct DataView: View {
         }
     }
 
-    private func loads(_ item: GymEquipment) -> String {
-        let exercises = (item.exercises ?? []).count
-        let kg = item.availableKg
-        let range = kg.isEmpty ? "" : "\(Fmt.kg(kg.first!)) to \(Fmt.kg(kg.last!))\(item.perSide ? " each" : "") · "
-        return range + "\(exercises) exercises"
-    }
 
     private func refreshCounts() {
         counts = ((try? context.fetchCount(FetchDescriptor<Workout>())) ?? 0,
@@ -225,5 +213,32 @@ struct EquipmentDetailView: View {
         }
         .navigationTitle(item.name)
         .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+/// The gym's equipment, each opening its page.
+struct EquipmentListView: View {
+    @Query(sort: \GymEquipment.name) private var equipment: [GymEquipment]
+
+    var body: some View {
+        List(equipment) { item in
+            NavigationLink(value: item) {
+                HStack(spacing: 12) {
+                    EquipmentBadge(item: item)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(item.name)
+                        Text(item.kindLabel + " · " + Self.loads(item)).font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+            }
+        }
+        .navigationTitle("Gym equipment")
+    }
+
+    static func loads(_ item: GymEquipment) -> String {
+        let exercises = (item.exercises ?? []).count
+        let kg = item.availableKg
+        let range = kg.isEmpty ? "" : "\(Fmt.kg(kg.first!)) to \(Fmt.kg(kg.last!))\(item.perSide ? " each" : "") · "
+        return range + "\(exercises) exercise\(exercises == 1 ? "" : "s")"
     }
 }

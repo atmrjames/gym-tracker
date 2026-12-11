@@ -29,7 +29,7 @@ final class AppRouter {
             let text = try ImportModel.read(url)
             let kind = CSVKind.detect(text)
             if kind == .plan { pendingPlan = PendingPlan(text: text) }
-            else { notice = "That file is \(kind.fileDescription). Import FitBod history and the exercise library from the Data tab." }
+            else { notice = "That file is \(kind.fileDescription). Import FitBod history and the exercise library in Settings." }
         } catch {
             notice = "Couldn't read that file: \(error.localizedDescription)"
         }
