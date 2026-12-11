@@ -22,9 +22,9 @@ struct HistorySections: View {
                 let others = activity.health.filter { Calendar.current.isDate($0.date, inSameDayAs: day) }
                 VStack(alignment: .leading) {
                     ForEach(others.indices, id: \.self) { i in
-                        Text(others[i].name + " · \(Int(others[i].minutes.rounded())) min"
-                             + (others[i].km > 0 ? " · " + String(format: "%.1f km", others[i].km) : "")
-                             + (others[i].counts ? "" : " (light workout)"))
+                        Text(([others[i].name, "\(Int(others[i].minutes.rounded())) min"]
+                              + (others[i].km > 0 ? [String(format: "%.1f km", others[i].km)] : []) + others[i].details)
+                                .joined(separator: " · ") + (others[i].counts ? "" : " (light workout)"))
                     }
                 }
             }

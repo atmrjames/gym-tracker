@@ -137,16 +137,11 @@ enum HealthWorkout {
                 if e.estimated { report.estimated += 1 } else { report.rated += 1 }
             }
             if w.temperatureC == nil {
-                if let t = hk.metadata?[HKMetadataKeyWeatherTemperature] as? HKQuantity {
-                    w.temperatureC = t.doubleValue(for: .degreeCelsius())
-                    if let h = (hk.metadata?[HKMetadataKeyWeatherHumidity] as? HKQuantity)?.doubleValue(for: .percent()) {
-                        w.humidity = h > 1 ? h / 100 : h   // stored as 0-1; some apps write 0-100
-                    }
-                    if let raw = hk.metadata?[HKMetadataKeyWeatherCondition] as? NSNumber,
-                       let c = HKWeatherCondition(rawValue: raw.intValue), let d = WeatherNames.of(c) {
-                        w.weatherCondition = d.name
-                        w.weatherSymbol = d.symbol
-                    }
+                if let weather = HealthWeather(hk) {
+                    w.temperatureC = weather.temperatureC
+                    w.humidity = weather.humidity
+                    w.weatherCondition = weather.condition
+                    w.weatherSymbol = weather.symbol
                     report.weather += 1
                 } else {
                     report.weatherMissing += 1
@@ -177,7 +172,7 @@ enum HealthWorkout {
     }
 
     /// The effort Fitness shows for a workout: the one rated, else Apple's estimate, else a rating saved during it.
-    private static func effort(for hk: HKWorkout) async -> (score: Double, estimated: Bool)? {
+    static func effort(for hk: HKWorkout) async -> (score: Double, estimated: Bool)? {
         let related = HKQuery.predicateForWorkoutEffortSamplesRelated(workout: hk, activity: nil)
         if let v = await latest(effort, related) { return (v, false) }
         if let v = await latest(estimatedEffort, related) { return (v, true) }

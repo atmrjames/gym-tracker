@@ -106,3 +106,23 @@ enum WeatherNames {
         }
     }
 }
+
+/// The weather a Health workout was saved with (the Watch saves it for outdoor ones, some apps for any).
+struct HealthWeather {
+    var temperatureC: Double
+    var humidity: Double?
+    var condition: String?
+    var symbol: String?
+
+    init?(_ hk: HKWorkout) {
+        guard let t = hk.metadata?[HKMetadataKeyWeatherTemperature] as? HKQuantity else { return nil }
+        temperatureC = t.doubleValue(for: .degreeCelsius())
+        humidity = (hk.metadata?[HKMetadataKeyWeatherHumidity] as? HKQuantity)
+            .map { $0.doubleValue(for: .percent()) }.map { $0 > 1 ? $0 / 100 : $0 }   // stored as 0-1; some apps write 0-100
+        if let raw = hk.metadata?[HKMetadataKeyWeatherCondition] as? NSNumber,
+           let c = HKWeatherCondition(rawValue: raw.intValue), let d = WeatherNames.of(c) {
+            condition = d.name
+            symbol = d.symbol
+        }
+    }
+}

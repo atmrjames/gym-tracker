@@ -81,12 +81,15 @@ import Testing
         #expect(md.contains("- Now: 1 of 3 active."))
         #expect(md.contains("Apple Health isn't connected"))
 
-        let run = Activity(date: w.startedAt!.addingTimeInterval(-86_400), kind: .run, name: "Running", minutes: 31.6, km: 5.12)
+        var run = Activity(date: w.startedAt!.addingTimeInterval(-86_400), kind: .run, name: "Running", minutes: 31.6, km: 5.12)
+        run.effort = 6
+        run.temperatureC = 22.4
+        run.humidity = 0.6
         let stroll = Activity(date: w.startedAt!.addingTimeInterval(-2 * 86_400), kind: .walk, name: "Walking", minutes: 40, km: 3)
         let withHealth = ContextPack.markdown(.init(exportedAt: w.endedAt!, equipment: [], library: library, workouts: [w], cardio: [run, stroll]))
         #expect(withHealth.contains("- Now: 2 of 3 active."))
         #expect(withHealth.contains("- Latest Apple Health workout: 2025-12-09T"))
-        #expect(withHealth.contains("Running, 32 min, 5.1 km\n"))
+        #expect(withHealth.contains("Running, 32 min, 5.1 km, effort 6 (Moderate), 22°C, 60% humidity\n"))
         #expect(withHealth.contains("Walking, 40 min, 3.0 km (light workout: doesn't count towards the cycle)"))
         #expect(!withHealth.contains("Apple Health isn't connected"))
     }

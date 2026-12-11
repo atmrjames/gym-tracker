@@ -82,8 +82,22 @@ final class ActivityLog {
         do {
             let workouts = try await descriptor.result(for: store)
             // The app's own workouts (and FitBod's copies of them in Health) are already gym days.
-            health = workouts.map(Activity.init(health:)).filter { $0.kind != .gym }
+            let list = workouts.filter { Activity(health: $0).kind != .gym }
+            health = list.map(Activity.init(health:))
             healthProblem = nil
+            // Then each one's effort (as Fitness shows it) and weather, which take a query each.
+            var enriched: [Activity] = []
+            for w in list {
+                var a = Activity(health: w)
+                if let e = await HealthWorkout.effort(for: w) { a.effort = e.score; a.effortEstimated = e.estimated }
+                if let weather = HealthWeather(w) {
+                    a.temperatureC = weather.temperatureC
+                    a.humidity = weather.humidity
+                    a.weatherCondition = weather.condition
+                }
+                enriched.append(a)
+            }
+            health = enriched
         } catch {
             healthProblem = "Couldn't read Apple Health: \(error.localizedDescription)"
         }
