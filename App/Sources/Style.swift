@@ -92,8 +92,11 @@ enum ExerciseClassCache {
 /// in one colour; the filled one ("cloud.sun.fill") has the multicolour look.
 struct WeatherIcon: View {
     let symbol: String?
+    @Environment(\.colorScheme) private var scheme
     var body: some View {
-        Image(systemName: Self.filled(symbol ?? "thermometer.medium")).symbolRenderingMode(.multicolor)
+        // Filled clouds are white in multicolour, so in light mode they vanish: use the outline there.
+        let name = symbol ?? "thermometer.medium"
+        Image(systemName: scheme == .dark ? Self.filled(name) : name).symbolRenderingMode(.multicolor)
     }
 
     @MainActor private static var names: [String: String] = [:]
