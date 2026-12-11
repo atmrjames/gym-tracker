@@ -34,15 +34,41 @@ final class ActivityLog {
         computedOn = .now
         status = CycleStatus.compute(all)
         marks = ActivityCalendar.marks(all)
-        GymActions.syncWidget()
         lightDays = Set(all.filter { !$0.counts }.map { Calendar.current.startOfDay(for: $0.date) })
+        GymActions.syncWidget()
+        Self.saveCache(Cache(gym: gym, health: health))
+    }
+
+    /// The last gym and Health days, kept on disk so the calendar and streak open as they were instead of filling
+    /// in over the first few seconds while the background build and Health catch up.
+    private struct Cache: Codable { var gym: [Activity]; var health: [Activity] }
+    private static var cacheURL: URL { URL.applicationSupportDirectory.appending(path: "activity-cache.json") }
+
+    private static func loadCache() -> Cache? {
+        guard let data = try? Data(contentsOf: cacheURL) else { return nil }
+        return try? JSONDecoder().decode(Cache.self, from: data)
+    }
+
+    private static func saveCache(_ cache: Cache) {
+        guard let data = try? JSONEncoder().encode(cache) else { return }
+        try? FileManager.default.createDirectory(at: .applicationSupportDirectory, withIntermediateDirectories: true)
+        try? data.write(to: cacheURL, options: .atomic)
     }
     /// What the context pack gets: nil when Health isn't connected.
     var cardio: [Activity]? { healthConnected ? health : nil }
 
     private let store = HKHealthStore()
 
-    private init() { healthConnected = UserDefaults.standard.bool(forKey: "health.connected") }
+    private init() {
+        healthConnected = UserDefaults.standard.bool(forKey: "health.connected")
+        if let cache = Self.loadCache() {
+            gym = cache.gym
+            health = healthConnected ? cache.health : []
+            status = CycleStatus.compute(gym + health)
+            marks = ActivityCalendar.marks(gym + health)
+            lightDays = Set((gym + health).filter { !$0.counts }.map { Calendar.current.startOfDay(for: $0.date) })
+        }
+    }
 
     /// Rebuilds the gym days off the main thread (840 workouts' sets take seconds to walk), only when the
     /// workouts have changed since the last build: tab switches used to rebuild every time.
