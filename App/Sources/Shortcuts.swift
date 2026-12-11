@@ -122,6 +122,7 @@ enum GymActions {
         let live = active(context)
         var s = WidgetSnapshot()
         s.active = status.active
+        s.days = status.recent + [status.today]
         s.restDue = status.restDue
         s.streak = status.streak
         s.summary = status.summary.prefix(1).uppercased() + status.summary.dropFirst()
@@ -200,12 +201,12 @@ struct LastWorkoutSummaryIntent: AppIntent {
 
 struct CycleStatusIntent: AppIntent {
     static let title: LocalizedStringResource = "Get cycle status"
-    static let description = IntentDescription("Where you are in the 3-on/1-off cycle, and your streak.")
+    static let description = IntentDescription("Your last four days against 3-on/1-off, whether today is a rest day, and your streak.")
 
     @MainActor
     func perform() async throws -> some IntentResult & ReturnsValue<String> & ProvidesDialog {
         let s = try await GymActions.cycle()
-        let text = s.summary.prefix(1).uppercased() + s.summary.dropFirst() + ". Streak \(s.streak) cycle\(s.streak == 1 ? "" : "s")."
+        let text = s.summary.prefix(1).uppercased() + s.summary.dropFirst() + ". \(s.streak)-day streak."
         return .result(value: text, dialog: "\(text)")
     }
 }

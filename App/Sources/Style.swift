@@ -46,7 +46,121 @@ extension ExerciseClass.Region {
     }
 }
 
+/// A colour for each muscle group (James, 11 Dec), used on exercise icons, filters and charts.
+extension MuscleGroup {
+    var colour: Color {
+        switch self {
+        case .chest: .red
+        case .back: .blue
+        case .lowerBack: .indigo
+        case .shoulders: .orange
+        case .arms: .yellow
+        case .core: .cyan
+        case .upperLegs: .green
+        case .lowerLegs: .mint
+        case .fullBody: .purple
+        case .cardio: .pink
+        case .mobility: .brown
+        }
+    }
+}
+
+/// How a workout or Health activity looks in lists: its type's symbol, colour and tag (James, 11 Dec).
+struct ActivityStyle {
+    var symbol: String
+    var colour: Color
+    var tag: String
+
+    init(kind: Activity.Kind, name: String) {
+        switch kind {
+        case .gym: self.init("figure.strengthtraining.traditional", .teal, "Gym")
+        case .run: self.init("figure.run", .orange, "Run")
+        case .walk: self.init(name == "Hiking" ? "figure.hiking" : "figure.walk", .yellow, name == "Hiking" ? "Hike" : "Walk")
+        case .swim: self.init("figure.pool.swim", .blue, "Swim")
+        case .football: self.init("figure.soccer", .green, name)
+        case .other:
+            switch name {
+            case "Golf": self.init("figure.golf", .mint, name)
+            case "Cycling": self.init("figure.outdoor.cycle", .green, "Ride")
+            case "Yoga": self.init("figure.yoga", .purple, name)
+            case "Tennis": self.init("figure.tennis", .green, name)
+            case "Boxing": self.init("figure.boxing", .red, name)
+            case "Rowing": self.init("figure.rower", .cyan, name)
+            case "Elliptical": self.init("figure.elliptical", .pink, name)
+            case "HIIT": self.init("figure.highintensity.intervaltraining", .pink, name)
+            default: self.init("figure.mixed.cardio", .purple, name == "Workout" ? "Other" : name)
+            }
+        }
+    }
+
+    private init(_ symbol: String, _ colour: Color, _ tag: String) { self.symbol = symbol; self.colour = colour; self.tag = tag }
+}
+
+/// The type's symbol in a tinted rounded square, as Fitness shows workouts.
+struct ActivityBadge: View {
+    let style: ActivityStyle
+    var size: CGFloat = 36
+    var body: some View {
+        Image(systemName: style.symbol)
+            .font(.system(size: size * 0.5, weight: .semibold))
+            .foregroundStyle(style.colour)
+            .frame(width: size, height: size)
+            .background(style.colour.opacity(0.18), in: .rect(cornerRadius: size * 0.28))
+            .accessibilityLabel(style.tag)
+    }
+}
+
+/// Equipment by kind: a symbol and colour each (James, 11 Dec).
+extension GymEquipment {
+    var symbol: String {
+        let n = name.lowercased()
+        if n.contains("elliptical") { return "figure.elliptical" }
+        if n.contains("bike") { return "figure.indoor.cycle" }
+        if n.contains("rowing") { return "figure.rower" }
+        if n.contains("boxing") { return "figure.boxing" }
+        if n.contains("kettlebell") { return "figure.strengthtraining.functional" }
+        if n.contains("dumbbell") { return "dumbbell.fill" }
+        if n.contains("tower") { return "figure.core.training" }
+        if n.contains("bench") { return "figure.strengthtraining.traditional" }
+        if n.contains("pulley") { return "arrow.up.and.down.circle.fill" }
+        if n.contains("leg") { return "figure.step.training" }
+        switch EquipmentKind(rawValue: kind) {
+        case .weightStack: return "square.stack.3d.up.fill"
+        case .freeWeights: return "dumbbell.fill"
+        case .station: return "figure.strengthtraining.traditional"
+        case .cardio: return "figure.mixed.cardio"
+        default: return "bag.fill"
+        }
+    }
+
+    var colour: Color {
+        switch EquipmentKind(rawValue: kind) {
+        case .weightStack: .orange
+        case .freeWeights: .teal
+        case .station: .indigo
+        case .cardio: .pink
+        default: .gray
+        }
+    }
+
+    var kindLabel: String {
+        switch EquipmentKind(rawValue: kind) {
+        case .weightStack: "Weight stack"
+        case .freeWeights: "Free weights"
+        case .station: "Station"
+        case .cardio: "Cardio"
+        default: "Accessory"
+        }
+    }
+}
+
 extension Exercise {
+    /// The colour group: cardio and mobility by class, else from the primary muscles.
+    var muscleGroup: MuscleGroup {
+        MuscleGroup(class: exerciseClass, primary: primaryMuscles.compactMap(Muscle.init(rawValue:)),
+                    secondary: secondaryMuscles.compactMap(Muscle.init(rawValue:)))
+    }
+
     /// Push/pull and upper/lower/core from the library's muscles (GymCore.ExerciseClass).
     /// Cached per exercise (the Exercises list asked for it several times per row on every redraw); worked out
     /// again if the name, measurement or muscles change.
@@ -76,11 +190,20 @@ struct ExerciseIcon: View {
 
     var body: some View {
         let c = exercise?.exerciseClass
-        Image(systemName: c?.symbol(name: name) ?? "dumbbell")
+        Image(systemName: Self.checked(c?.symbol(name: name) ?? "dumbbell.fill"))
             .font(size)
-            .foregroundStyle(c?.region.colour ?? .secondary)
+            .foregroundStyle(exercise?.muscleGroup.colour ?? .secondary)
             .frame(minWidth: 26)
-            .accessibilityLabel(c?.label ?? "Exercise")
+            .accessibilityLabel(exercise.map { $0.muscleGroup.label } ?? "Exercise")
+    }
+
+    /// A symbol this iOS doesn't have would draw nothing: fall back to the dumbbell.
+    @MainActor private static var known: [String: String] = [:]
+    @MainActor static func checked(_ name: String) -> String {
+        if let hit = known[name] { return hit }
+        let result = UIImage(systemName: name) != nil ? name : "dumbbell.fill"
+        known[name] = result
+        return result
     }
 }
 

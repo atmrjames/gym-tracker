@@ -14,6 +14,9 @@ public struct Activity: Equatable, Sendable, Codable {
     public var temperatureC: Double? = nil
     public var humidity: Double? = nil
     public var weatherCondition: String? = nil
+    /// Average and peak heart rate across the workout (Apple Health), in bpm.
+    public var avgHR: Double? = nil
+    public var maxHR: Double? = nil
 
     public init(date: Date, kind: Kind, name: String, minutes: Double = 0, km: Double = 0) {
         self.date = date; self.kind = kind; self.name = name; self.minutes = minutes; self.km = km
@@ -77,54 +80,56 @@ public extension Activity {
     }
 }
 
-/// The 3-on/1-off cycle (spec section 8): three active days, then a rest day, flexibly spaced. A cycle breaks
-/// (and the streak resets) when more than two extra rest days fall inside it.
+/// The 3-on/1-off rhythm as a rolling check (James, 11 Dec): any four days in a row should hold at least three
+/// active days. After three active days in a row the next day is a rest day; otherwise it's an active day.
+/// The streak counts days in a row whose last four days met that.
 public struct CycleStatus: Equatable, Sendable {
-    /// Active days so far in the current cycle, 0 to 3.
-    public var active: Int
-    /// Extra rest days used in the current cycle, 0 to 2.
-    public var restUsed: Int
-    /// Complete cycles in a row.
+    /// The three days before today, oldest first: active or not.
+    public var recent: [Bool]
+    /// Already active today.
+    public var today: Bool
+    /// Days in a row that met 3-on/1-off, up to today (or yesterday while today could still go either way).
     public var streak: Int
     public var longest: Int
 
-    public var restDue: Bool { active == 3 }
+    /// Active days among the three before today.
+    public var active: Int { recent.filter { $0 }.count }
+    /// Three days on in a row: today is the rest day.
+    public var restDue: Bool { active == 3 && !today }
+    /// Active days in the last four, today included.
+    public var lastFour: Int { active + (today ? 1 : 0) }
+
     public var summary: String {
-        restDue ? "3 of 3 active, rest day due" : "\(active) of 3 active" + (restUsed > 0 ? ", \(restUsed) of 2 spare rest days used" : "")
+        if restDue { return "3 days on, rest day today" }
+        if today { return "active today, \(lastFour) of the last 4 days" }
+        return "\(active) of the last 3 days active, active day today"
     }
 
-    public init(active: Int = 0, restUsed: Int = 0, streak: Int = 0, longest: Int = 0) {
-        self.active = active; self.restUsed = restUsed; self.streak = streak; self.longest = longest
+    public init(recent: [Bool] = [false, false, false], today: Bool = false, streak: Int = 0, longest: Int = 0) {
+        self.recent = recent; self.today = today; self.streak = streak; self.longest = longest
     }
 
-    /// Walks the days from the first active day to today. Today only counts if it's already active (the day
-    /// isn't over, so it isn't a rest day yet).
-    public static func compute(_ activities: [Activity], today: Date = .now, calendar: Calendar = .current) -> CycleStatus {
+    public static func compute(_ activities: [Activity], today now: Date = .now, calendar: Calendar = .current) -> CycleStatus {
         let days = Set(activities.filter(\.counts).map { calendar.startOfDay(for: $0.date) })
-        guard var day = days.min() else { return CycleStatus() }
-        let end = calendar.startOfDay(for: today)
-        var s = CycleStatus()
-        while day <= end {
-            if days.contains(day) {
-                if s.active == 3 {                     // no rest day taken: the cycle still counts, a new one starts
-                    s.close()
-                }
-                s.active += 1
-            } else if day < end {
-                if s.active == 3 { s.close() }         // the cycle's rest day
-                else if s.restUsed == 2 { s.streak = 0; s.active = 0; s.restUsed = 0 }   // a third extra rest day
-                else { s.restUsed += 1 }
+        let end = calendar.startOfDay(for: now)
+        func day(_ offset: Int, from d: Date) -> Date { calendar.date(byAdding: .day, value: offset, to: d)! }
+        var s = CycleStatus(recent: (1...3).reversed().map { days.contains(day(-$0, from: end)) }, today: days.contains(end))
+        guard var d = days.min() else { return s }
+        d = day(3, from: d)   // the first day with four days behind it that could meet the rule
+        var run = 0
+        while d <= end {
+            let met = (0...3).filter { days.contains(day(-$0, from: d)) }.count >= 3
+            if met {
+                run += 1
+                s.longest = max(s.longest, run)
+            } else if d < end {
+                run = 0
             }
-            day = calendar.date(byAdding: .day, value: 1, to: day)!
+            // Today unmet isn't a break yet: the day isn't over.
+            d = day(1, from: d)
         }
+        s.streak = run
         return s
-    }
-
-    private mutating func close() {
-        streak += 1
-        longest = max(longest, streak)
-        active = 0
-        restUsed = 0
     }
 }
 

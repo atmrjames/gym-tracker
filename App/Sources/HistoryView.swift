@@ -10,6 +10,7 @@ struct HistorySections: View {
     @State private var activity = ActivityLog.shared
     @State private var month = HistorySections.thisMonth
     @State private var selectedDay: Date?
+    @State private var recentDays = 14
     @State private var exporter = Exporter.shared
 
     var body: some View {
@@ -17,21 +18,16 @@ struct HistorySections: View {
             MonthCalendar(month: $month, selected: $selectedDay, marks: activity.marks, light: activity.lightDays)
         } header: {
             Text("History")
-        } footer: {
-            if let day = selectedDay {
-                let others = activity.health.filter { Calendar.current.isDate($0.date, inSameDayAs: day) }
-                VStack(alignment: .leading) {
-                    ForEach(others.indices, id: \.self) { i in
-                        Text(([others[i].name, "\(Int(others[i].minutes.rounded())) min"]
-                              + (others[i].km > 0 ? [String(format: "%.1f km", others[i].km)] : []) + others[i].details)
-                                .joined(separator: " · ") + (others[i].counts ? "" : " (light workout)"))
-                    }
-                }
-            }
         }
         let total = activity.rows.count
         Section {
-            WorkoutListRows(range: range, limit: selectedDay == nil && showingThisMonth ? 30 : nil, deleting: $deleting)
+            WorkoutListRows(range: range, health: activity.health, deleting: $deleting)
+            if selectedDay == nil && showingThisMonth {
+                // The last two weeks; more a fortnight at a time (James, 11 Dec).
+                Button { withAnimation { recentDays += 14 } } label: {
+                    Label("Show more", systemImage: "chevron.down").frame(maxWidth: .infinity)
+                }
+            }
         } header: {
             Text(selectedDay.map { $0.formatted(.dateTime.weekday(.wide).day().month()) }
                  ?? (showingThisMonth ? "Recent" : month.formatted(.dateTime.month(.wide).year())))
@@ -55,51 +51,150 @@ struct HistorySections: View {
     private var showingThisMonth: Bool { month == Self.thisMonth }
 
     /// The tapped day's workouts; else, when browsing an earlier month, that month's; else the latest (newest first).
-    private var range: DateInterval? {
+    private var range: DateInterval {
         let cal = Calendar.current
         if let day = selectedDay { return cal.dateInterval(of: .day, for: day) }
-        if showingThisMonth { return nil }
+        if showingThisMonth {
+            let end = cal.date(byAdding: .day, value: 1, to: cal.startOfDay(for: .now))!
+            return DateInterval(start: cal.date(byAdding: .day, value: -recentDays, to: end)!, end: end)
+        }
         return cal.dateInterval(of: .month, for: month)
     }
 }
 
 /// Fetches only the rows shown: a query of all 840-odd workouts made SwiftData fault them in on the main thread
-/// each time Home redrew, which was the stutter left after the first round of fixes.
+/// each time Home redrew, which was the stutter left after the first round of fixes. Health's runs, walks and
+/// swims for the same days sit in among them (James, 11 Dec).
 private struct WorkoutListRows: View {
     @Query private var workouts: [Workout]
+    let health: [Activity]
+    let range: DateInterval
     @Binding var deleting: Workout?
 
-    init(range: DateInterval?, limit: Int?, deleting: Binding<Workout?>) {
+    init(range: DateInterval, health: [Activity], deleting: Binding<Workout?>) {
         let done = WorkoutStatus.completed.rawValue
-        let predicate: Predicate<Workout>
-        if let range {
-            let start = range.start, end = range.end
-            predicate = #Predicate { $0.statusRaw == done && $0.startedAt != nil && $0.startedAt! >= start && $0.startedAt! < end }
-        } else {
-            predicate = #Predicate { $0.statusRaw == done }
-        }
-        var descriptor = FetchDescriptor(predicate: predicate, sortBy: [SortDescriptor(\Workout.startedAt, order: .reverse)])
-        descriptor.fetchLimit = limit
-        _workouts = Query(descriptor)
+        let start = range.start, end = range.end
+        let predicate = #Predicate<Workout> { $0.statusRaw == done && $0.startedAt != nil && $0.startedAt! >= start && $0.startedAt! < end }
+        _workouts = Query(FetchDescriptor(predicate: predicate, sortBy: [SortDescriptor(\Workout.startedAt, order: .reverse)]))
+        self.health = health
+        self.range = range
         _deleting = deleting
     }
 
+    private enum Item: Identifiable {
+        case workout(Workout)
+        case health(Int, Activity)
+        var id: String {
+            switch self {
+            case .workout(let w): "w\(w.uid)"
+            case .health(let i, let a): "h\(i)-\(a.date.timeIntervalSince1970)"
+            }
+        }
+        var date: Date {
+            switch self {
+            case .workout(let w): w.startedAt ?? .distantPast
+            case .health(_, let a): a.date
+            }
+        }
+    }
+
     var body: some View {
-        if workouts.isEmpty {
-            Text(ActivityLog.shared.rows.isEmpty ? "Import your FitBod history from the Data tab." : "No workouts.")
+        let others = health.enumerated().filter { range.contains($0.element.date) }.map { Item.health($0.offset, $0.element) }
+        let items = (workouts.map(Item.workout) + others).sorted { $0.date > $1.date }
+        if items.isEmpty {
+            Text(ActivityLog.shared.rows.isEmpty ? "Import your FitBod history from the Data tab." : "Nothing in these days.")
                 .foregroundStyle(.secondary)
         }
-        ForEach(workouts) { w in
-            NavigationLink(value: w) { WorkoutRow(workout: w) }
-                // Not .onDelete or a .destructive swipe button: both remove the row from the list at once
-                // and expect the data to go with it, so a confirmation first leaves the list a row short
-                // and UICollectionView crashes ("invalid number of items"). A plain red button just asks,
-                // from the row itself so the question appears next to what it deletes.
-                .swipeActions(allowsFullSwipe: false) {
-                    Button("Delete", systemImage: "trash") { deleting = w }.tint(.red)
-                }
-                .deleteConfirmation(Binding(get: { deleting === w ? w : nil }, set: { deleting = $0 }), fromList: true)
+        ForEach(items) { item in
+            switch item {
+            case .workout(let w):
+                NavigationLink(value: w) { WorkoutRow(workout: w) }
+                    // Not .onDelete or a .destructive swipe button: both remove the row from the list at once
+                    // and expect the data to go with it, so a confirmation first leaves the list a row short
+                    // and UICollectionView crashes ("invalid number of items"). A plain red button just asks,
+                    // from the row itself so the question appears next to what it deletes.
+                    .swipeActions(allowsFullSwipe: false) {
+                        Button("Delete", systemImage: "trash") { deleting = w }.tint(.red)
+                    }
+                    .deleteConfirmation(Binding(get: { deleting === w ? w : nil }, set: { deleting = $0 }), fromList: true)
+            case .health(_, let a):
+                HealthActivityRow(activity: a)
+            }
         }
+    }
+}
+
+/// A run, walk or swim from Apple Health: read only, so no detail page.
+struct HealthActivityRow: View {
+    let activity: Activity
+    var body: some View {
+        let style = ActivityStyle(kind: activity.kind, name: activity.name)
+        ActivityRowLayout(style: style, title: activity.name, date: activity.date,
+                          detail: ([activity.minutes > 0 ? "\(Int(activity.minutes.rounded())) min" : nil,
+                                    activity.km > 0 ? String(format: "%.1f km", activity.km) : nil].compactMap { $0 }
+                                   + (activity.counts ? [] : ["light"])).joined(separator: " · "),
+                          effort: activity.effort, effortEstimated: activity.effortEstimated, avgHR: activity.avgHR,
+                          temperatureC: activity.temperatureC, weatherSymbol: nil)
+    }
+}
+
+/// One row of the recent list: type badge, title and tag, then date, effort, average heart rate and weather.
+struct ActivityRowLayout: View {
+    let style: ActivityStyle
+    let title: String
+    let date: Date?
+    var plannedFor: String? = nil
+    var detail: String = ""
+    let effort: Double?
+    var effortEstimated = false
+    let avgHR: Double?
+    let temperatureC: Double?
+    let weatherSymbol: String?
+
+    var body: some View {
+        HStack(spacing: 12) {
+            ActivityBadge(style: style)
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(title).font(.body.weight(.semibold)).lineLimit(1)
+                    Text(style.tag.uppercased()).font(.caption2.weight(.bold)).foregroundStyle(style.colour)
+                        .padding(.horizontal, 5).padding(.vertical, 1)
+                        .background(style.colour.opacity(0.15), in: .capsule)
+                }
+                HStack(spacing: 8) {
+                    if let date {
+                        Text(date, format: .dateTime.weekday(.abbreviated).day().month())
+                    } else if let plannedFor {
+                        Text(plannedFor)
+                    }
+                    if !detail.isEmpty { Text(detail) }
+                    if let t = temperatureC {
+                        HStack(spacing: 2) {
+                            if let weatherSymbol { WeatherIcon(symbol: weatherSymbol) }
+                            Text("\(Int(t.rounded()))°")
+                        }
+                    }
+                }
+                .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            }
+            Spacer(minLength: 4)
+            VStack(alignment: .trailing, spacing: 3) {
+                if let e = effort {
+                    let n = Int(e.rounded())
+                    Text("\(n)").font(.subheadline.weight(.bold).monospacedDigit())
+                        .foregroundStyle(EffortScale.colour(n))
+                        .frame(minWidth: 24, minHeight: 22)
+                        .background(EffortScale.colour(n).opacity(effortEstimated ? 0.1 : 0.2), in: .rect(cornerRadius: 6))
+                        .accessibilityLabel("Effort \(n), \(EffortScale.label(n))")
+                }
+                if let hr = avgHR {
+                    Label("\(Int(hr.rounded()))", systemImage: "heart.fill").labelStyle(.titleAndIcon)
+                        .font(.caption.monospacedDigit()).foregroundStyle(.red)
+                        .accessibilityLabel("Average heart rate \(Int(hr.rounded()))")
+                }
+            }
+        }
+        .padding(.vertical, 2)
     }
 }
 
@@ -256,23 +351,17 @@ struct WorkoutDetailView: View {
         // A finished workout reads as a summary: no plan cues or "vs last" lines, a time for each card.
         let finished = workout.status == .completed
         let blocks = workout.orderedBlocks
-        let times = finished ? Self.durations(blocks, start: workout.startedAt) : [:]
+        let times = finished ? BlockTimes.durations(blocks, start: workout.startedAt) : [:]
         ForEach(Array(blocks.enumerated()), id: \.element.persistentModelID) { i, block in
             Section {
-                if block.kindRaw != BlockType.single.rawValue {
-                    HStack {
-                        Text("\(block.kindRaw.capitalized) · \(block.rounds) round\(block.rounds == 1 ? "" : "s")")
-                        Spacer()
-                        if let t = times[block.persistentModelID] { Text(Fmt.minutes(t)).monospacedDigit() }
-                    }
-                    .font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
-                }
+                // A superset needs no heading: its exercises share the card (James, 11 Dec). Its time sits on the first.
+                let firstID = block.orderedExercises.first?.persistentModelID
                 ForEach(block.orderedExercises) { entry in
                     VStack(alignment: .leading, spacing: 4) {
                         HStack(spacing: 6) {
                             ExerciseIcon(exercise: entry.exercise, name: entry.exerciseName, size: .body)
                             Text(entry.exerciseName).font(.headline)
-                            if block.kindRaw == BlockType.single.rawValue, let t = times[block.persistentModelID] {
+                            if entry.persistentModelID == firstID, let t = times[block.persistentModelID] {
                                 Spacer()
                                 Text(Fmt.minutes(t)).font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
                             }
@@ -300,19 +389,37 @@ struct WorkoutDetailView: View {
         }
     }
 
-    /// Time on each block: from its first set's start (or the previous block's last logged set, or the workout's
-    /// start) to its last logged set. Blocks with nothing logged, such as FitBod imports, get none.
-    static func durations(_ blocks: [WorkoutBlock], start: Date?) -> [PersistentIdentifier: Double] {
-        var out: [PersistentIdentifier: Double] = [:]
+}
+
+/// When each block of a finished workout ran: from its first set's start (or the previous block's last logged set,
+/// or the workout's start) to its last logged set. Blocks with nothing logged, such as FitBod imports, get none.
+enum BlockTimes {
+    struct Span: Identifiable {
+        var id: PersistentIdentifier
+        var name: String
+        var start: Date
+        var end: Date
+        var colour: Color
+    }
+
+    @MainActor static func spans(_ blocks: [WorkoutBlock], start: Date?) -> [Span] {
+        var out: [Span] = []
         var previousEnd = start
         for b in blocks {
             let sets = b.orderedExercises.flatMap(\.orderedSets).filter { $0.statusRaw == SetStatus.completed.rawValue }
             guard let end = sets.compactMap(\.loggedAt).max() else { continue }
-            let first = sets.compactMap(\.startedAt).min()
-            if let from = first ?? previousEnd, end > from { out[b.persistentModelID] = end.timeIntervalSince(from) }
+            if let from = sets.compactMap(\.startedAt).min() ?? previousEnd, end > from {
+                let entries = b.orderedExercises
+                out.append(Span(id: b.persistentModelID, name: entries.map(\.exerciseName).joined(separator: " + "),
+                                start: from, end: end, colour: entries.first?.exercise?.muscleGroup.colour ?? .secondary))
+            }
             previousEnd = end
         }
         return out
+    }
+
+    @MainActor static func durations(_ blocks: [WorkoutBlock], start: Date?) -> [PersistentIdentifier: Double] {
+        Dictionary(spans(blocks, start: start).map { ($0.id, $0.end.timeIntervalSince($0.start)) }, uniquingKeysWith: { a, _ in a })
     }
 }
 

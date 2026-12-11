@@ -99,6 +99,7 @@ struct SummarySections<Exercises: View>: View {
                 ForEach(records.map(\.text), id: \.self) { Label($0, systemImage: "trophy.fill").foregroundStyle(.orange) }
             }
         }
+        Section("Heart rate") { HeartRateChart(workout: workout) }
         Section("Effort") { effort }
         Section("Notes") {
             TextField("How it went, anything to change", text: $notes, axis: .vertical)

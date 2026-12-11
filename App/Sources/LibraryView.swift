@@ -69,9 +69,14 @@ struct LibraryView: View {
                                     .background(.quaternary, in: .capsule)
                             }
                         }
-                        Text([e.exerciseClass.label, Fmt.muscles(e.primaryMuscles), usage[e.persistentModelID]?.last.map { "last " + $0.formatted(.dateTime.day().month().year()) } ?? ""]
+                        Text([e.muscleGroup.label, Fmt.muscles(e.primaryMuscles), usage[e.persistentModelID]?.last.map { "last " + $0.formatted(.dateTime.day().month().year()) } ?? ""]
                                 .filter { !$0.isEmpty }.joined(separator: " · "))
                             .font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 4)
+                    // Times done (James, 11 Dec): workouts it was in, not blocks (a ramp block and its sets are one).
+                    if let n = usage[e.persistentModelID]?.count, n > 0 {
+                        Text("\(n)×").font(.subheadline.monospacedDigit().weight(.semibold)).foregroundStyle(.secondary)
                     }
                     }
                 }
@@ -151,13 +156,17 @@ struct ExerciseDetailView: View {
             let c = exercise.exerciseClass
             Section {
                 HStack(spacing: 16) {
-                    Image(systemName: c.symbol(name: exercise.name))
-                        .font(.system(size: 44)).foregroundStyle(c.region.colour)
+                    let colour = exercise.muscleGroup.colour
+                    Image(systemName: ExerciseIcon.checked(c.symbol(name: exercise.name)))
+                        .font(.system(size: 40)).foregroundStyle(colour)
                         .frame(width: 64, height: 64)
-                        .background(c.region.colour.opacity(0.12), in: .rect(cornerRadius: 14))
+                        .background(colour.opacity(0.15), in: .rect(cornerRadius: 16))
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(c.label).font(.title3.bold())
-                        Text(Fmt.muscles(exercise.primaryMuscles)).font(.subheadline).foregroundStyle(.secondary)
+                        Text(exercise.muscleGroup.label).font(.title3.bold()).foregroundStyle(colour)
+                        Text(c.label + " · " + Fmt.muscles(exercise.primaryMuscles)).font(.subheadline).foregroundStyle(.secondary)
+                        if !progress.sessions.isEmpty {
+                            Text("Done \(progress.sessions.count) time\(progress.sessions.count == 1 ? "" : "s")").font(.subheadline).foregroundStyle(.secondary)
+                        }
                     }
                 }
                 .padding(.vertical, 4)

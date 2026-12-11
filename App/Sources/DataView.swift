@@ -81,14 +81,22 @@ struct DataView: View {
                 }
                 Section("Gym equipment") {
                     ForEach(equipment) { item in
-                        VStack(alignment: .leading) {
-                            Text(item.name)
-                            Text(loads(item)).font(.caption).foregroundStyle(.secondary)
+                        NavigationLink(value: item) {
+                            HStack(spacing: 12) {
+                                EquipmentBadge(item: item)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(item.name)
+                                    Text(item.kindLabel + " · " + loads(item)).font(.caption).foregroundStyle(.secondary)
+                                }
+                            }
                         }
                     }
                 }
             }
             .navigationTitle("Data")
+            .navigationDestination(for: GymEquipment.self) { EquipmentDetailView(item: $0) }
+            .navigationDestination(for: Exercise.self) { ExerciseDetailView(exercise: $0) }
+            .navigationDestination(for: Workout.self) { WorkoutDetailView(workout: $0) }
             .alert("Restore this backup?", isPresented: Binding(get: { pendingRestore != nil }, set: { if !$0 { pendingRestore = nil } }),
                    presenting: pendingRestore) { backup in
                 Button("Restore") {
@@ -146,5 +154,77 @@ struct DataView: View {
         counts = ((try? context.fetchCount(FetchDescriptor<Workout>())) ?? 0,
                   (try? context.fetchCount(FetchDescriptor<WorkoutSet>())) ?? 0,
                   (try? context.fetchCount(FetchDescriptor<Exercise>())) ?? 0)
+    }
+}
+
+struct EquipmentBadge: View {
+    let item: GymEquipment
+    var size: CGFloat = 36
+    var body: some View {
+        Image(systemName: ExerciseIcon.checked(item.symbol))
+            .font(.system(size: size * 0.48, weight: .semibold)).foregroundStyle(item.colour)
+            .frame(width: size, height: size)
+            .background(item.colour.opacity(0.18), in: .rect(cornerRadius: size * 0.28))
+    }
+}
+
+/// One piece of equipment: its loads, then the exercises done on it, grouped by muscle group (James, 11 Dec).
+struct EquipmentDetailView: View {
+    let item: GymEquipment
+    @State private var activity = ActivityLog.shared
+
+    var body: some View {
+        let exercises = (item.exercises ?? []).sorted { $0.name < $1.name }
+        let groups = Dictionary(grouping: exercises, by: \.muscleGroup)
+        List {
+            Section {
+                HStack(spacing: 16) {
+                    EquipmentBadge(item: item, size: 64)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(item.kindLabel).font(.title3.bold()).foregroundStyle(item.colour)
+                        if !item.availableKg.isEmpty {
+                            Text("\(Fmt.kg(item.availableKg.first!)) to \(Fmt.kg(item.availableKg.last!))" + (item.perSide ? " each" : ""))
+                                .font(.subheadline).foregroundStyle(.secondary)
+                        }
+                        Text("\(exercises.count) exercise\(exercises.count == 1 ? "" : "s")").font(.subheadline).foregroundStyle(.secondary)
+                    }
+                }
+                .padding(.vertical, 4)
+            }
+            if !item.availableKg.isEmpty {
+                Section("Weights") {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            ForEach(item.availableKg, id: \.self) { kg in
+                                Text(Fmt.kg(kg)).font(.caption.monospacedDigit())
+                                    .padding(.horizontal, 8).padding(.vertical, 4)
+                                    .background(item.colour.opacity(0.15), in: .capsule)
+                            }
+                        }
+                    }
+                }
+            }
+            ForEach(MuscleGroup.allCases.filter { groups[$0] != nil }, id: \.self) { g in
+                Section {
+                    ForEach(groups[g]!) { e in
+                        NavigationLink(value: e) {
+                            HStack(spacing: 10) {
+                                ExerciseIcon(exercise: e, name: e.name)
+                                Text(e.name)
+                                Spacer()
+                                if let n = activity.usage[e.persistentModelID]?.count, n > 0 {
+                                    Text("\(n)×").font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
+                                }
+                            }
+                        }
+                    }
+                } header: {
+                    Label(g.label, systemImage: "circle.fill").foregroundStyle(g.colour).font(.subheadline.weight(.semibold))
+                }
+            }
+            if let notes = item.notes { Section("Notes") { Text(notes) } }
+        }
+        .navigationTitle(item.name)
+        .navigationBarTitleDisplayMode(.inline)
     }
 }

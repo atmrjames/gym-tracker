@@ -24,4 +24,33 @@ import Testing
         #expect(ExerciseClass(ref("Cable Row", [.upperBack, .lats])) == .init(region: .upper, pattern: .pull))
         #expect(ExerciseClass(ref("Bench Press", [.chest])).label == "Upper · Push")
     }
+
+    @Test func symbolsFollowTheMovement() {
+        func sym(_ name: String, _ muscles: [Muscle], _ m: Measurement = .repsWeight) -> String { ExerciseClass(ref(name, muscles, m)).symbol(name: name) }
+        #expect(sym("Hammer Curls", [.biceps]) == "dumbbell.fill")
+        #expect(sym("Dumbbell Lateral Raise", [.sideDelts]) == "dumbbell.fill")
+        #expect(sym("Lat Pulldown", [.lats, .biceps]) == "figure.strengthtraining.functional")
+        #expect(sym("Standing Leg Curl", [.hamstrings]) == "figure.strengthtraining.traditional")
+        #expect(sym("Vertical Knee Raise", [.abs, .hipFlexors]) == "figure.core.training")
+        #expect(sym("Pallof Press", [.obliques, .abs]) == "figure.cross.training")
+        #expect(sym("Machine Bench Press", [.chest, .triceps]) == "figure.strengthtraining.traditional")
+        #expect(sym("Wall Slide Stretch", [.rotatorCuff], .duration) == "figure.arms.open")
+    }
+
+    @Test func colourGroups() {
+        func group(_ name: String, _ muscles: [Muscle], _ m: Measurement = .repsWeight) -> MuscleGroup {
+            let r = ref(name, muscles, m)
+            return MuscleGroup(class: ExerciseClass(r), primary: muscles)
+        }
+        #expect(group("Machine Bench Press", [.chest, .triceps]) == .chest)
+        #expect(group("Lat Pulldown", [.lats, .biceps]) == .back)
+        #expect(group("Back Extension", [.lowerBack]) == .lowerBack)
+        #expect(group("Dumbbell Lateral Raise", [.sideDelts]) == .shoulders)
+        #expect(group("Cable Tricep Pushdown", [.triceps]) == .arms)
+        #expect(group("Leg Press", [.quads, .glutes]) == .upperLegs)
+        #expect(group("Calf Raise", [.calves]) == .lowerLegs)
+        #expect(group("Kettlebell Swing", [.glutes, .hamstrings, .lowerBack, .upperBack]) == .fullBody)
+        #expect(group("Upright Bike", [], .durationDistance) == .cardio)
+        #expect(group("Wall Slide Stretch", [.rotatorCuff], .duration) == .mobility)
+    }
 }

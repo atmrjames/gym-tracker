@@ -71,6 +71,7 @@ struct RootView: View {
             Tab("Exercises", systemImage: "dumbbell") { LibraryView() }
             Tab("Data", systemImage: "externaldrive") { DataView() }
         }
+        .tabBarMinimizeBehavior(.onScrollDown)
         .environment(router)
         .task {
             _ = try? GymStore(context).seedGym()

@@ -121,6 +121,7 @@ final class ActivityLog {
             for w in list {
                 var a = Activity(health: w)
                 if let e = await HealthWorkout.effort(for: w) { a.effort = e.score; a.effortEstimated = e.estimated }
+                (a.avgHR, a.maxHR) = HealthWorkout.heartRate(of: w)
                 if let weather = HealthWeather(w) {
                     a.temperatureC = weather.temperatureC
                     a.humidity = weather.humidity
@@ -138,6 +139,10 @@ final class ActivityLog {
 struct WorkoutRowInfo: Sendable {
     var title: String
     var sets: Int
+    var kind: Activity.Kind = .gym
+    var minutes: Double?
+    /// Mean of the sets' heart rates, for workouts without Health's whole-workout average.
+    var avgHR: Double?
 }
 
 struct ExerciseUsage: Sendable {
@@ -167,7 +172,7 @@ enum ActivityBuilder {
         _ = try modelContext.fetch(FetchDescriptor<Exercise>())
         let sets = try modelContext.fetch(FetchDescriptor<WorkoutSet>(predicate: #Predicate { $0.statusRaw == "completed" }))
 
-        struct Done { var names: Set<String> = []; var km = 0.0; var seconds = 0.0; var count = 0 }
+        struct Done { var names: Set<String> = []; var km = 0.0; var seconds = 0.0; var count = 0; var hr = 0.0; var hrSets = 0 }
         var done: [PersistentIdentifier: Done] = [:]
         for s in sets {
             guard let e = s.workoutExercise, let w = e.block?.workout else { continue }
@@ -176,6 +181,7 @@ enum ActivityBuilder {
             d.km += (s.distanceM ?? 0) / 1000
             d.seconds += s.durationS ?? 0
             d.count += 1
+            if let hr = s.avgHR { d.hr += hr; d.hrSets += 1 }
             done[w.persistentModelID] = d
         }
         let days = workouts.compactMap { w -> Activity? in
@@ -185,16 +191,26 @@ enum ActivityBuilder {
         }.sorted { $0.date < $1.date }
 
         var usage: [PersistentIdentifier: ExerciseUsage] = [:]
+        var counted = Set<[PersistentIdentifier]>()
         for use in uses {
-            guard let id = use.exercise?.persistentModelID else { continue }
+            guard let id = use.exercise?.persistentModelID, let w = use.block?.workout,
+                  w.statusRaw == WorkoutStatus.completed.rawValue else { continue }
             var u = usage[id] ?? ExerciseUsage()
-            u.count += 1
-            if let d = use.block?.workout?.startedAt, d > (u.last ?? .distantPast) { u.last = d }
+            // Once per workout: a ramp block and its working block are one go at the exercise.
+            if counted.insert([id, w.persistentModelID]).inserted { u.count += 1 }
+            if let d = w.startedAt, d > (u.last ?? .distantPast) { u.last = d }
             usage[id] = u
         }
         // Blocks, exercises and sets are all loaded above, so titles cost no more trips to the database.
         var rows: [PersistentIdentifier: WorkoutRowInfo] = [:]
-        for w in workouts { rows[w.persistentModelID] = WorkoutRowInfo(title: w.title, sets: done[w.persistentModelID]?.count ?? 0) }
+        for w in workouts {
+            let d = done[w.persistentModelID]
+            let minutes = w.startedAt.flatMap { s in w.endedAt.map { $0.timeIntervalSince(s) / 60 } }
+            rows[w.persistentModelID] = WorkoutRowInfo(
+                title: w.title, sets: d?.count ?? 0, kind: Activity.kind(exercises: Set((d?.names ?? []).map { $0.lowercased() })),
+                minutes: minutes.flatMap { $0 > 0 && $0 < 600 ? $0 : nil },
+                avgHR: d.flatMap { $0.hrSets > 0 ? $0.hr / Double($0.hrSets) : nil })
+        }
         return Built(days: days, usage: usage, rows: rows)
     }
 

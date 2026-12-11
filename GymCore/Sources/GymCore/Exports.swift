@@ -286,10 +286,11 @@ public enum ContextPack {
         let activities = done.compactMap(Activity.init(workout:)) + (input.cardio ?? [])
         let cycle = CycleStatus.compute(activities, today: now, calendar: c)
         out += ["", "## 3-on/1-off cycle", "",
-                "Three active days, then a rest day; up to two extra rest days fit in a cycle before the streak breaks. "
+                "Rolling check: any four days in a row should hold at least three active days; after three active days "
+                + "in a row the next day is a rest day. "
                 + "Active = a gym workout, any run, swim or football, a walk over 10 km, or other exercise from 20 minutes.", "",
                 "- Now: \(cycle.summary).",
-                "- Streak: \(cycle.streak) complete \(cycle.streak == 1 ? "cycle" : "cycles") in a row (longest \(cycle.longest))."]
+                "- Streak: \(cycle.streak) \(cycle.streak == 1 ? "day" : "days") in a row meeting it (longest \(cycle.longest))."]
         if let cardio = input.cardio {
             let twoWeeks = c.date(byAdding: .day, value: -14, to: now)!
             let recentCardio = cardio.filter { $0.date >= twoWeeks && $0.kind != .gym }.sorted { $0.date > $1.date }
