@@ -19,9 +19,18 @@ import Testing
             .init(kind: .single, exercises: [("Row", sets("Q", ramps: 2, working: 0))]),
             .init(kind: .superset, exercises: [("Row", sets("Q", ramps: 0, working: 3)), ("Pushdown", sets("P", ramps: 0, working: 3))]),
         ]
-        // The ramp-only blocks sit right before... only the one directly before the superset links, and the Pushdown
-        // block before that is followed by another single block, so it stays where it is.
-        #expect(run(blocks) == ["PR1|", "QR1|", "QR2|", "QW1", "PW1|", "QW2", "PW2|", "QW3", "PW3|"])
+        // Both ramp-only blocks join the superset (the plan format gives each superset exercise its own one).
+        #expect(run(blocks) == ["QR1|", "QR2", "PR1|", "QW1", "PW1|", "QW2", "PW2|", "QW3", "PW3|"])
+    }
+
+    @Test func rampBlocksForOtherExercisesStayWhereTheyAre() {
+        let blocks: [ExecutionOrder.Block<S>] = [
+            .init(kind: .single, exercises: [("Bench", sets("B", ramps: 2, working: 0))]),
+            .init(kind: .single, exercises: [("Row", sets("Q", ramps: 1, working: 0))]),
+            .init(kind: .superset, exercises: [("Row", sets("Q", ramps: 0, working: 2)), ("Pushdown", sets("P", ramps: 0, working: 2))]),
+            .init(kind: .single, exercises: [("Curl", sets("C", ramps: 1, working: 0))]),
+        ]
+        #expect(run(blocks) == ["BR1|", "BR2|", "QR1|", "QW1", "PW1|", "QW2", "PW2|", "CR1|"])
     }
 
     @Test func consecutiveRampBlocksBeforeASupersetJoinIt() {

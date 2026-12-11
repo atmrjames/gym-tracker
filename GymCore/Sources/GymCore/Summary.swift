@@ -169,9 +169,10 @@ public struct WorkoutSummary: Equatable, Sendable {
         var parts: [String] = []
         let before = e.done.filter { $0.kind != .working }
         if !before.isEmpty {
-            let ramps = before.filter { $0.kind == .ramp }, other = before.filter { $0.kind != .ramp }
-            if !ramps.isEmpty { parts.append("ramps " + group(ramps)) }
-            if !other.isEmpty { parts.append("warm-up " + group(other)) }
+            for (kind, label) in [(SetType.ramp, "ramps"), (.warmup, "warm-up"), (.mobility, "mobility")] {
+                let sets = before.filter { $0.kind == kind }
+                if !sets.isEmpty { parts.append(label + " " + group(sets)) }
+            }
         }
         if !e.working.isEmpty { parts.append(group(e.working)) }
         let skipped = e.sets.filter { $0.status == .skipped }.count
