@@ -20,11 +20,8 @@ struct HomeView: View {
     var body: some View {
         NavigationStack(path: $path) {
             List {
-                CycleSection(log: activity, next: planned.first, live: inProgress.first) {
-                    if let live = inProgress.first { path = [live] }
-                    else if let next = planned.first { path = [next] }
-                    else { startEmpty() }
-                }
+                StartSection(live: inProgress.first, start: startTapped)
+                CycleSection(log: activity)
                 if !inProgress.isEmpty {
                     Section("In progress") {
                         ForEach(inProgress) { w in
@@ -84,6 +81,25 @@ struct HomeView: View {
         }
     }
 
+    /// Resume what's under way; else the plan on the clipboard (straight in when nothing needs deciding); else
+    /// an empty workout. A plan already done or under way isn't started again.
+    private func startTapped() {
+        if let live = inProgress.first { path = [live]; return }
+        // hasStrings doesn't ask for paste permission; reading does, unless Settings › Gym › Paste from Other Apps
+        // is set to Allow.
+        if UIPasteboard.general.hasStrings, let text = UIPasteboard.general.string, CSVKind.detect(text) == .plan {
+            let store = GymStore(context)
+            let plan = PlanParser.parse(text, library: (try? store.library()) ?? ExerciseLibrary()).plan
+            let done = plan.flatMap { try? store.workout(uid: WorkoutRecord(plan: $0).id) }
+                .map { $0.statusRaw != WorkoutStatus.planned.rawValue } ?? false
+            if !done {
+                router.pendingPlan = PendingPlan(text: text, autoStart: true)
+                return
+            }
+        }
+        startEmpty()
+    }
+
     /// Paste a plan or add exercises once it's going.
     private func startEmpty() {
         let w = Workout(uid: UUID(), name: "Workout")
@@ -100,20 +116,14 @@ struct HomeView: View {
     }
 }
 
-/// Today at a glance (James, 11 Dec): the last four days against 3-on/1-off, whether today is a rest day or an
-/// active day, the streak, a way to start, and the last eight weeks.
-struct CycleSection: View {
-    let log: ActivityLog
-    /// The next planned workout, if any: Start opens it.
-    var next: Workout?
-    /// A workout under way: the button resumes it.
+/// The main thing the app is for, on its own at the top of Home (James, 12 Dec): resume a workout under way,
+/// else start the plan on the clipboard, else an empty workout.
+struct StartSection: View {
     var live: Workout?
-    var start: () -> Void = {}
+    var start: () -> Void
 
     var body: some View {
-        let status = log.status
         Section {
-            // Front and centre: opening the app to start a workout is the main thing it's for (James, 11 Dec).
             Button(action: start) {
                 HStack(spacing: 14) {
                     Image(systemName: live == nil ? "play.fill" : "arrow.uturn.forward")
@@ -122,8 +132,8 @@ struct CycleSection: View {
                         .background(.white.opacity(0.22), in: .circle)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(live == nil ? "Start workout" : "Resume workout").font(.title3.bold())
-                        Text(live?.title ?? next?.title ?? "Empty workout")
-                            .font(.subheadline).opacity(0.85).lineLimit(1)
+                        Text(live?.title ?? "Uses the plan on your clipboard, else starts empty")
+                            .font(.subheadline).opacity(0.85).lineLimit(1).minimumScaleFactor(0.8)
                     }
                     Spacer(minLength: 0)
                 }
@@ -132,8 +142,20 @@ struct CycleSection: View {
             }
             .buttonStyle(.glassProminent)
             .controlSize(.extraLarge)
-            .listRowInsets(EdgeInsets(top: 8, leading: 8, bottom: 8, trailing: 8))
-            .sensoryFeedback(.impact, trigger: live != nil)
+            .listRowInsets(EdgeInsets())
+            .listRowBackground(Color.clear)
+        }
+    }
+}
+
+/// Today at a glance (James, 11 Dec): the last four days against 3-on/1-off, whether today is a rest day or an
+/// active day, the streak, and the last eight weeks.
+struct CycleSection: View {
+    let log: ActivityLog
+
+    var body: some View {
+        let status = log.status
+        Section {
             VStack(alignment: .leading, spacing: 14) {
                 HStack(alignment: .top) {
                     VStack(alignment: .leading, spacing: 2) {

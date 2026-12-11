@@ -9,6 +9,8 @@ struct PendingPlan: Identifiable {
     let text: String
     /// A workout to add the plan to (pasted into a workout started with no plan) instead of saving a new one.
     var appendTo: UUID? = nil
+    /// From Home's Start button: start straight away if nothing needs a decision, else show the preview.
+    var autoStart = false
 }
 
 @MainActor @Observable
@@ -38,6 +40,7 @@ final class AppRouter {
 struct PlanImportView: View {
     let text: String
     var appendTo: UUID? = nil
+    var autoStart = false
     @Environment(\.modelContext) private var context
     @Environment(AppRouter.self) private var router
     @Environment(\.dismiss) private var dismiss
@@ -192,6 +195,8 @@ struct PlanImportView: View {
         if let plan = result.plan, let w = try? store.workout(uid: WorkoutRecord(plan: plan).id) {
             existing = WorkoutStatus(rawValue: w.statusRaw)
         }
+        // Nothing to resolve (no loads to choose, no new exercises, no errors): go straight to the workout.
+        if autoStart, appendTo == nil, canSave, problems.isEmpty, unknown.isEmpty { save(start: true) }
     }
 
     private func save(start: Bool = false) {
