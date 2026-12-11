@@ -11,7 +11,6 @@ struct HomeView: View {
     @State private var path: [Workout] = []
     @State private var exporter = Exporter.shared
     @State private var activity = ActivityLog.shared
-    @Query(filter: #Predicate<Workout> { $0.statusRaw == "completed" }) private var done: [Workout]
     @Query(filter: #Predicate<Workout> { $0.statusRaw == "planned" }, sort: [SortDescriptor(\Workout.plannedFor)]) private var planned: [Workout]
     @Query private var recent: [Workout]
     @Query(filter: #Predicate<Workout> { $0.statusRaw == "active" }) private var inProgress: [Workout]
@@ -65,7 +64,7 @@ struct HomeView: View {
                 }
             }
             .navigationTitle("Gym")
-            .task(id: done.count) { await activity.refresh(context.container) }
+            .task { await activity.refresh(context.container) }
             .refreshable { await activity.loadHealth() }
             .toolbar {
                 Menu {

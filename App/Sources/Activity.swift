@@ -10,16 +10,27 @@ import GymStore
 final class ActivityLog {
     static let shared = ActivityLog()
 
-    private(set) var gym: [Activity] = []
-    private(set) var health: [Activity] = []
+    private(set) var gym: [Activity] = [] { didSet { recompute() } }
+    private(set) var health: [Activity] = [] { didSet { recompute() } }
     private(set) var healthProblem: String?
     var healthConnected: Bool {
         didSet { UserDefaults.standard.set(healthConnected, forKey: "health.connected") }
     }
 
     var all: [Activity] { gym + health }
-    var status: CycleStatus { CycleStatus.compute(all) }
-    var marks: [Date: ActivityCalendar.Mark] { ActivityCalendar.marks(all) }
+    /// Worked out once per change, not on every redraw of Home and History.
+    private(set) var status = CycleStatus.compute([])
+    private(set) var marks: [Date: ActivityCalendar.Mark] = [:]
+    /// Exercise use counts and last dates for the library, built with the gym days.
+    private(set) var usage: [PersistentIdentifier: ExerciseUsage] = [:]
+    @ObservationIgnored private var builtFor: String?
+    @ObservationIgnored private var computedOn = Date.now
+
+    private func recompute() {
+        computedOn = .now
+        status = CycleStatus.compute(all)
+        marks = ActivityCalendar.marks(all)
+    }
     /// What the context pack gets: nil when Health isn't connected.
     var cardio: [Activity]? { healthConnected ? health : nil }
 
@@ -27,9 +38,16 @@ final class ActivityLog {
 
     private init() { healthConnected = UserDefaults.standard.bool(forKey: "health.connected") }
 
-    /// Rebuilds the gym days off the main thread (840 workouts' sets take seconds to walk).
-    func refresh(_ container: ModelContainer) async {
-        if let days = try? await ActivityBuilder(modelContainer: container).gymDays() { gym = days }
+    /// Rebuilds the gym days off the main thread (840 workouts' sets take seconds to walk), only when the
+    /// workouts have changed since the last build: tab switches used to rebuild every time.
+    func refresh(_ container: ModelContainer, force: Bool = false) async {
+        let builder = ActivityBuilder(modelContainer: container)
+        guard let key = try? await builder.key(), force || key != builtFor else {
+            if !Calendar.current.isDateInToday(computedOn) { recompute() }   // a new day moves the cycle on
+            return
+        }
+        builtFor = key
+        if let built = try? await builder.build() { gym = built.days; usage = built.usage }
     }
 
     /// Asks for read access to workouts. iOS shows the sheet once; after that the answer lives in Settings.
@@ -67,10 +85,35 @@ final class ActivityLog {
     }
 }
 
+struct ExerciseUsage: Sendable {
+    var count = 0
+    var last: Date?
+}
+
 @ModelActor
 actor ActivityBuilder {
-    func gymDays() throws -> [Activity] {
-        try GymStore(modelContext).records().compactMap(Activity.init(workout:))
+    /// Changes when a workout is added, finished, deleted or edited (its sets' times or count change).
+    func key() throws -> String {
+        let done = #Predicate<Workout> { $0.statusRaw == "completed" }
+        var latest = FetchDescriptor<Workout>(predicate: done, sortBy: [SortDescriptor(\.endedAt, order: .reverse)])
+        latest.fetchLimit = 1
+        let sets = try modelContext.fetchCount(FetchDescriptor<WorkoutSet>())
+        let edited = UserDefaults.standard.integer(forKey: "workouts.edits")
+        return "\(try modelContext.fetchCount(FetchDescriptor(predicate: done)))|\(sets)|\(edited)|"
+            + "\(try modelContext.fetch(latest).first?.endedAt?.timeIntervalSince1970 ?? 0)"
+    }
+
+    func build() throws -> (days: [Activity], usage: [PersistentIdentifier: ExerciseUsage]) {
+        let days = try GymStore(modelContext).records().compactMap(Activity.init(workout:))
+        var usage: [PersistentIdentifier: ExerciseUsage] = [:]
+        for use in try modelContext.fetch(FetchDescriptor<WorkoutExercise>()) {
+            guard let id = use.exercise?.persistentModelID else { continue }
+            var u = usage[id] ?? ExerciseUsage()
+            u.count += 1
+            if let d = use.block?.workout?.startedAt, d > (u.last ?? .distantPast) { u.last = d }
+            usage[id] = u
+        }
+        return (days, usage)
     }
 }
 

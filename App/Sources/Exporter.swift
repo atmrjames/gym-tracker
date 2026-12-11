@@ -118,6 +118,7 @@ final class Exporter {
 
     /// Exports a few seconds after the last change, so a burst of edits writes once.
     func schedule() {
+        defaults.set(true, forKey: "export.dirty")   // so a change is still exported if the app is closed first
         pending?.cancel()
         pending = Task {
             try? await Task.sleep(for: .seconds(3))
@@ -153,6 +154,13 @@ final class Exporter {
             lastExport = now
             defaults.set(now, forKey: "export.last")
         }
+        if problems.isEmpty { defaults.set(false, forKey: "export.dirty") }
+    }
+
+    /// At launch: export only if something changed that wasn't exported yet. A full export walks every workout,
+    /// which made the first seconds after opening the app sluggish.
+    func catchUp() {
+        if defaults.object(forKey: "export.dirty") == nil || defaults.bool(forKey: "export.dirty") { schedule() }
     }
 
     /// Nil on success, else what went wrong.

@@ -10,8 +10,12 @@ struct LibraryView: View {
     @AppStorage("library.sort") private var sort = Sort.used
     @State private var muscle: Muscle?
     @State private var region: ExerciseClass.Region?
+    @State private var activity = ActivityLog.shared
+    @Environment(\.modelContext) private var context
 
     enum Sort: String, CaseIterable { case used = "Most used", recent = "Recently done", name = "Name" }
+
+    private var usage: [PersistentIdentifier: ExerciseUsage] { activity.usage }
 
     private var shown: [Exercise] {
         var list = exercises
@@ -25,10 +29,10 @@ struct LibraryView: View {
         if let muscle { list = list.filter { $0.primaryMuscles.contains(muscle.rawValue) || $0.secondaryMuscles.contains(muscle.rawValue) } }
         switch sort {
         case .name: return list
-        case .used: return list.sorted { ($0.uses?.count ?? 0) > ($1.uses?.count ?? 0) }
+        // Counts and dates come from the background build: walking every exercise's uses here made the tab slow.
+        case .used: return list.sorted { (usage[$0.persistentModelID]?.count ?? 0) > (usage[$1.persistentModelID]?.count ?? 0) }
         case .recent:
-            let last = Dictionary(list.map { ($0.persistentModelID, $0.lastDone ?? .distantPast) }) { a, _ in a }
-            return list.sorted { last[$0.persistentModelID]! > last[$1.persistentModelID]! }
+            return list.sorted { (usage[$0.persistentModelID]?.last ?? .distantPast) > (usage[$1.persistentModelID]?.last ?? .distantPast) }
         }
     }
 
@@ -46,7 +50,7 @@ struct LibraryView: View {
                                     .background(.quaternary, in: .capsule)
                             }
                         }
-                        Text([e.exerciseClass.label, Fmt.muscles(e.primaryMuscles), e.lastDone.map { "last " + $0.formatted(.dateTime.day().month().year()) } ?? ""]
+                        Text([e.exerciseClass.label, Fmt.muscles(e.primaryMuscles), usage[e.persistentModelID]?.last.map { "last " + $0.formatted(.dateTime.day().month().year()) } ?? ""]
                                 .filter { !$0.isEmpty }.joined(separator: " · "))
                             .font(.caption).foregroundStyle(.secondary)
                     }
@@ -54,6 +58,7 @@ struct LibraryView: View {
                 }
             }
             .searchable(text: $search, prompt: "Exercise or muscle")
+            .task { await activity.refresh(context.container) }
             .navigationTitle(region.map { "\(ExerciseClass(region: $0).label) (\(shown.count))" } ?? muscle.map { "\($0.displayName) (\(shown.count))" } ?? "Exercises (\(exercises.count))")
             .toolbar {
                 Menu {
