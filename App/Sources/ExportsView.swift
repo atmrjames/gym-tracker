@@ -14,6 +14,7 @@ struct ExportsSection: View {
     /// Opens DataView's save screen for a new export file.
     let create: (ExportFile) -> Void
     @State private var confirmCutOver = false
+    @State private var confirmOverwrite = false
 
     var body: some View {
         Section {
@@ -39,6 +40,10 @@ struct ExportsSection: View {
                         }
                     }
                 }
+            }
+            if exporter.legacyBlocked {
+                Button("Overwrite WorkoutExport.csv anyway…", systemImage: "arrow.up.doc",
+                       role: .destructive) { confirmOverwrite = true }
             }
             Toggle(isOn: Binding(get: { exporter.legacyEnabled }, set: { on in
                 if on { confirmCutOver = true } else { exporter.legacyEnabled = false }
@@ -69,6 +74,13 @@ struct ExportsSection: View {
         } footer: {
             Text(footer)
         }
+        .alert("Overwrite WorkoutExport.csv?", isPresented: $confirmOverwrite) {
+            Button("Overwrite", role: .destructive) { Task { await exporter.overwriteLegacy() } }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Sessions in the file that the app doesn't have will be replaced by the app's history. "
+                 + "Your workouts in the app aren't changed.")
+        }
         .alert("Cut over from FitBod?", isPresented: $confirmCutOver) {
             Button("Switch on") { exporter.legacyEnabled = true }
             Button("Cancel", role: .cancel) {}
@@ -96,6 +108,9 @@ struct ExportsSection: View {
         var parts = ["Each file is picked once, then updated after every finished, edited or deleted workout."]
         if let last = exporter.lastExport {
             parts.append("Last export \(last.formatted(date: .abbreviated, time: .shortened)).")
+        }
+        if let copy = DatedBackups.list().first {
+            parts.append("Weekly dated backup copies are in Files › On My iPhone › Gym › Backups (latest \(copy.date.formatted(date: .abbreviated, time: .omitted)), last \(DatedBackups.keepCount) kept).")
         }
         return parts.joined(separator: " ")
     }

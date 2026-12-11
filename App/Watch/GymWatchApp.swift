@@ -3,6 +3,8 @@ import SwiftUI
 import WatchKit
 
 final class WatchAppDelegate: NSObject, WKApplicationDelegate {
+    func applicationDidFinishLaunching() { WatchCycle.shared.activate() }
+
     /// The iPhone ran startWatchApp(toHandle:) when a workout started there.
     func handle(_ workoutConfiguration: HKWorkoutConfiguration) {
         Task { @MainActor in await WatchWorkout.shared.start(workoutConfiguration) }

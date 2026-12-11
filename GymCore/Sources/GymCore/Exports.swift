@@ -38,15 +38,27 @@ public extension FitBod {
     }
 
     /// Sessions in `existing` (a FitBod export) that the app's history doesn't fully contain, so overwriting the
-    /// file would lose them. Compared by session timestamp, exercise and set count.
-    static func missingSessions(in existing: [FitBodRow], from export: [FitBodRow]) -> [String] {
+    /// file would lose them. Compared by session timestamp, exercise and set count. Sessions in `written` came from
+    /// the app's own last write of the file: an edited or deleted app workout is not a FitBod session to keep.
+    static func missingSessions(in existing: [FitBodRow], from export: [FitBodRow], written: Set<String> = []) -> [String] {
         func counts(_ rows: [FitBodRow]) -> [String: [String: Int]] {
             rows.reduce(into: [:]) { $0[$1.date, default: [:]][$1.exercise, default: 0] += 1 }
         }
         let have = counts(export)
         return counts(existing).filter { date, exercises in
-            exercises.contains { name, n in (have[date]?[name] ?? 0) < n }
+            !written.contains(date) && exercises.contains { name, n in (have[date]?[name] ?? 0) < n }
         }.keys.sorted(by: >)
+    }
+
+    /// "2026-12-11 16:40: Lat Pulldown x3, Cable Row x2", for a warning about a session that would be lost.
+    static func describeSession(_ date: String, in rows: [FitBodRow]) -> String {
+        var order: [String] = []
+        var counts: [String: Int] = [:]
+        for row in rows where row.date == date {
+            if counts[row.exercise] == nil { order.append(row.exercise) }
+            counts[row.exercise, default: 0] += 1
+        }
+        return "\(date.prefix(16)): " + order.map { "\($0) x\(counts[$0]!)" }.joined(separator: ", ")
     }
 }
 

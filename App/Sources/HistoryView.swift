@@ -166,7 +166,8 @@ struct MonthCalendar: View {
                         Circle().stroke(Color.primary, lineWidth: 1.5).padding(-3)
                     }
                 }
-                .overlay { if isSelected { Circle().stroke(.primary, lineWidth: 2) } }
+                // Selection: a soft rounded square behind the day, so it never reads as the light-workout ring.
+                .background { if isSelected { RoundedRectangle(cornerRadius: 10).fill(Color.secondary.opacity(0.35)).padding(.horizontal, 2).padding(.vertical, -3) } }
         }
         .buttonStyle(.plain)
         .disabled(mark == nil)
@@ -246,13 +247,16 @@ struct WorkoutDetailView: View {
                 blocks(lines)
             }
         }
+        .listSectionSpacing(.compact)
     }
 
     @ViewBuilder
     private func blocks(_ lines: [PersistentIdentifier: WorkoutSummary.Exercise]) -> some View {
-        ForEach(workout.orderedBlocks) { block in
-            Section(block.kindRaw == BlockType.single.rawValue ? "" : "\(block.kindRaw.capitalized) · \(block.rounds) round\(block.rounds == 1 ? "" : "s")") {
-                ForEach(block.orderedExercises) { entry in
+        // Single exercises in a row share one section (a section each left big empty gaps); a superset or circuit
+        // gets its own, headed.
+        ForEach(Self.groups(workout.orderedBlocks), id: \.first!.persistentModelID) { group in
+            Section {
+                ForEach(group.flatMap(\.orderedExercises)) { entry in
                     VStack(alignment: .leading, spacing: 4) {
                         HStack(spacing: 6) {
                             ExerciseIcon(exercise: entry.exercise, name: entry.exerciseName, size: .body)
@@ -261,7 +265,7 @@ struct WorkoutDetailView: View {
                         ForEach(entry.orderedSets) { set in
                             HStack {
                                 Text(set.marker).font(.caption.bold()).frame(width: 16)
-                                Text(set.summary)
+                                Text(set.summary.isEmpty ? "–" : set.summary)
                                 if let note = set.note { Text(note).font(.caption).foregroundStyle(.secondary) }
                                 if let avg = set.avgHR {
                                     Spacer()
@@ -275,8 +279,25 @@ struct WorkoutDetailView: View {
                         }
                     }
                 }
+            } header: {
+                if let block = group.first, block.kindRaw != BlockType.single.rawValue {
+                    Text("\(block.kindRaw.capitalized) · \(block.rounds) round\(block.rounds == 1 ? "" : "s")")
+                }
             }
         }
+    }
+
+    /// Consecutive single blocks together; every other block on its own.
+    static func groups(_ blocks: [WorkoutBlock]) -> [[WorkoutBlock]] {
+        var out: [[WorkoutBlock]] = []
+        for b in blocks {
+            if b.kindRaw == BlockType.single.rawValue, let last = out.last?.last, last.kindRaw == BlockType.single.rawValue {
+                out[out.count - 1].append(b)
+            } else {
+                out.append([b])
+            }
+        }
+        return out
     }
 }
 

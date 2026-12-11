@@ -60,6 +60,9 @@ import Testing
         let history = WorkoutRecord.fromFitBod(fitbod)
         #expect(FitBod.missingSessions(in: fitbod, from: try FitBod.parse(FitBod.legacyExport(history))).isEmpty)
         #expect(FitBod.missingSessions(in: fitbod, from: try FitBod.parse(FitBod.legacyExport([history[1]]))) == [fitbod[0].date])
+        // A session the app wrote itself last time (then edited or deleted) doesn't block the overwrite.
+        #expect(FitBod.missingSessions(in: fitbod, from: try FitBod.parse(FitBod.legacyExport([history[1]])), written: [fitbod[0].date]).isEmpty)
+        #expect(FitBod.describeSession(fitbod[0].date, in: fitbod).hasPrefix(String(fitbod[0].date.prefix(16)) + ": " + fitbod[0].exercise + " x"))
         #expect(ExportFile.legacy.isOwnContent(sample) && !ExportFile.history.isOwnContent(sample))
         #expect(ExportFile.context.isOwnContent("\u{FEFF}\n") && !ExportFile.context.isOwnContent("My notes"))
     }

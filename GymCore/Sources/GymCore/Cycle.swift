@@ -1,8 +1,8 @@
 import Foundation
 
 /// Something that may make a day active: a gym workout from the app, or a workout from Apple Health.
-public struct Activity: Equatable, Sendable {
-    public enum Kind: String, Sendable { case gym, run, swim, football, walk, other }
+public struct Activity: Equatable, Sendable, Codable {
+    public enum Kind: String, Sendable, Codable { case gym, run, swim, football, walk, other }
     public var date: Date
     public var kind: Kind
     public var name: String

@@ -141,6 +141,11 @@ struct WorkoutRow: View {
                     Text(planned)
                 }
                 Text("· \(info?.sets ?? workout.completedSets.count) sets")
+                if workout.weatherSymbol != nil || workout.temperatureC != nil {
+                    Text("·")
+                    WeatherIcon(symbol: workout.weatherSymbol)
+                    if let t = workout.temperatureC { Text("\(Int(t.rounded()))°") }
+                }
             }
             .font(.caption).foregroundStyle(.secondary)
         }

@@ -19,7 +19,7 @@ targets:
   GymTracker:
     type: application
     platform: iOS
-    sources: [Sources, Shared, WatchShared]
+    sources: [Sources, Shared, WatchShared, SnapshotShared]
     dependencies:
       - package: GymCore
         product: GymCore
@@ -43,7 +43,8 @@ targets:
         NSHealthShareUsageDescription: Reads your workouts from Apple Health (runs, swims, football, walks and others) so they count towards your 3-on/1-off cycle and appear in the AI context pack, and reads calories and heart rate for your gym workouts.
         NSHealthUpdateUsageDescription: Saves each gym workout to Apple Health with its effort score.
         NSLocationWhenInUseUsageDescription: Looks up the outside temperature and humidity where you are when a workout starts, for its summary. Your location isn't stored.
-        LSSupportsOpeningDocumentsInPlace: false
+        LSSupportsOpeningDocumentsInPlace: true
+        UIFileSharingEnabled: true
         CFBundleURLTypes:
           - CFBundleURLName: com.atmrjames.gymtracker
             CFBundleURLSchemes: [gymtracker]
@@ -72,7 +73,7 @@ targets:
   GymWidget:
     type: app-extension
     platform: iOS
-    sources: [Widget, Shared]
+    sources: [Widget, Shared, SnapshotShared]
     info:
       path: Widget/Info.plist
       properties:
@@ -91,7 +92,10 @@ targets:
   GymWatch:
     type: application
     platform: watchOS
-    sources: [Watch, WatchShared]
+    sources: [Watch, WatchShared, SnapshotShared]
+    dependencies:
+      - target: GymWatchWidget
+        embed: true
     info:
       path: Watch/Info.plist
       properties:
@@ -104,6 +108,7 @@ targets:
     entitlements:
       path: Watch/GymWatch.entitlements
       properties:
+        com.apple.security.application-groups: [group.com.atmrjames.gymtracker]
         com.apple.developer.healthkit: true
         com.apple.developer.healthkit.access: []
     settings:
@@ -111,4 +116,22 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.atmrjames.gymtracker.watchkitapp
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        SKIP_INSTALL: YES
+  GymWatchWidget:
+    type: app-extension
+    platform: watchOS
+    sources: [WatchWidget, SnapshotShared]
+    info:
+      path: WatchWidget/Info.plist
+      properties:
+        CFBundleDisplayName: Gym
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    entitlements:
+      path: WatchWidget/GymWatchWidget.entitlements
+      properties:
+        com.apple.security.application-groups: [group.com.atmrjames.gymtracker]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.atmrjames.gymtracker.watchkitapp.widget
         SKIP_INSTALL: YES

@@ -129,6 +129,7 @@ enum GymActions {
         s.liveName = live?.title
         s.liveStarted = live?.startedAt
         s.save()
+        CycleRelay.shared.send(s)
     }
 }
 

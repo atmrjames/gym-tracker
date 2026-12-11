@@ -14,3 +14,5 @@ App/Widget/Info.plist
 App/Watch/Info.plist
 App/Watch/*.entitlements
 App/Widget/*.entitlements
+App/WatchWidget/Info.plist
+App/WatchWidget/*.entitlements

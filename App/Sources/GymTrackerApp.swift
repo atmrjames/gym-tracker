@@ -27,6 +27,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
                      didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         UNUserNotificationCenter.current().delegate = notifications
         MainActor.assumeIsolated { WatchLink.shared.listen() }
+        CycleRelay.shared.activate()
         return true
     }
 }
