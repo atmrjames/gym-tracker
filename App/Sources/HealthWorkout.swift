@@ -251,7 +251,7 @@ enum HealthWorkout {
     }
 
     /// Health's average and peak heart rate for a workout, in bpm.
-    static func heartRate(of hk: HKWorkout) -> (avg: Double?, max: Double?) {
+    nonisolated static func heartRate(of hk: HKWorkout) -> (avg: Double?, max: Double?) {
         let stats = hk.statistics(for: HKQuantityType(.heartRate))
         let bpm = HKUnit.count().unitDivided(by: .minute())
         return (stats?.averageQuantity()?.doubleValue(for: bpm), stats?.maximumQuantity()?.doubleValue(for: bpm))
