@@ -7,7 +7,10 @@ import GymStore
 struct WorkoutSessionView: View {
     @Bindable var workout: Workout
     @Environment(\.modelContext) private var context
+    @Environment(AppRouter.self) private var router
     @State private var confirmEnd = false
+    @State private var editing = false
+    @State private var countdown = Countdown.shared
 
     private var active: Bool { workout.status == .active }
 
@@ -22,6 +25,14 @@ struct WorkoutSessionView: View {
     private var session: some View {
         let next = workout.nextSet
         return List {
+            if workout.orderedBlocks.isEmpty {
+                Section {
+                    Button("Paste plan", systemImage: "doc.on.clipboard", action: pastePlan)
+                    Button("Add exercises", systemImage: "plus.circle") { editing = true }
+                } footer: {
+                    Text("Copy the plan's CSV from ChatGPT, or build the workout as you go.")
+                }
+            }
             ForEach(workout.orderedBlocks) { block in
                 Section {
                     ForEach(block.orderedExercises) { entry in
@@ -42,6 +53,8 @@ struct WorkoutSessionView: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .padding(.horizontal).padding(.bottom, 4)
+            } else if active, let set = countdown.running(in: workout) {
+                CountdownBanner(set: set, workout: workout)
             } else if active, let ends = workout.restEndsAt {
                 RestBanner(ends: ends, workout: workout)
             }
@@ -53,6 +66,13 @@ struct WorkoutSessionView: View {
             ToolbarItemGroup(placement: .keyboard) {
                 Spacer()
                 Button("Done") { hideKeyboard() }
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu {
+                    Button("Edit routine", systemImage: "list.bullet.indent") { editing = true }
+                    Button("Paste plan", systemImage: "doc.on.clipboard", action: pastePlan)
+                } label: { Image(systemName: "slider.horizontal.3") }
+                .accessibilityLabel("Change routine")
             }
             if active, let start = workout.startedAt {
                 ToolbarItem(placement: .principal) {
@@ -74,6 +94,20 @@ struct WorkoutSessionView: View {
                 }
             }
         }
+        .sheet(isPresented: $editing) {
+            NavigationStack {
+                WorkoutEditForm(workout: workout)
+                    .navigationTitle("Routine")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { editing = false } } }
+            }
+        }
+    }
+
+    /// Adds the copied plan after what's already here (the preview checks it first).
+    private func pastePlan() {
+        if let text = UIPasteboard.general.string { router.pendingPlan = PendingPlan(text: text, appendTo: workout.uid) }
+        else { router.notice = "The clipboard has no text. Copy the plan's CSV from ChatGPT first." }
     }
 }
 
@@ -106,6 +140,37 @@ struct RestBanner: View {
             .foregroundStyle(.white)
             .padding(14)
             .background(remaining > 0 ? Color.indigo : Color.green, in: .rect(cornerRadius: 18))
+            .shadow(color: .black.opacity(0.25), radius: 8, y: 2)
+        }
+        .padding(.horizontal)
+        .padding(.bottom, 4)
+    }
+}
+
+/// A timed set counting down, in the rest banner's place. It logs itself at zero.
+struct CountdownBanner: View {
+    let set: WorkoutSet
+    let workout: Workout
+    @State private var countdown = Countdown.shared
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { timeline in
+            let remaining = max(0, (countdown.ends ?? .now).timeIntervalSince(timeline.date))
+            HStack(alignment: .center) {
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(set.workoutExercise?.exerciseName.uppercased() ?? "TIMED SET").font(.caption.bold()).opacity(0.85).lineLimit(1)
+                    Text(Fmt.duration(remaining.rounded(.up)))
+                        .font(.system(size: 44, weight: .bold, design: .rounded).monospacedDigit())
+                }
+                Spacer()
+                Button { countdown.cancel() } label: { Text("Cancel").font(.headline).padding(.horizontal, 4) }
+                    .buttonStyle(.bordered).tint(.white)
+                Button { countdown.finish() } label: { Text("Stop").font(.headline).padding(.horizontal, 4) }
+                    .buttonStyle(.bordered).tint(.white)
+            }
+            .foregroundStyle(.white)
+            .padding(14)
+            .background(Color.orange, in: .rect(cornerRadius: 18))
             .shadow(color: .black.opacity(0.25), radius: 8, y: 2)
         }
         .padding(.horizontal)
@@ -244,6 +309,15 @@ struct SetRow: View {
                     if active {
                         if timed {
                             NumberEntry(unit: "sec", text: $seconds, decimals: false)
+                            if let total = Double(seconds) ?? self.set.targetDurationS, total > 0 {
+                                // Counts down and logs itself at zero.
+                                Button {
+                                    hideKeyboard()
+                                    Countdown.shared.start(self.set, seconds: total, in: workout, context)
+                                } label: { Image(systemName: "play.circle.fill").font(.system(size: 30)).foregroundStyle(.orange) }
+                                .frame(minWidth: 44, minHeight: 44)
+                                .accessibilityLabel("Start countdown")
+                            }
                         } else {
                             NumberEntry(unit: "reps", text: $reps, decimals: false)
                             if showsWeight { NumberEntry(unit: "kg", text: $weight, decimals: true) }

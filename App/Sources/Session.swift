@@ -1,5 +1,6 @@
 import Foundation
 import SwiftData
+import UIKit
 import UserNotifications
 import GymCore
 import GymStore
@@ -129,6 +130,7 @@ enum Session {
     }
 
     static func end(_ workout: Workout, _ context: ModelContext) {
+        Countdown.shared.cancel()
         for set in workout.executionOrder where set.status == .planned { set.statusRaw = SetStatus.skipped.rawValue }
         workout.statusRaw = WorkoutStatus.completed.rawValue
         workout.endedAt = .now
@@ -163,4 +165,64 @@ enum Session {
     }
 
     private static func save(_ context: ModelContext) { try? context.save() }
+}
+
+/// A countdown for a timed set (a 60 s plank or mobility drill). When it reaches zero the set is logged at its
+/// full time, with a haptic and, if the phone is locked, a notification. Stop logs the time done so far.
+@MainActor @Observable
+final class Countdown {
+    static let shared = Countdown()
+    private(set) var setID: UUID?
+    private(set) var started: Date?
+    private(set) var ends: Date?
+    @ObservationIgnored private var pending: (set: WorkoutSet, workout: Workout, context: ModelContext)?
+    @ObservationIgnored private var task: Task<Void, Never>?
+
+    func running(in workout: Workout) -> WorkoutSet? {
+        guard let setID, let pending, pending.workout === workout, pending.set.status == .planned, pending.set.uid == setID else { return nil }
+        return pending.set
+    }
+
+    func start(_ set: WorkoutSet, seconds: Double, in workout: Workout, _ context: ModelContext) {
+        cancel()
+        guard seconds > 0 else { return }
+        let id = set.uid
+        setID = id
+        started = .now
+        ends = Date.now.addingTimeInterval(seconds)
+        pending = (set, workout, context)
+        Session.skipRest(workout, context)
+        let content = UNMutableNotificationContent()
+        content.title = "Time"
+        content.body = "\(set.workoutExercise?.exerciseName ?? "Set") done"
+        content.sound = .default
+        UNUserNotificationCenter.current().add(UNNotificationRequest(
+            identifier: "countdown", content: content,
+            trigger: UNTimeIntervalNotificationTrigger(timeInterval: seconds, repeats: false)))
+        task = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(seconds))
+            guard !Task.isCancelled else { return }
+            self?.finish(id)
+        }
+    }
+
+    /// Logs the set: the full time at zero, or the time so far when stopped early.
+    func finish(_ id: UUID? = nil) {
+        guard let pending, let started, let ends, id == nil || id == setID else { return }
+        let seconds = (min(Date.now, ends).timeIntervalSince(started)).rounded()
+        cancel()
+        UINotificationFeedbackGenerator().notificationOccurred(.success)
+        guard pending.set.status == .planned else { return }
+        Session.log(pending.set, reps: nil, weightKg: nil, durationS: seconds, distanceM: nil, in: pending.workout, pending.context)
+    }
+
+    func cancel() {
+        task?.cancel()
+        task = nil
+        setID = nil
+        started = nil
+        ends = nil
+        pending = nil
+        UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: ["countdown"])
+    }
 }

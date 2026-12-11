@@ -8,6 +8,7 @@ struct HomeView: View {
     @Environment(AppRouter.self) private var router
     @Environment(\.modelContext) private var context
     @State private var pickingFile = false
+    @State private var path: [Workout] = []
     @State private var exporter = Exporter.shared
     @State private var activity = ActivityLog.shared
     @Query(filter: #Predicate<Workout> { $0.statusRaw == "completed" }) private var done: [Workout]
@@ -23,7 +24,7 @@ struct HomeView: View {
     }
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             List {
                 CycleSection(log: activity)
                 if !inProgress.isEmpty {
@@ -73,6 +74,15 @@ struct HomeView: View {
                         else { router.notice = "The clipboard has no text. Copy the plan's CSV from ChatGPT first." }
                     }
                     Button("Open plan file", systemImage: "folder") { pickingFile = true }
+                    Divider()
+                    Button("Start empty workout", systemImage: "play") {
+                        // Paste a plan or add exercises once it's going.
+                        let w = Workout(uid: UUID(), name: "Workout")
+                        w.sourceRaw = WorkoutSource.app.rawValue
+                        context.insert(w)
+                        Session.start(w, context)
+                        path.append(w)
+                    }
                 } label: { Image(systemName: "plus") }
             }
             .fileImporter(isPresented: $pickingFile, allowedContentTypes: [.commaSeparatedText, .plainText, .text]) { result in

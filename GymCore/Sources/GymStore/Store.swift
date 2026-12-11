@@ -235,6 +235,45 @@ public struct GymStore {
         try upsert([record])
     }
 
+    /// Adds a plan's blocks after a workout's own: a workout started with no plan, or one that needs more. Sets
+    /// get fresh IDs, so the same plan saved on its own (or pasted twice) is never disturbed.
+    public func append(_ plan: WorkoutRecord, to workout: Workout) throws {
+        var exercises: [String: Exercise] = [:]
+        for e in try context.fetch(FetchDescriptor<Exercise>()) { for n in [e.name] + e.aliases { exercises[Self.key(n)] = exercises[Self.key(n)] ?? e } }
+        let first = (workout.orderedBlocks.map(\.order).max() ?? -1) + 1
+        if workout.orderedBlocks.isEmpty || workout.planID == nil {
+            workout.planID = workout.planID ?? plan.planID
+            if workout.name == "Workout" || workout.name.isEmpty { workout.name = plan.name }
+        }
+        if workout.estimatedMinutes == nil { workout.estimatedMinutes = plan.estimatedMinutes }
+        for (bi, b) in plan.blocks.enumerated() {
+            let block = WorkoutBlock(order: first + bi)
+            context.insert(block)
+            block.workout = workout
+            block.kindRaw = b.kind.rawValue
+            block.rounds = b.rounds
+            block.linkedToOrder = b.linkedTo.map { $0 + first }
+            for (ei, e) in b.exercises.enumerated() {
+                let we = WorkoutExercise(order: ei, exerciseName: e.exercise)
+                context.insert(we)
+                we.block = block
+                we.exercise = exercises[Self.key(e.exercise)]
+                we.weightModeRaw = e.weightMode?.rawValue ?? we.exercise?.weightModeRaw
+                we.sideModeRaw = e.sideMode?.rawValue ?? we.exercise?.sideModeRaw
+                we.cue = e.cue
+                we.progression = e.progression
+                for (si, var s) in e.sets.enumerated() {
+                    s.id = UUID()
+                    let n = WorkoutSet(uid: s.id, order: si)
+                    context.insert(n)
+                    _ = Self.apply(s, order: si, to: n)
+                    n.workoutExercise = we
+                }
+            }
+        }
+        try context.save()
+    }
+
     /// Workouts back as records, oldest first, for exports and the legacy WorkoutExport.csv.
     public func records(source: WorkoutSource? = nil) throws -> [WorkoutRecord] {
         try context.fetch(FetchDescriptor<Workout>())

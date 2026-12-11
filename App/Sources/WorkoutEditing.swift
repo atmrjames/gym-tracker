@@ -17,26 +17,49 @@ enum WorkoutEdit {
         return w
     }
 
-    /// A copy of the exercise's last set (its kind, targets and values), already done.
-    static func addSet(to entry: WorkoutExercise, _ context: ModelContext) {
-        let last = entry.orderedSets.last
-        let s = WorkoutSet(uid: UUID(), order: (entry.orderedSets.map(\.order).max() ?? -1) + 1)
+    /// A copy of the exercise's last set. In a finished workout it's already done; in a planned or active one
+    /// it's a planned set with the same targets.
+    static func addSet(to entry: WorkoutExercise, kind: SetType? = nil, _ context: ModelContext) {
+        let finished = entry.block?.workout?.status == .completed
+        let sets = entry.orderedSets
+        let last = kind.flatMap { k in sets.last { $0.kind == k } } ?? sets.last
+        let s = WorkoutSet(uid: UUID(), order: (sets.map(\.order).max() ?? -1) + 1)
         context.insert(s)
         s.workoutExercise = entry
-        s.roundNo = last?.roundNo ?? 1
-        s.kindRaw = last?.kindRaw ?? SetType.working.rawValue
-        s.statusRaw = SetStatus.completed.rawValue
-        s.reps = last?.reps ?? last?.targetRepsMin
-        s.weightKg = last?.weightKg ?? last?.targetWeightKg
-        s.durationS = last?.durationS ?? last?.targetDurationS
-        s.distanceM = last?.distanceM
-        s.loggedAt = .now
-        save(context)
+        s.kindRaw = (kind ?? last?.kind ?? .working).rawValue
+        s.roundNo = entry.block?.kindRaw == BlockType.single.rawValue || entry.block == nil
+            ? 1 : (sets.filter { $0.kindRaw == s.kindRaw }.map(\.roundNo).max() ?? 0) + 1
+        s.targetRepsMin = last?.targetRepsMin
+        s.targetRepsMax = last?.targetRepsMax
+        s.targetWeightKg = last?.targetWeightKg
+        s.targetDurationS = last?.targetDurationS
+        s.targetRIR = last?.targetRIR
+        s.restS = last?.restS
+        // After the last set of its kind; a first ramp or warm-up goes before everything else.
+        let k = s.kindRaw
+        let at = sets.lastIndex { $0.kindRaw == k }.map { $0 + 1 }
+            ?? (k == SetType.ramp.rawValue || k == SetType.warmup.rawValue ? 0 : sets.count)
+        var all = sets
+        all.insert(s, at: at)
+        renumber(all) { $0.order = $1 }
+        if finished {
+            s.statusRaw = SetStatus.completed.rawValue
+            s.reps = last?.reps ?? last?.targetRepsMin
+            s.weightKg = last?.weightKg ?? last?.targetWeightKg
+            s.durationS = last?.durationS ?? last?.targetDurationS
+            s.distanceM = last?.distanceM
+            s.loggedAt = .now
+        } else {
+            s.statusRaw = SetStatus.planned.rawValue
+        }
+        if let b = entry.block, b.kindRaw != BlockType.single.rawValue { b.rounds = max(b.rounds, s.roundNo) }
+        save(context, entry.block?.workout)
     }
 
     static func delete(_ set: WorkoutSet, _ context: ModelContext) {
+        let workout = set.workoutExercise?.block?.workout
         context.delete(set)
-        save(context)
+        save(context, workout)
     }
 
     /// A new single block at the end with one set to fill in.
@@ -57,15 +80,107 @@ enum WorkoutEdit {
 
     static func delete(_ entry: WorkoutExercise, _ context: ModelContext) {
         let block = entry.block
+        let workout = block?.workout
         context.delete(entry)
         if let block, (block.exercises ?? []).allSatisfy({ $0 === entry }) { context.delete(block) }
-        save(context)
+        else if let block { tidy(block) }
+        save(context, workout)
     }
 
-    static func save(_ context: ModelContext) {
-        try? context.save()
-        Exporter.shared.schedule()
+    // MARK: Routine changes (planned or active workouts)
+
+    /// Up or down one place: within a superset among its exercises, else the whole block among the blocks.
+    static func move(_ entry: WorkoutExercise, by step: Int, _ context: ModelContext) {
+        guard let block = entry.block, let workout = block.workout else { return }
+        let entries = block.orderedExercises
+        if entries.count > 1, let i = entries.firstIndex(where: { $0 === entry }), entries.indices.contains(i + step) {
+            renumber(entries.swappedAt(i, i + step)) { $0.order = $1 }
+        } else {
+            let blocks = workout.orderedBlocks
+            guard let i = blocks.firstIndex(where: { $0 === block }), blocks.indices.contains(i + step) else { return }
+            renumber(blocks.swappedAt(i, i + step)) { $0.order = $1 }
+        }
+        save(context, workout)
     }
+
+    static func canMove(_ entry: WorkoutExercise, by step: Int) -> Bool {
+        guard let block = entry.block else { return false }
+        let entries = block.orderedExercises
+        if entries.count > 1, let i = entries.firstIndex(where: { $0 === entry }), entries.indices.contains(i + step) { return true }
+        let blocks = block.workout?.orderedBlocks ?? []
+        return blocks.firstIndex(where: { $0 === block }).map { blocks.indices.contains($0 + step) } ?? false
+    }
+
+    /// The next block's exercises join this one as a superset.
+    static func supersetWithNext(_ entry: WorkoutExercise, _ context: ModelContext) {
+        guard let block = entry.block, let workout = block.workout else { return }
+        let blocks = workout.orderedBlocks
+        guard let i = blocks.firstIndex(where: { $0 === block }), blocks.indices.contains(i + 1) else { return }
+        let next = blocks[i + 1]
+        var order = block.orderedExercises.count
+        for e in next.orderedExercises { e.block = block; e.order = order; order += 1 }
+        context.delete(next)
+        block.kindRaw = BlockType.superset.rawValue
+        tidy(block)
+        save(context, workout)
+    }
+
+    /// Takes an exercise out of its superset into its own block just after it.
+    static func split(_ entry: WorkoutExercise, _ context: ModelContext) {
+        guard let block = entry.block, let workout = block.workout else { return }
+        for b in workout.orderedBlocks where b.order > block.order { b.order += 1 }
+        let single = WorkoutBlock(order: block.order + 1)
+        context.insert(single)
+        single.workout = workout
+        entry.block = single
+        entry.order = 0
+        tidy(single)
+        tidy(block)
+        save(context, workout)
+    }
+
+    static func canSupersetWithNext(_ entry: WorkoutExercise) -> Bool {
+        guard let block = entry.block, let blocks = block.workout?.orderedBlocks,
+              let i = blocks.firstIndex(where: { $0 === block }) else { return false }
+        return entry === block.orderedExercises.last && blocks.indices.contains(i + 1)
+    }
+
+    /// Kind, rounds and round numbers after a change: a block of one exercise is single (round 1); in a superset
+    /// each exercise's ramps and working sets are numbered 1, 2, 3 (ExecutionOrder lines them up).
+    static func tidy(_ block: WorkoutBlock) {
+        let entries = block.orderedExercises
+        renumber(entries) { $0.order = $1 }
+        if entries.count <= 1 {
+            block.kindRaw = BlockType.single.rawValue
+            block.rounds = 1
+            for s in entries.flatMap(\.orderedSets) { s.roundNo = 1 }
+            return
+        }
+        var rounds = 1
+        for e in entries {
+            for kind in Set(e.orderedSets.map(\.kindRaw)) {
+                for (n, s) in e.orderedSets.filter({ $0.kindRaw == kind }).enumerated() { s.roundNo = n + 1; rounds = max(rounds, n + 1) }
+            }
+        }
+        block.rounds = rounds
+    }
+
+    private static func renumber<T>(_ items: [T], _ set: (T, Int) -> Void) {
+        for (i, item) in items.enumerated() { set(item, i) }
+    }
+
+    static func save(_ context: ModelContext, _ workout: Workout? = nil) {
+        try? context.save()
+        if let workout, workout.status != .completed {
+            LiveWorkout.update(workout)   // also refreshes the Watch
+        } else {
+            Exporter.shared.schedule()
+        }
+    }
+}
+
+extension Array {
+    func swappedAt(_ i: Int, _ j: Int) -> [Element] { var a = self; a.swapAt(i, j); return a }
 }
 
 /// Edits one set: values, kind, done or skipped, note.
@@ -74,14 +189,38 @@ struct SetEditor: View {
     @Environment(\.modelContext) private var context
     @Environment(\.dismiss) private var dismiss
 
+    private var finished: Bool { set.workoutExercise?.block?.workout?.status == .completed }
+    private var planned: Bool { set.status == .planned }
+    private var inGroup: Bool { set.workoutExercise?.block.map { $0.kindRaw != BlockType.single.rawValue } ?? false }
+
+    private func int(_ path: ReferenceWritableKeyPath<WorkoutSet, Int?>) -> Binding<Double?> {
+        Binding(get: { set[keyPath: path].map(Double.init) }, set: { set[keyPath: path] = $0.map { Int($0.rounded()) } })
+    }
+
     var body: some View {
         NavigationStack {
             Form {
+                if planned {
+                    Section("Target") {
+                        NumberField(label: "Reps (low)", digits: 0, value: int(\.targetRepsMin))
+                        NumberField(label: "Reps (high)", digits: 0, value: int(\.targetRepsMax))
+                        NumberField(label: "Weight (kg)", digits: 2, value: $set.targetWeightKg)
+                        NumberField(label: "Time (seconds)", digits: 0, value: $set.targetDurationS)
+                        NumberField(label: "RIR", digits: 0, value: int(\.targetRIR))
+                    }
+                } else {
                 Section {
                     NumberField(label: "Reps", digits: 0, value: Binding(get: { set.reps.map(Double.init) }, set: { set.reps = $0.map { Int($0.rounded()) } }))
                     NumberField(label: "Weight (kg)", digits: 2, value: $set.weightKg)
                     NumberField(label: "Time (seconds)", digits: 0, value: $set.durationS)
                     NumberField(label: "Distance (km)", digits: 2, value: Binding(get: { set.distanceM.map { $0 / 1000 } }, set: { set.distanceM = $0.map { $0 * 1000 } }))
+                }
+                }
+                Section {
+                    NumberField(label: "Rest after (seconds)", digits: 0, value: int(\.restS))
+                } footer: {
+                    Text(inGroup ? "Blank uses the usual rest. Mid-round in a superset, blank or 0 means straight on to the next exercise; a number gives a rest between exercises."
+                                 : "Blank uses the exercise's usual rest; 0 means no rest timer.")
                 }
                 Section {
                     Picker("Kind", selection: $set.kindRaw) {
@@ -91,6 +230,7 @@ struct SetEditor: View {
                         Text("Mobility").tag(SetType.mobility.rawValue)
                     }
                     Picker("Status", selection: $set.statusRaw) {
+                        if !finished { Text("To do").tag(SetStatus.planned.rawValue) }
                         Text("Done").tag(SetStatus.completed.rawValue)
                         Text("Skipped").tag(SetStatus.skipped.rawValue)
                     }
@@ -111,7 +251,7 @@ struct SetEditor: View {
             .navigationTitle(set.workoutExercise?.exerciseName ?? "Set")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
-            .onDisappear { WorkoutEdit.save(context) }
+            .onDisappear { WorkoutEdit.save(context, set.workoutExercise?.block?.workout) }
         }
         .presentationDetents([.medium, .large])
     }
@@ -148,7 +288,8 @@ struct NumberField: View {
     }
 }
 
-/// The edit form for a whole workout: name and times, then each exercise's sets.
+/// The edit form for a whole workout: name and times, then each exercise's sets. For a planned or active
+/// workout it's the routine editor: targets instead of results, and exercises can be moved and grouped.
 struct WorkoutEditForm: View {
     @Bindable var workout: Workout
     @Environment(\.modelContext) private var context
@@ -156,41 +297,21 @@ struct WorkoutEditForm: View {
     @State private var addingExercise = false
     @State private var library = ExerciseLibrary()
 
+    private var finished: Bool { workout.status == .completed }
+
     var body: some View {
         List {
             Section("Workout") {
                 TextField("Name", text: $workout.name)
-                DatePicker("Started", selection: Binding(get: { workout.startedAt ?? .now }, set: { workout.startedAt = $0 }))
-                DatePicker("Ended", selection: Binding(get: { workout.endedAt ?? workout.startedAt ?? .now }, set: { workout.endedAt = $0 }),
-                           in: (workout.startedAt ?? .distantPast)...)
+                if finished {
+                    DatePicker("Started", selection: Binding(get: { workout.startedAt ?? .now }, set: { workout.startedAt = $0 }))
+                    DatePicker("Ended", selection: Binding(get: { workout.endedAt ?? workout.startedAt ?? .now }, set: { workout.endedAt = $0 }),
+                               in: (workout.startedAt ?? .distantPast)...)
+                }
             }
-            ForEach(workout.orderedBlocks.flatMap(\.orderedExercises)) { entry in
-                Section {
-                    ForEach(entry.orderedSets) { set in
-                        Button { editingSet = set } label: {
-                            HStack {
-                                Text(set.marker).font(.caption.bold()).frame(width: 16)
-                                Text(set.statusRaw == SetStatus.skipped.rawValue ? "Skipped: \(set.summary)" : set.summary)
-                                Spacer()
-                                Image(systemName: "pencil").foregroundStyle(.secondary)
-                            }
-                        }
-                        .foregroundStyle(.primary)
-                    }
-                    .onDelete { offsets in
-                        let sets = entry.orderedSets
-                        for i in offsets { context.delete(sets[i]) }
-                        WorkoutEdit.save(context)
-                    }
-                    Button("Add set", systemImage: "plus") { WorkoutEdit.addSet(to: entry, context) }
-                } header: {
-                    HStack {
-                        Text(entry.exerciseName)
-                        Spacer()
-                        Menu {
-                            Button("Remove exercise", systemImage: "trash", role: .destructive) { WorkoutEdit.delete(entry, context) }
-                        } label: { Image(systemName: "ellipsis") }
-                    }
+            ForEach(Array(workout.orderedBlocks.enumerated()), id: \.element.id) { index, block in
+                ForEach(block.orderedExercises) { entry in
+                    exerciseSection(entry, block: block, number: index + 1)
                 }
             }
             Section {
@@ -204,6 +325,62 @@ struct WorkoutEditForm: View {
             }
         }
         .task { library = (try? GymStore(context).library()) ?? ExerciseLibrary() }
-        .onDisappear { WorkoutEdit.save(context) }
+        .onDisappear { WorkoutEdit.save(context, workout) }
+    }
+
+    private func exerciseSection(_ entry: WorkoutExercise, block: WorkoutBlock, number: Int) -> some View {
+        let grouped = block.kindRaw != BlockType.single.rawValue
+        return Section {
+            ForEach(entry.orderedSets) { set in
+                Button { editingSet = set } label: {
+                    HStack {
+                        Text(set.marker).font(.caption.bold()).frame(width: 16)
+                        Text(line(set))
+                        Spacer()
+                        if set.status == .completed && !finished { Image(systemName: "checkmark").foregroundStyle(.green) }
+                        Image(systemName: "pencil").foregroundStyle(.secondary)
+                    }
+                }
+                .foregroundStyle(.primary)
+            }
+            .onDelete { offsets in
+                let sets = entry.orderedSets
+                for i in offsets { context.delete(sets[i]) }
+                WorkoutEdit.save(context, workout)
+            }
+            Button("Add set", systemImage: "plus") { WorkoutEdit.addSet(to: entry, kind: .working, context) }
+        } header: {
+            HStack {
+                VStack(alignment: .leading, spacing: 0) {
+                    if grouped { Text("\(block.kindRaw.capitalized) \(number)").font(.caption2.bold()).foregroundStyle(.indigo) }
+                    Text(entry.exerciseName)
+                }
+                Spacer()
+                Menu {
+                    if !finished {
+                        Button("Move up", systemImage: "arrow.up") { WorkoutEdit.move(entry, by: -1, context) }
+                            .disabled(!WorkoutEdit.canMove(entry, by: -1))
+                        Button("Move down", systemImage: "arrow.down") { WorkoutEdit.move(entry, by: 1, context) }
+                            .disabled(!WorkoutEdit.canMove(entry, by: 1))
+                        if WorkoutEdit.canSupersetWithNext(entry) {
+                            Button("Superset with next", systemImage: "link") { WorkoutEdit.supersetWithNext(entry, context) }
+                        }
+                        if grouped {
+                            Button("Take out of superset", systemImage: "link.badge.minus") { WorkoutEdit.split(entry, context) }
+                        }
+                        Button("Add ramp set", systemImage: "stairs") { WorkoutEdit.addSet(to: entry, kind: .ramp, context) }
+                    }
+                    Button("Remove exercise", systemImage: "trash", role: .destructive) { WorkoutEdit.delete(entry, context) }
+                } label: { Image(systemName: "ellipsis.circle").font(.title3) }
+            }
+        }
+    }
+
+    private func line(_ set: WorkoutSet) -> String {
+        switch set.status {
+        case .skipped: "Skipped: \(SetRow.target(set))"
+        case .planned: SetRow.target(set)
+        case .completed: set.summary
+        }
     }
 }
