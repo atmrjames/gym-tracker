@@ -147,6 +147,7 @@ final class Exporter {
             for file in ExportFile.allCases where fileNames[file] != nil { problems[file] = error.localizedDescription }
             return
         }
+        if let backup = texts[.backup] { DatedBackups.keep(backup, at: now) }
         var wroteAny = false
         for file in ExportFile.allCases where fileNames[file] != nil {
             if file == .legacy && !legacyEnabled { continue }
@@ -258,5 +259,33 @@ extension ExportFile {
         case .context: "Context pack for planning"
         case .backup: "Everything, for Restore from backup"
         }
+    }
+}
+
+/// A dated copy of the backup each week, kept on the phone (Files › On My iPhone › Gym › Backups), so one bad
+/// overwrite of the linked backup file can't lose history. The last eight are kept. OneDrive can't take new
+/// files from the app (it only lets a picked file be overwritten), so these live on the phone and in its backups.
+enum DatedBackups {
+    static let keepCount = 8
+    static var folder: URL { URL.documentsDirectory.appending(path: "Backups") }
+
+    static func keep(_ json: String, at date: Date) {
+        let fm = FileManager.default
+        try? fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        let existing = list()
+        if let latest = existing.first?.date, date.timeIntervalSince(latest) < 7 * 86_400 { return }
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX"); f.dateFormat = "yyyy-MM-dd"
+        let url = folder.appending(path: "GymApp_Backup_\(f.string(from: date)).json")
+        guard (try? json.write(to: url, atomically: true, encoding: .utf8)) != nil else { return }
+        for old in list().dropFirst(keepCount) { try? fm.removeItem(at: old.url) }
+    }
+
+    /// Newest first.
+    static func list() -> [(url: URL, date: Date)] {
+        let urls = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.creationDateKey])) ?? []
+        return urls.filter { $0.lastPathComponent.hasPrefix("GymApp_Backup_") }
+            .map { ($0, (try? $0.resourceValues(forKeys: [.creationDateKey]).creationDate) ?? .distantPast) }
+            .sorted { $0.date > $1.date }
     }
 }

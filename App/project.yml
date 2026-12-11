@@ -43,7 +43,8 @@ targets:
         NSHealthShareUsageDescription: Reads your workouts from Apple Health (runs, swims, football, walks and others) so they count towards your 3-on/1-off cycle and appear in the AI context pack, and reads calories and heart rate for your gym workouts.
         NSHealthUpdateUsageDescription: Saves each gym workout to Apple Health with its effort score.
         NSLocationWhenInUseUsageDescription: Looks up the outside temperature and humidity where you are when a workout starts, for its summary. Your location isn't stored.
-        LSSupportsOpeningDocumentsInPlace: false
+        LSSupportsOpeningDocumentsInPlace: true
+        UIFileSharingEnabled: true
         CFBundleURLTypes:
           - CFBundleURLName: com.atmrjames.gymtracker
             CFBundleURLSchemes: [gymtracker]

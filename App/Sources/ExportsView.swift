@@ -97,6 +97,9 @@ struct ExportsSection: View {
         if let last = exporter.lastExport {
             parts.append("Last export \(last.formatted(date: .abbreviated, time: .shortened)).")
         }
+        if let copy = DatedBackups.list().first {
+            parts.append("Weekly dated backup copies are in Files › On My iPhone › Gym › Backups (latest \(copy.date.formatted(date: .abbreviated, time: .omitted)), last \(DatedBackups.keepCount) kept).")
+        }
         return parts.joined(separator: " ")
     }
 
