@@ -205,6 +205,10 @@ struct WorkoutDetailView: View {
                                     Text(set.marker).font(.caption.bold()).frame(width: 16)
                                     Text(set.summary)
                                     if let note = set.note { Text(note).font(.caption).foregroundStyle(.secondary) }
+                                    if let avg = set.avgHR {
+                                        Spacer()
+                                        Text("♥ \(Int(avg))" + (set.maxHR.map { "/\(Int($0))" } ?? "")).font(.caption.monospacedDigit()).foregroundStyle(.red)
+                                    }
                                 }
                                 .foregroundStyle(set.statusRaw == SetStatus.skipped.rawValue ? .secondary : .primary)
                             }

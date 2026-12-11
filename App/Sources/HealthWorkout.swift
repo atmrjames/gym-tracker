@@ -57,6 +57,7 @@ enum HealthWorkout {
                 hk = saved
             }
             w.healthKitWorkoutID = hk.uuid
+            await heartRatePerSet(w)
             try? context.save()
             if let rpe = w.sessionRPE { await relate(rpe, to: hk) }
             Exporter.shared.schedule()
@@ -90,6 +91,49 @@ enum HealthWorkout {
             $0.statusRaw == "completed" && $0.healthKitWorkoutID == nil && $0.sourceRaw != "fitbod"
         }))) ?? []
         for w in unsaved where (w.endedAt ?? .distantPast) > since && belongsInHealth(w) { await save(w, context) }
+    }
+
+    /// Average and peak heart rate for each set, from its start to when it was logged (needs the Watch).
+    static func heartRatePerSet(_ w: Workout) async {
+        guard let start = w.startedAt, let end = w.endedAt else { return }
+        let sets = w.executionOrder.filter { $0.status == .completed && $0.avgHR == nil }
+        let windows = sets.compactMap { s in s.startedAt.flatMap { a in s.loggedAt.map { HeartRate.Window(id: s.uid, start: a, end: $0) } } }
+        guard !windows.isEmpty else { return }
+        let readings = await heartRates(from: start, to: end)
+        let results = HeartRate.perSet(readings, windows: windows)
+        for s in sets { if let r = results[s.uid] { s.avgHR = r.avg; s.maxHR = r.max } }
+    }
+
+    private static func heartRates(from start: Date, to end: Date) async -> [HeartRate.Reading] {
+        let predicate = HKQuery.predicateForSamples(withStart: start, end: end)
+        let bpm = HKUnit.count().unitDivided(by: .minute())
+        return await withCheckedContinuation { continuation in
+            let readings = ReadingCollector()
+            let query = HKQuantitySeriesSampleQuery(quantityType: HKQuantityType(.heartRate), predicate: predicate) { _, quantity, interval, _, done, error in
+                if let quantity, let interval { readings.append(HeartRate.Reading(date: interval.start, bpm: quantity.doubleValue(for: bpm))) }
+                if done || error != nil, let all = readings.finish() { continuation.resume(returning: all) }
+            }
+            store.execute(query)
+        }
+    }
+
+    /// Gathers the query's readings across its callbacks (which HealthKit may call on any thread), and hands them
+    /// over exactly once.
+    private final class ReadingCollector: @unchecked Sendable {
+        private let lock = NSLock()
+        private var readings: [HeartRate.Reading] = []
+        private var finished = false
+
+        func append(_ r: HeartRate.Reading) { lock.withLock { readings.append(r) } }
+
+        /// The readings the first time it's called; nil after that.
+        func finish() -> [HeartRate.Reading]? {
+            lock.withLock {
+                guard !finished else { return nil }
+                finished = true
+                return readings
+            }
+        }
     }
 
     private static func relate(_ rpe: Double, to hk: HKWorkout) async {

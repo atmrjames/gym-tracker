@@ -45,13 +45,13 @@ struct DataView: View {
                         LabeledContent("Workouts from Health, last year", value: "\(activity.health.count)")
                         Button("Stop reading Apple Health") { activity.disconnectHealth() }
                     } else {
-                        Button("Read workouts from Apple Health") { Task { await activity.connectHealth() } }
+                        Button("Connect Apple Health") { Task { await activity.connectHealth() } }
                     }
                     if let problem = activity.healthProblem { Text(problem).font(.caption).foregroundStyle(.orange) }
                 } header: {
                     Text("Apple Health")
                 } footer: {
-                    Text("Runs, swims, football, long walks and other workouts count towards the 3-on/1-off cycle and go in the context pack. If none show, allow Workouts in Settings > Health > Data Access > Gym.")
+                    Text("Gym workouts are saved to Health with their effort score. Runs, swims, football, long walks and other workouts count towards the 3-on/1-off cycle and go in the context pack. If something is missing, check Settings > Health > Data Access > Gym.")
                 }
                 Section("Gym equipment") {
                     ForEach(equipment) { item in

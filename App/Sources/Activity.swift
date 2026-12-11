@@ -35,14 +35,11 @@ final class ActivityLog {
     /// Asks for read access to workouts. iOS shows the sheet once; after that the answer lives in Settings.
     func connectHealth() async {
         guard HKHealthStore.isHealthDataAvailable() else { healthProblem = "Apple Health isn't available on this device."; return }
-        do {
-            try await store.requestAuthorization(toShare: [], read: [HKObjectType.workoutType()])
-            healthConnected = true
-            await loadHealth()
-            Exporter.shared.schedule()
-        } catch {
-            healthProblem = "Apple Health didn't connect: \(error.localizedDescription)"
-        }
+        // One sheet for everything the app uses: reading workouts for the cycle, and saving gym workouts.
+        _ = await HealthWorkout.authorise()
+        healthConnected = true
+        await loadHealth()
+        Exporter.shared.schedule()
     }
 
     func disconnectHealth() {
