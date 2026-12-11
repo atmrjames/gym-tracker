@@ -55,6 +55,7 @@ enum Session {
         workout.statusRaw = WorkoutStatus.active.rawValue
         workout.startedAt = .now
         save(context)
+        LiveWorkout.update(workout)
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
     }
 
@@ -70,6 +71,7 @@ enum Session {
         set.statusRaw = SetStatus.completed.rawValue
         startRest(seconds: workout.nextSet == nil ? 0 : set.restSeconds, workout)
         save(context)
+        LiveWorkout.update(workout)
     }
 
     static func undo(_ set: WorkoutSet, in workout: Workout, _ context: ModelContext) {
@@ -77,22 +79,26 @@ enum Session {
         set.loggedAt = nil
         startRest(seconds: 0, workout)
         save(context)
+        LiveWorkout.update(workout)
     }
 
     static func skip(_ set: WorkoutSet, _ skipped: Bool, _ context: ModelContext) {
         set.statusRaw = (skipped ? SetStatus.skipped : .planned).rawValue
         save(context)
+        LiveWorkout.update(set.workoutExercise?.block?.workout)
     }
 
     static func addRest(_ seconds: Int, _ workout: Workout, _ context: ModelContext) {
         let remaining = max(0, (workout.restEndsAt ?? .now).timeIntervalSinceNow)
         startRest(seconds: Int(remaining) + seconds, workout)
         save(context)
+        LiveWorkout.update(workout)
     }
 
     static func skipRest(_ workout: Workout, _ context: ModelContext) {
         startRest(seconds: 0, workout)
         save(context)
+        LiveWorkout.update(workout)
     }
 
     static func end(_ workout: Workout, _ context: ModelContext) {
@@ -101,6 +107,7 @@ enum Session {
         workout.endedAt = .now
         startRest(seconds: 0, workout)
         save(context)
+        LiveWorkout.update(workout)
         Exporter.shared.schedule()
     }
 

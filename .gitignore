@@ -10,3 +10,4 @@ PoC/**/*.entitlements
 PoC/Widget/Info.plist
 App/Sources/Info.plist
 App/Sources/*.entitlements
+App/Widget/Info.plist

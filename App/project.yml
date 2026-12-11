@@ -18,18 +18,21 @@ targets:
   GymTracker:
     type: application
     platform: iOS
-    sources: [Sources]
+    sources: [Sources, Shared]
     dependencies:
       - package: GymCore
         product: GymCore
       - package: GymCore
         product: GymStore
+      - target: GymWidget
+        embed: true
     info:
       path: Sources/Info.plist
       properties:
         CFBundleDisplayName: Gym
         UILaunchScreen: {}
         UIBackgroundModes: [remote-notification]
+        NSSupportsLiveActivities: true
         ITSAppUsesNonExemptEncryption: false
         NSHealthShareUsageDescription: Reads your workouts from Apple Health (runs, swims, football, walks and others) so they count towards your 3-on/1-off cycle and appear in the AI context pack.
         LSSupportsOpeningDocumentsInPlace: false
@@ -51,3 +54,18 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.atmrjames.gymtracker
         TARGETED_DEVICE_FAMILY: "1"
+  GymWidget:
+    type: app-extension
+    platform: iOS
+    sources: [Widget, Shared]
+    info:
+      path: Widget/Info.plist
+      properties:
+        CFBundleDisplayName: Gym
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.atmrjames.gymtracker.widget
+        TARGETED_DEVICE_FAMILY: "1"
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) WIDGET_EXTENSION"
