@@ -7,7 +7,10 @@ import GymStore
 /// behind it (James, 11 Dec). Drag along it to see which exercise and the bpm at that moment. Needs the Watch's
 /// readings in Apple Health; FitBod-only sessions have none.
 struct HeartRateChart: View {
-    let workout: Workout
+    /// A workout from the app: its exercises are shaded and its average is kept. Nil for a Health activity.
+    var workout: Workout?
+    var start: Date?
+    var end: Date?
     @Environment(\.modelContext) private var context
     @State private var points: [HeartRate.Reading]?
     @State private var spans: [BlockTimes.Span] = []
@@ -26,17 +29,20 @@ struct HeartRateChart: View {
                     .foregroundStyle(.secondary)
             }
         }
-        .task(id: workout.uid) { await load() }
+        .task(id: (workout?.startedAt ?? start).map { $0.timeIntervalSince1970 } ?? 0) { await load() }
     }
 
+    init(workout: Workout) { self.workout = workout; start = workout.startedAt; end = workout.endedAt }
+    init(start: Date, end: Date) { self.start = start; self.end = end }
+
     private func load() async {
-        guard let start = workout.startedAt else { points = []; return }
-        let end = workout.endedAt ?? start.addingTimeInterval(3600)
-        spans = BlockTimes.spans(workout.orderedBlocks, start: start)
+        guard let start else { points = []; return }
+        let end = self.end ?? start.addingTimeInterval(3600)
+        if let workout { spans = BlockTimes.spans(workout.orderedBlocks, start: start) }
         let readings = await HealthWorkout.heartRates(from: start, to: end).sorted { $0.date < $1.date }
         points = Self.smoothed(readings)
         // Keep the whole-workout average for the recent list, where Health had none to give.
-        if workout.avgHeartRate == nil, !readings.isEmpty {
+        if let workout, workout.avgHeartRate == nil, !readings.isEmpty {
             workout.avgHeartRate = (readings.map(\.bpm).reduce(0, +) / Double(readings.count)).rounded()
             workout.maxHeartRate = readings.map(\.bpm).max()
             try? context.save()

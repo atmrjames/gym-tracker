@@ -91,6 +91,7 @@ struct SummarySections<Exercises: View>: View {
                 if workout.healthKitWorkoutID == nil { try? await Task.sleep(for: .seconds(10)) }
             }
             calories = await HealthWorkout.calories(workout)
+            if workout.activeCalories == nil, let calories { workout.activeCalories = calories; try? context.save() }
         }
         .onDisappear(perform: saveNotes)
         let records = summary?.records ?? []

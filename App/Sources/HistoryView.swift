@@ -11,17 +11,18 @@ struct HistorySections: View {
     @State private var month = HistorySections.thisMonth
     @State private var selectedDay: Date?
     @State private var recentDays = 14
+    @State private var kind: Activity.Kind?
     @State private var exporter = Exporter.shared
 
     var body: some View {
         Section {
-            MonthCalendar(month: $month, selected: $selectedDay, marks: activity.marks, light: activity.lightDays)
+            MonthCalendar(month: $month, selected: $selectedDay, marks: activity.marks, light: activity.lightDays, styles: activity.dayStyles)
         } header: {
             Text("History")
         }
         let total = activity.rows.count
         Section {
-            WorkoutListRows(range: range, health: activity.health, deleting: $deleting)
+            WorkoutListRows(range: range, health: activity.health, kind: kind, deleting: $deleting)
             if selectedDay == nil && showingThisMonth {
                 // The last two weeks; more a fortnight at a time (James, 11 Dec).
                 Button { withAnimation { recentDays += 14 } } label: {
@@ -29,8 +30,26 @@ struct HistorySections: View {
                 }
             }
         } header: {
-            Text(selectedDay.map { $0.formatted(.dateTime.weekday(.wide).day().month()) }
-                 ?? (showingThisMonth ? "Recent" : month.formatted(.dateTime.month(.wide).year())))
+            HStack {
+                Text(selectedDay.map { $0.formatted(.dateTime.weekday(.wide).day().month()) }
+                     ?? (showingThisMonth ? "Recent" : month.formatted(.dateTime.month(.wide).year())))
+                Spacer()
+                // Filter by type (James, 11 Dec).
+                Menu {
+                    Picker("Type", selection: $kind) {
+                        Text("All").tag(Activity.Kind?.none)
+                        ForEach(ActivityStyle.filters, id: \.kind) { f in
+                            Label(f.label, systemImage: ActivityStyle(kind: f.kind, name: "").symbol).tag(Activity.Kind?.some(f.kind))
+                        }
+                    }
+                } label: {
+                    let style = kind.map { ActivityStyle(kind: $0, name: "") }
+                    Label(kind.flatMap { k in ActivityStyle.filters.first { $0.kind == k }?.label } ?? "All",
+                          systemImage: kind == nil ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill")
+                        .font(.subheadline.weight(.semibold)).foregroundStyle(style?.colour ?? .accentColor)
+                        .textCase(nil)
+                }
+            }
         } footer: {
             VStack(alignment: .leading, spacing: 6) {
                 if selectedDay != nil || !showingThisMonth {
@@ -64,51 +83,105 @@ struct HistorySections: View {
 
 /// Fetches only the rows shown: a query of all 840-odd workouts made SwiftData fault them in on the main thread
 /// each time Home redrew, which was the stutter left after the first round of fixes. Health's runs, walks and
-/// swims for the same days sit in among them (James, 11 Dec).
+/// swims for the same days sit in among them, and a Health workout that is plainly the same session as one in
+/// the app (FitBod also logged runs and walks) is folded into it rather than shown twice (James, 11 Dec).
 private struct WorkoutListRows: View {
     @Query private var workouts: [Workout]
     let health: [Activity]
     let range: DateInterval
+    let kind: Activity.Kind?
     @Binding var deleting: Workout?
 
-    init(range: DateInterval, health: [Activity], deleting: Binding<Workout?>) {
+    init(range: DateInterval, health: [Activity], kind: Activity.Kind?, deleting: Binding<Workout?>) {
         let done = WorkoutStatus.completed.rawValue
         let start = range.start, end = range.end
         let predicate = #Predicate<Workout> { $0.statusRaw == done && $0.startedAt != nil && $0.startedAt! >= start && $0.startedAt! < end }
         _workouts = Query(FetchDescriptor(predicate: predicate, sortBy: [SortDescriptor(\Workout.startedAt, order: .reverse)]))
         self.health = health
         self.range = range
+        self.kind = kind
         _deleting = deleting
     }
 
     private enum Item: Identifiable {
-        case workout(Workout)
-        case health(Int, Activity)
+        case workout(Workout, Activity.Kind, Activity?)
+        case health(Activity)
         var id: String {
             switch self {
-            case .workout(let w): "w\(w.uid)"
-            case .health(let i, let a): "h\(i)-\(a.date.timeIntervalSince1970)"
+            case .workout(let w, _, _): "w\(w.uid)"
+            case .health(let a): "h\(a.healthID?.uuidString ?? "\(a.date.timeIntervalSince1970)\(a.kind)")"
             }
         }
         var date: Date {
             switch self {
-            case .workout(let w): w.startedAt ?? .distantPast
-            case .health(_, let a): a.date
+            case .workout(let w, _, _): w.startedAt ?? .distantPast
+            case .health(let a): a.date
+            }
+        }
+        var kind: Activity.Kind {
+            switch self {
+            case .workout(_, let k, _): k
+            case .health(let a): a.kind
             }
         }
     }
 
+    /// Same type and overlapping, or starting within 15 minutes of each other.
+    static func sameSession(_ a: Date, _ aEnd: Date, _ b: Date, _ bEnd: Date) -> Bool {
+        min(aEnd, bEnd) > max(a, b) || abs(a.timeIntervalSince(b)) < 15 * 60
+    }
+
+    /// Two copies of one Health session (the Watch's and FitBod's) become one, keeping what each has.
+    static func merged(_ a: Activity, _ b: Activity) -> Activity {
+        var m = (a.avgHR != nil || b.avgHR == nil) ? a : b
+        let o = m == a ? b : a
+        if m.km == 0 { m.km = o.km }
+        if m.minutes == 0 { m.minutes = o.minutes }
+        m.effort = m.effort ?? o.effort
+        m.avgHR = m.avgHR ?? o.avgHR
+        m.maxHR = m.maxHR ?? o.maxHR
+        m.calories = m.calories ?? o.calories
+        m.temperatureC = m.temperatureC ?? o.temperatureC
+        m.humidity = m.humidity ?? o.humidity
+        m.weatherCondition = m.weatherCondition ?? o.weatherCondition
+        return m
+    }
+
+    private var items: [Item] {
+        let rows = ActivityLog.shared.rows
+        var others: [Activity] = []
+        for a in health.filter({ range.contains($0.date) }).sorted(by: { $0.date < $1.date }) {
+            if let i = others.firstIndex(where: { $0.kind == a.kind && Self.sameSession($0.date, $0.end, a.date, a.end) }) {
+                others[i] = Self.merged(others[i], a)
+            } else {
+                others.append(a)
+            }
+        }
+        var list: [Item] = []
+        for w in workouts {
+            let k = rows[w.persistentModelID]?.kind ?? .gym
+            let start = w.startedAt ?? .distantPast
+            let end = w.endedAt ?? start.addingTimeInterval(3600)
+            var extra: Activity?
+            if k != .gym, let i = others.firstIndex(where: { $0.kind == k && Self.sameSession(start, end, $0.date, $0.end) }) {
+                extra = others.remove(at: i)
+            }
+            list.append(.workout(w, k, extra))
+        }
+        list += others.map(Item.health)
+        return list.filter { kind == nil || $0.kind == kind }.sorted { $0.date > $1.date }
+    }
+
     var body: some View {
-        let others = health.enumerated().filter { range.contains($0.element.date) }.map { Item.health($0.offset, $0.element) }
-        let items = (workouts.map(Item.workout) + others).sorted { $0.date > $1.date }
+        let items = self.items
         if items.isEmpty {
             Text(ActivityLog.shared.rows.isEmpty ? "Import your FitBod history from the Data tab." : "Nothing in these days.")
                 .foregroundStyle(.secondary)
         }
         ForEach(items) { item in
             switch item {
-            case .workout(let w):
-                NavigationLink(value: w) { WorkoutRow(workout: w) }
+            case .workout(let w, _, let extra):
+                NavigationLink(value: w) { WorkoutRow(workout: w, health: extra) }
                     // Not .onDelete or a .destructive swipe button: both remove the row from the list at once
                     // and expect the data to go with it, so a confirmation first leaves the list a row short
                     // and UICollectionView crashes ("invalid number of items"). A plain red button just asks,
@@ -117,28 +190,37 @@ private struct WorkoutListRows: View {
                         Button("Delete", systemImage: "trash") { deleting = w }.tint(.red)
                     }
                     .deleteConfirmation(Binding(get: { deleting === w ? w : nil }, set: { deleting = $0 }), fromList: true)
-            case .health(_, let a):
-                HealthActivityRow(activity: a)
+            case .health(let a):
+                // A detail page too, so every row has the same chevron and the right edge lines up.
+                NavigationLink(value: a) { HealthActivityRow(activity: a) }
             }
         }
     }
 }
 
-/// A run, walk or swim from Apple Health: read only, so no detail page.
+/// A run, walk or swim from Apple Health.
 struct HealthActivityRow: View {
     let activity: Activity
     var body: some View {
-        let style = ActivityStyle(kind: activity.kind, name: activity.name)
-        ActivityRowLayout(style: style, title: activity.name, date: activity.date,
-                          detail: ([activity.minutes > 0 ? "\(Int(activity.minutes.rounded())) min" : nil,
-                                    activity.km > 0 ? String(format: "%.1f km", activity.km) : nil].compactMap { $0 }
-                                   + (activity.counts ? [] : ["light"])).joined(separator: " · "),
-                          effort: activity.effort, effortEstimated: activity.effortEstimated, avgHR: activity.avgHR,
-                          temperatureC: activity.temperatureC, weatherSymbol: nil)
+        ActivityRowLayout(style: ActivityStyle(kind: activity.kind, name: activity.name), title: activity.title, date: activity.date,
+                          detail: activity.metrics, effort: activity.effort, effortEstimated: activity.effortEstimated,
+                          avgHR: activity.avgHR, temperatureC: activity.temperatureC, weatherSymbol: nil)
     }
 }
 
-/// One row of the recent list: type badge, title and tag, then date, effort, average heart rate and weather.
+extension Activity {
+    /// "9.9 km" for a run, walk or swim, else the activity's name.
+    var title: String { km > 0 ? String(format: "%.1f km", km) : name }
+
+    /// "65 min · 420 kcal · light"
+    var metrics: String {
+        ([minutes > 0 ? "\(Int(minutes.rounded())) min" : nil,
+          calories.map { "\(Int($0.rounded())) kcal" }, counts ? nil : "light"].compactMap { $0 }).joined(separator: " · ")
+    }
+}
+
+/// One row of the recent list: type badge and tag, title, then date, time, calories and weather; effort and
+/// average heart rate on the right, in a fixed-width column so rows line up.
 struct ActivityRowLayout: View {
     let style: ActivityStyle
     let title: String
@@ -156,18 +238,16 @@ struct ActivityRowLayout: View {
             ActivityBadge(style: style)
             VStack(alignment: .leading, spacing: 3) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(style.tag.uppercased()).font(.caption2.weight(.heavy)).foregroundStyle(style.colour)
                     Text(title).font(.body.weight(.semibold)).lineLimit(1)
-                    Text(style.tag.uppercased()).font(.caption2.weight(.bold)).foregroundStyle(style.colour)
-                        .padding(.horizontal, 5).padding(.vertical, 1)
-                        .background(style.colour.opacity(0.15), in: .capsule)
                 }
-                HStack(spacing: 8) {
+                HStack(spacing: 6) {
                     if let date {
                         Text(date, format: .dateTime.weekday(.abbreviated).day().month())
                     } else if let plannedFor {
                         Text(plannedFor)
                     }
-                    if !detail.isEmpty { Text(detail) }
+                    if !detail.isEmpty { Text("· " + detail) }
                     if let t = temperatureC {
                         HStack(spacing: 2) {
                             if let weatherSymbol { WeatherIcon(symbol: weatherSymbol) }
@@ -178,23 +258,76 @@ struct ActivityRowLayout: View {
                 .font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer(minLength: 4)
-            VStack(alignment: .trailing, spacing: 3) {
+            VStack(alignment: .trailing, spacing: 4) {
                 if let e = effort {
                     let n = Int(e.rounded())
                     Text("\(n)").font(.subheadline.weight(.bold).monospacedDigit())
                         .foregroundStyle(EffortScale.colour(n))
-                        .frame(minWidth: 24, minHeight: 22)
+                        .frame(minWidth: 26, minHeight: 22)
                         .background(EffortScale.colour(n).opacity(effortEstimated ? 0.1 : 0.2), in: .rect(cornerRadius: 6))
                         .accessibilityLabel("Effort \(n), \(EffortScale.label(n))")
                 }
                 if let hr = avgHR {
-                    Label("\(Int(hr.rounded()))", systemImage: "heart.fill").labelStyle(.titleAndIcon)
-                        .font(.caption.monospacedDigit()).foregroundStyle(.red)
-                        .accessibilityLabel("Average heart rate \(Int(hr.rounded()))")
+                    HStack(spacing: 2) {
+                        Image(systemName: "heart.fill").font(.caption2)
+                        Text("\(Int(hr.rounded()))").font(.caption.monospacedDigit())
+                    }
+                    .foregroundStyle(.red)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("Average heart rate \(Int(hr.rounded()))")
                 }
             }
+            .frame(width: 44, alignment: .trailing)
         }
         .padding(.vertical, 2)
+    }
+}
+
+/// A Health workout's page: its numbers and heart rate.
+struct HealthActivityView: View {
+    let activity: Activity
+
+    var body: some View {
+        let style = ActivityStyle(kind: activity.kind, name: activity.name)
+        List {
+            Section {
+                HStack(spacing: 14) {
+                    ActivityBadge(style: style, size: 56)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(style.tag.uppercased()).font(.caption.weight(.heavy)).foregroundStyle(style.colour)
+                        Text(activity.name).font(.title3.bold())
+                        Text(activity.date.formatted(date: .abbreviated, time: .shortened)).font(.subheadline).foregroundStyle(.secondary)
+                    }
+                }
+                .padding(.vertical, 4)
+            }
+            Section {
+                stat("Duration", "clock", Fmt.minutes(activity.minutes * 60))
+                if activity.km > 0 {
+                    stat("Distance", "point.topleft.down.to.point.bottomright.curvepath", String(format: "%.2f km", activity.km))
+                    if activity.kind == .run || activity.kind == .walk {
+                        let pace = activity.minutes / activity.km
+                        stat("Pace", "speedometer", String(format: "%d:%02d /km", Int(pace), Int((pace - pace.rounded(.down)) * 60)))
+                    }
+                }
+                if let c = activity.calories { stat("Active calories", "flame.fill", "\(Int(c.rounded())) kcal") }
+                if let e = activity.effort {
+                    let n = Int(e.rounded())
+                    stat("Effort", "gauge.with.dots.needle.67percent", "\(n) · \(EffortScale.label(n))" + (activity.effortEstimated ? " (estimated)" : ""))
+                }
+                if let t = activity.temperatureC {
+                    stat("Weather", "thermometer.medium", WorkoutSummary.weatherText(temperatureC: t, humidity: activity.humidity, condition: activity.weatherCondition))
+                }
+                if !activity.counts { stat("Cycle", "circle.dashed", "Light workout, doesn't count") }
+            }
+            Section("Heart rate") { HeartRateChart(start: activity.date, end: activity.end) }
+        }
+        .navigationTitle(activity.date.formatted(.dateTime.day().month().year()))
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func stat(_ title: String, _ icon: String, _ value: String) -> some View {
+        LabeledContent { Text(value) } label: { Label(title, systemImage: icon) }
     }
 }
 
@@ -207,6 +340,8 @@ struct MonthCalendar: View {
     let marks: [Date: ActivityCalendar.Mark]
     /// Days with a workout that doesn't count towards the cycle, even if something else that day did.
     var light: Set<Date> = []
+    /// A non-gym active day's type, so a run day is orange as runs are everywhere else.
+    var styles: [Date: ActivityStyle] = [:]
     private let cal = Calendar.current
 
     var body: some View {
@@ -228,9 +363,10 @@ struct MonthCalendar: View {
                 }
             }
             HStack(spacing: 12) {
-                legend(Circle().fill(.tint), "Gym")
-                legend(Circle().fill(.green), "Other active")
-                legend(Circle().stroke(Color.primary, lineWidth: 1.5), "Light workout")
+                legend(Circle().fill(ActivityStyle.gym.colour), "Gym")
+                legend(Circle().fill(ActivityStyle.run.colour), "Run")
+                legend(Circle().fill(ActivityStyle.swim.colour), "Swim")
+                legend(Circle().stroke(Color.primary, lineWidth: 1.5), "Light")
             }
             .font(.caption2).foregroundStyle(.secondary)
         }
@@ -249,8 +385,8 @@ struct MonthCalendar: View {
                 .foregroundStyle(mark == .gym || mark == .other ? Color.white : cal.isDateInToday(day) ? Color.accentColor : Color.primary)
                 .background {
                     switch mark {
-                    case .gym: Circle().fill(.tint)
-                    case .other: Circle().fill(.green)
+                    case .gym: Circle().fill(ActivityStyle.gym.colour)
+                    case .other: Circle().fill((styles[day] ?? .other).colour)
                     case .notCounted: Circle().stroke(Color.primary, lineWidth: 1.5)
                     case nil: EmptyView()
                     }
@@ -411,7 +547,7 @@ enum BlockTimes {
             if let from = sets.compactMap(\.startedAt).min() ?? previousEnd, end > from {
                 let entries = b.orderedExercises
                 out.append(Span(id: b.persistentModelID, name: entries.map(\.exerciseName).joined(separator: " + "),
-                                start: from, end: end, colour: entries.first?.exercise?.muscleGroup.colour ?? .secondary))
+                                start: from, end: end, colour: entries.first?.exercise?.colour ?? .secondary))
             }
             previousEnd = end
         }

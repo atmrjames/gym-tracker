@@ -1,8 +1,8 @@
 import Foundation
 
 /// Something that may make a day active: a gym workout from the app, or a workout from Apple Health.
-public struct Activity: Equatable, Sendable, Codable {
-    public enum Kind: String, Sendable, Codable { case gym, run, swim, football, walk, other }
+public struct Activity: Hashable, Sendable, Codable {
+    public enum Kind: String, Sendable, Codable, CaseIterable { case gym, run, walk, swim, football, golf, other }
     public var date: Date
     public var kind: Kind
     public var name: String
@@ -17,16 +17,22 @@ public struct Activity: Equatable, Sendable, Codable {
     /// Average and peak heart rate across the workout (Apple Health), in bpm.
     public var avgHR: Double? = nil
     public var maxHR: Double? = nil
+    public var calories: Double? = nil
+    /// Apple Health's workout, to open it again for its heart rate.
+    public var healthID: UUID? = nil
+    public var end: Date { date.addingTimeInterval(minutes * 60) }
 
     public init(date: Date, kind: Kind, name: String, minutes: Double = 0, km: Double = 0) {
         self.date = date; self.kind = kind; self.name = name; self.minutes = minutes; self.km = km
     }
 
-    /// Spec section 8: gym, any run, swim or football; walks only over 10 km; anything else from 20 minutes.
+    /// Spec section 8: gym, any run, swim or football; walks only over 10 km; golf never (James, 11 Dec: a light
+    /// workout); anything else from 20 minutes.
     public var counts: Bool {
         switch kind {
         case .gym, .run, .swim, .football: true
         case .walk: km > 10
+        case .golf: false
         case .other: minutes >= 20
         }
     }
@@ -48,7 +54,7 @@ public extension Activity {
 
     /// Exercise names in lower case.
     static func kind(exercises names: Set<String>) -> Kind {
-        names == ["walking"] ? .walk : names == ["running"] ? .run : .gym
+        names == ["walking"] ? .walk : names == ["running"] ? .run : names == ["swimming"] ? .swim : .gym
     }
 
     /// For the app's own models: the names of the exercises with a completed set.

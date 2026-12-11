@@ -23,6 +23,8 @@ final class ActivityLog {
     private(set) var marks: [Date: ActivityCalendar.Mark] = [:]
     /// Start of each day with a light workout (one that doesn't count towards the cycle).
     private(set) var lightDays: Set<Date> = []
+    /// Each non-gym active day's main activity type, for the calendar's colours.
+    private(set) var dayStyles: [Date: ActivityStyle] = [:]
     /// Exercise use counts and last dates for the library, built with the gym days.
     private(set) var usage: [PersistentIdentifier: ExerciseUsage] = [:]
     /// What each finished workout's row shows, so scrolling History doesn't walk every set as rows appear.
@@ -39,8 +41,19 @@ final class ActivityLog {
         status = CycleStatus.compute(all)
         marks = ActivityCalendar.marks(all)
         lightDays = Set(all.filter { !$0.counts }.map { Calendar.current.startOfDay(for: $0.date) })
+        dayStyles = Self.styles(all)
         GymActions.syncWidget()
         Self.saveCache(Cache(gym: gym, health: health))
+    }
+
+    /// The longest counting non-gym activity of each day.
+    private static func styles(_ all: [Activity]) -> [Date: ActivityStyle] {
+        var best: [Date: Activity] = [:]
+        for a in all where a.counts && a.kind != .gym {
+            let day = Calendar.current.startOfDay(for: a.date)
+            if a.minutes > (best[day]?.minutes ?? -1) { best[day] = a }
+        }
+        return best.mapValues { ActivityStyle(kind: $0.kind, name: $0.name) }
     }
 
     /// The last gym and Health days, kept on disk so the calendar and streak open as they were instead of filling
@@ -71,6 +84,7 @@ final class ActivityLog {
             status = CycleStatus.compute(gym + health)
             marks = ActivityCalendar.marks(gym + health)
             lightDays = Set((gym + health).filter { !$0.counts }.map { Calendar.current.startOfDay(for: $0.date) })
+            dayStyles = Self.styles(gym + health)
         }
         ready = true
     }
@@ -121,7 +135,6 @@ final class ActivityLog {
             for w in list {
                 var a = Activity(health: w)
                 if let e = await HealthWorkout.effort(for: w) { a.effort = e.score; a.effortEstimated = e.estimated }
-                (a.avgHR, a.maxHR) = HealthWorkout.heartRate(of: w)
                 if let weather = HealthWeather(w) {
                     a.temperatureC = weather.temperatureC
                     a.humidity = weather.humidity
@@ -238,12 +251,16 @@ extension Activity {
         case .swimming: .swim
         case .soccer, .australianFootball, .americanFootball, .rugby: .football
         case .walking, .hiking: .walk
+        case .golf: .golf
         case .traditionalStrengthTraining, .functionalStrengthTraining: .gym
         default: .other
         }
         let distance = [HKQuantityType(.distanceWalkingRunning), HKQuantityType(.distanceSwimming)]
             .compactMap { w.statistics(for: $0)?.sumQuantity()?.doubleValue(for: .meter()) }.first ?? 0
         self.init(date: w.startDate, kind: kind, name: type.displayName, minutes: w.duration / 60, km: distance / 1000)
+        (avgHR, maxHR) = HealthWorkout.heartRate(of: w)
+        calories = w.statistics(for: HKQuantityType(.activeEnergyBurned))?.sumQuantity()?.doubleValue(for: .kilocalorie())
+        healthID = w.uuid
     }
 }
 

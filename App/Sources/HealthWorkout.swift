@@ -117,7 +117,7 @@ enum HealthWorkout {
     @discardableResult
     static func backfill(_ context: ModelContext, full: Bool = false) async -> BackfillReport? {
         guard UserDefaults.standard.bool(forKey: askedKey) else { return nil }
-        let lastKey = "health.backfill.v3"   // v3: average heart rate too, so one full pass
+        let lastKey = "health.backfill.v4"   // v4: heart rate and calories too, so one full pass
         let last = full ? nil : UserDefaults.standard.object(forKey: lastKey) as? Date
         if let last, last > .now.addingTimeInterval(-20 * 3600) { return nil }
         _ = await authorise()   // asks once more for Apple's estimated effort, added in this version
@@ -127,7 +127,7 @@ enum HealthWorkout {
             $0.statusRaw == "completed" && $0.startedAt != nil
         })) else { return nil }
         let candidates = all.filter {
-            ($0.sessionRPE == nil || $0.temperatureC == nil || $0.weatherSymbol == nil || $0.avgHeartRate == nil)
+            ($0.sessionRPE == nil || $0.temperatureC == nil || $0.weatherSymbol == nil || $0.avgHeartRate == nil || $0.activeCalories == nil)
                 && ($0.startedAt ?? .distantPast) >= since
         }
         var report = BackfillReport()
@@ -150,6 +150,9 @@ enum HealthWorkout {
             if w.avgHeartRate == nil, let hk {
                 (w.avgHeartRate, w.maxHeartRate) = heartRate(of: hk)
                 if w.avgHeartRate != nil { report.heartRate += 1 }
+            }
+            if w.activeCalories == nil, let hk {
+                w.activeCalories = hk.statistics(for: HKQuantityType(.activeEnergyBurned))?.sumQuantity()?.doubleValue(for: .kilocalorie())
             }
             if w.sessionRPE == nil, let hk, let e = await effort(for: hk) {
                 w.sessionRPE = e.score.rounded()

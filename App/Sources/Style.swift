@@ -65,33 +65,68 @@ extension MuscleGroup {
     }
 }
 
-/// How a workout or Health activity looks in lists: its type's symbol, colour and tag (James, 11 Dec).
-struct ActivityStyle {
+/// One look per activity type everywhere in the app (James, 11 Dec): the same symbol, colour and name on Home,
+/// the recent list, the calendar, the charts and the cardio exercises in the library.
+struct ActivityStyle: Hashable {
     var symbol: String
     var colour: Color
     var tag: String
 
+    static let gym = ActivityStyle("figure.strengthtraining.traditional", .teal, "Gym")
+    static let run = ActivityStyle("figure.run", .orange, "Run")
+    static let walk = ActivityStyle("figure.walk", .yellow, "Walk")
+    static let hike = ActivityStyle("figure.hiking", .yellow, "Hike")
+    static let swim = ActivityStyle("figure.pool.swim", .blue, "Swim")
+    static let football = ActivityStyle("figure.soccer", .indigo, "Football")
+    static let golf = ActivityStyle("figure.golf", .mint, "Golf")
+    static let ride = ActivityStyle("figure.outdoor.cycle", .green, "Ride")
+    static let bike = ActivityStyle("figure.indoor.cycle", .green, "Bike")
+    static let row = ActivityStyle("figure.rower", .cyan, "Row")
+    static let elliptical = ActivityStyle("figure.elliptical", .pink, "Elliptical")
+    static let boxing = ActivityStyle("figure.boxing", .red, "Boxing")
+    static let yoga = ActivityStyle("figure.yoga", .purple, "Yoga")
+    static let hiit = ActivityStyle("figure.highintensity.intervaltraining", .pink, "HIIT")
+    static let tennis = ActivityStyle("figure.tennis", .green, "Tennis")
+    static let other = ActivityStyle("figure.mixed.cardio", .purple, "Other")
+
     init(kind: Activity.Kind, name: String) {
         switch kind {
-        case .gym: self.init("figure.strengthtraining.traditional", .teal, "Gym")
-        case .run: self.init("figure.run", .orange, "Run")
-        case .walk: self.init(name == "Hiking" ? "figure.hiking" : "figure.walk", .yellow, name == "Hiking" ? "Hike" : "Walk")
-        case .swim: self.init("figure.pool.swim", .blue, "Swim")
-        case .football: self.init("figure.soccer", .green, name)
+        case .gym: self = .gym
+        case .run: self = .run
+        case .walk: self = name == "Hiking" ? .hike : .walk
+        case .swim: self = .swim
+        case .football: self = .football
+        case .golf: self = .golf
         case .other:
             switch name {
-            case "Golf": self.init("figure.golf", .mint, name)
-            case "Cycling": self.init("figure.outdoor.cycle", .green, "Ride")
-            case "Yoga": self.init("figure.yoga", .purple, name)
-            case "Tennis": self.init("figure.tennis", .green, name)
-            case "Boxing": self.init("figure.boxing", .red, name)
-            case "Rowing": self.init("figure.rower", .cyan, name)
-            case "Elliptical": self.init("figure.elliptical", .pink, name)
-            case "HIIT": self.init("figure.highintensity.intervaltraining", .pink, name)
-            default: self.init("figure.mixed.cardio", .purple, name == "Workout" ? "Other" : name)
+            case "Cycling": self = .ride
+            case "Yoga": self = .yoga
+            case "Tennis": self = .tennis
+            case "Boxing": self = .boxing
+            case "Rowing": self = .row
+            case "Elliptical": self = .elliptical
+            case "HIIT": self = .hiit
+            default: self = .other
             }
         }
     }
+
+    /// A cardio exercise in the library or a workout looks like the activity it is: Walking like a walk.
+    static func cardio(exerciseName name: String) -> ActivityStyle {
+        let n = name.lowercased()
+        if n.contains("walk") { return .walk }
+        if n.contains("run") || n.contains("treadmill") { return .run }
+        if n.contains("swim") { return .swim }
+        if n.contains("bike") || n.contains("cycl") { return .bike }
+        if n.contains("row") { return .row }
+        if n.contains("elliptical") || n.contains("cross trainer") { return .elliptical }
+        if n.contains("box") || n.contains("bag") { return .boxing }
+        return .other
+    }
+
+    /// Plural label for filters: "Runs", "Walks".
+    static let filters: [(label: String, kind: Activity.Kind)] =
+        [("Gym", .gym), ("Runs", .run), ("Walks", .walk), ("Swims", .swim), ("Football", .football), ("Golf", .golf), ("Other", .other)]
 
     private init(_ symbol: String, _ colour: Color, _ tag: String) { self.symbol = symbol; self.colour = colour; self.tag = tag }
 }
@@ -155,6 +190,11 @@ extension GymEquipment {
 }
 
 extension Exercise {
+    /// Cardio in its activity's colour (a walk is yellow everywhere); everything else in its muscle group's.
+    var colour: Color {
+        muscleGroup == .cardio ? ActivityStyle.cardio(exerciseName: name).colour : muscleGroup.colour
+    }
+
     /// The colour group: cardio and mobility by class, else from the primary muscles.
     var muscleGroup: MuscleGroup {
         MuscleGroup(class: exerciseClass, primary: primaryMuscles.compactMap(Muscle.init(rawValue:)),
@@ -192,7 +232,7 @@ struct ExerciseIcon: View {
         let c = exercise?.exerciseClass
         Image(systemName: Self.checked(c?.symbol(name: name) ?? "dumbbell.fill"))
             .font(size)
-            .foregroundStyle(exercise?.muscleGroup.colour ?? .secondary)
+            .foregroundStyle(exercise?.colour ?? .secondary)
             .frame(minWidth: 26)
             .accessibilityLabel(exercise.map { $0.muscleGroup.label } ?? "Exercise")
     }

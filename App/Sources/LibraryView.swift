@@ -156,7 +156,7 @@ struct ExerciseDetailView: View {
             let c = exercise.exerciseClass
             Section {
                 HStack(spacing: 16) {
-                    let colour = exercise.muscleGroup.colour
+                    let colour = exercise.colour
                     Image(systemName: ExerciseIcon.checked(c.symbol(name: exercise.name)))
                         .font(.system(size: 40)).foregroundStyle(colour)
                         .frame(width: 64, height: 64)
