@@ -36,7 +36,7 @@ final class ImportModel {
                 return
             }
             status = "Importing your history…"
-            let result = try await HistoryImporter(modelContainer: container).importFitBod(text: text) { [weak self] p in
+            let result = try await HistoryImporter.background(container, HistoryImporter.init(modelContainer:)).importFitBod(text: text) { [weak self] p in
                 Task { @MainActor in self?.progress = p }
             }
             status = "FitBod history: \(result.workoutsAdded) workouts and \(result.setsAdded) sets added, "
@@ -64,7 +64,7 @@ final class ImportModel {
         progress = 0
         status = "Restoring…"
         do {
-            let result = try await HistoryImporter(modelContainer: container).restore(backup) { [weak self] p in
+            let result = try await HistoryImporter.background(container, HistoryImporter.init(modelContainer:)).restore(backup) { [weak self] p in
                 Task { @MainActor in self?.progress = p }
             }
             status = "Restored: \(result.workoutsAdded) workouts and \(result.setsAdded) sets added, "

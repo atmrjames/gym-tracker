@@ -134,7 +134,7 @@ final class Exporter {
         let now = Date()
         let texts: [ExportFile: String]
         do {
-            texts = try await ExportBuilder(modelContainer: container).build(exportedAt: now, contextLog: contextLogInfo(),
+            texts = try await ExportBuilder.background(container, ExportBuilder.init(modelContainer:)).build(exportedAt: now, contextLog: contextLogInfo(),
                                                                                     cardio: ActivityLog.shared.cardio)
         } catch {
             for file in ExportFile.allCases where fileNames[file] != nil { problems[file] = error.localizedDescription }

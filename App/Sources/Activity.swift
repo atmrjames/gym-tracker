@@ -41,7 +41,7 @@ final class ActivityLog {
     /// Rebuilds the gym days off the main thread (840 workouts' sets take seconds to walk), only when the
     /// workouts have changed since the last build: tab switches used to rebuild every time.
     func refresh(_ container: ModelContainer, force: Bool = false) async {
-        let builder = ActivityBuilder(modelContainer: container)
+        let builder = await ActivityBuilder.background(container, ActivityBuilder.init(modelContainer:))
         guard let key = try? await builder.key(), force || key != builtFor else {
             if !Calendar.current.isDateInToday(computedOn) { recompute() }   // a new day moves the cycle on
             return
@@ -103,10 +103,34 @@ actor ActivityBuilder {
             + "\(try modelContext.fetch(latest).first?.endedAt?.timeIntervalSince1970 ?? 0)"
     }
 
+    /// Four flat fetches, then walking each completed set up to its workout: to-one links between objects already
+    /// loaded need no further trips to the database. (Building full WorkoutRecords fetched every workout's blocks,
+    /// exercises and sets separately: about 4.5 s for 838 workouts.)
     func build() throws -> (days: [Activity], usage: [PersistentIdentifier: ExerciseUsage]) {
-        let days = try GymStore(modelContext).records().compactMap(Activity.init(workout:))
+        let workouts = try modelContext.fetch(FetchDescriptor<Workout>(predicate: #Predicate { $0.statusRaw == "completed" }))
+        _ = try modelContext.fetch(FetchDescriptor<WorkoutBlock>())
+        let uses = try modelContext.fetch(FetchDescriptor<WorkoutExercise>())
+        _ = try modelContext.fetch(FetchDescriptor<Exercise>())
+        let sets = try modelContext.fetch(FetchDescriptor<WorkoutSet>(predicate: #Predicate { $0.statusRaw == "completed" }))
+
+        struct Done { var names: Set<String> = []; var km = 0.0; var seconds = 0.0 }
+        var done: [PersistentIdentifier: Done] = [:]
+        for s in sets {
+            guard let e = s.workoutExercise, let w = e.block?.workout else { continue }
+            var d = done[w.persistentModelID] ?? Done()
+            d.names.insert(e.exerciseName)
+            d.km += (s.distanceM ?? 0) / 1000
+            d.seconds += s.durationS ?? 0
+            done[w.persistentModelID] = d
+        }
+        let days = workouts.compactMap { w -> Activity? in
+            guard let date = w.startedAt, let d = done[w.persistentModelID] else { return nil }
+            let minutes = w.endedAt.map { $0.timeIntervalSince(date) / 60 } ?? d.seconds / 60
+            return Activity.workout(date: date, name: w.name, exercises: Array(d.names), minutes: minutes, km: d.km)
+        }.sorted { $0.date < $1.date }
+
         var usage: [PersistentIdentifier: ExerciseUsage] = [:]
-        for use in try modelContext.fetch(FetchDescriptor<WorkoutExercise>()) {
+        for use in uses {
             guard let id = use.exercise?.persistentModelID else { continue }
             var u = usage[id] ?? ExerciseUsage()
             u.count += 1
@@ -114,6 +138,14 @@ actor ActivityBuilder {
             usage[id] = u
         }
         return (days, usage)
+    }
+}
+
+/// A model actor runs on the queue it was made on, so one made on the main actor does its work there and freezes
+/// the app. These make them off the main thread.
+extension ModelActor {
+    static func background(_ container: ModelContainer, _ make: @escaping @Sendable (ModelContainer) -> Self) async -> Self {
+        await Task.detached { make(container) }.value
     }
 }
 
