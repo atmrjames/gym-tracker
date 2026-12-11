@@ -88,7 +88,14 @@ struct WorkoutSummaryView: View {
         .navigationTitle("Summary")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear { notes = workout.notes ?? "" }
-        .task(id: workout.healthKitWorkoutID) { calories = await HealthWorkout.calories(workout) }
+        .task(id: workout.healthKitWorkoutID) {
+            // A workout the Watch recorded reaches the iPhone's Health a little after it ends: keep looking.
+            for _ in 0..<12 where workout.healthKitWorkoutID == nil && HealthWorkout.belongsInHealth(workout) {
+                await HealthWorkout.save(workout, context)
+                if workout.healthKitWorkoutID == nil { try? await Task.sleep(for: .seconds(10)) }
+            }
+            calories = await HealthWorkout.calories(workout)
+        }
         .onDisappear(perform: saveNotes)
     }
 

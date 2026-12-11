@@ -1,0 +1,188 @@
+import SwiftUI
+import WatchKit
+
+struct WatchRootView: View {
+    @State private var workout = WatchWorkout.shared
+    @State private var page = 1
+
+    var body: some View {
+        if let snapshot = workout.snapshot, !snapshot.ended {
+            TabView(selection: $page) {
+                ControlsPage(workout: workout).tag(0)
+                SetPage(workout: workout, snapshot: snapshot).tag(1)
+                UpNextPage(snapshot: snapshot).tag(2)
+            }
+            .tabViewStyle(.page)
+        } else {
+            VStack(spacing: 8) {
+                Image(systemName: "dumbbell.fill").font(.title)
+                Text(workout.running ? "Connecting to your iPhone…" : "Start a workout on your iPhone and it opens here.")
+                    .multilineTextAlignment(.center).font(.footnote)
+                if let problem = workout.problem { Text(problem).font(.caption2).foregroundStyle(.orange) }
+            }
+        }
+    }
+}
+
+/// Like the Workout app's left page: end the workout (with its session effort), from anywhere.
+struct ControlsPage: View {
+    let workout: WatchWorkout
+    @State private var confirming = false
+    @State private var askingEffort = false
+    @State private var effort = 7
+
+    var body: some View {
+        VStack(spacing: 10) {
+            if let hr = workout.heartRate { Label("\(Int(hr))", systemImage: "heart.fill").foregroundStyle(.red).font(.title3) }
+            Button(role: .destructive) { confirming = true } label: { Label("End workout", systemImage: "xmark") }
+                .tint(.red)
+        }
+        .confirmationDialog("End the workout?", isPresented: $confirming) {
+            Button("End workout", role: .destructive) { askingEffort = true }
+            Button("Keep going", role: .cancel) {}
+        }
+        .sheet(isPresented: $askingEffort) {
+            VStack {
+                Text("How hard was it?").font(.headline)
+                Picker("Effort", selection: $effort) { ForEach(1...10, id: \.self) { Text("\($0)").tag($0) } }
+                    .pickerStyle(.wheel).frame(height: 60)
+                Button("Save") { askingEffort = false; workout.end(rpe: Double(effort)) }.tint(.green)
+                Button("Skip") { askingEffort = false; workout.end(rpe: nil) }.font(.footnote)
+            }
+        }
+    }
+}
+
+struct SetPage: View {
+    let workout: WatchWorkout
+    let snapshot: WatchSnapshot
+    /// Moved on when the rest ends, so the page switches from the countdown to the next set by itself.
+    @State private var now = Date.now
+
+    var body: some View {
+        page
+            .task(id: snapshot.restEnds) {
+                now = .now
+                guard let ends = snapshot.restEnds, ends > .now else { return }
+                try? await Task.sleep(for: .seconds(ends.timeIntervalSinceNow))
+                guard !Task.isCancelled else { return }
+                now = .now
+                WKInterfaceDevice.current().play(.notification)   // rest done
+            }
+    }
+
+    @ViewBuilder private var page: some View {
+        if let ends = snapshot.restEnds, ends > now {
+            RestView(workout: workout, ends: ends, next: snapshot.next)
+        } else if let set = snapshot.next {
+            LogSetView(workout: workout, set: set).id(set.id)
+        } else {
+            VStack(spacing: 6) {
+                Image(systemName: "checkmark.circle.fill").font(.title).foregroundStyle(.green)
+                Text("All sets done. Swipe right to end.").font(.footnote).multilineTextAlignment(.center)
+            }
+        }
+    }
+}
+
+struct RestView: View {
+    let workout: WatchWorkout
+    let ends: Date
+    let next: WatchSet?
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { context in
+            VStack(spacing: 6) {
+                Text("Rest").font(.caption).foregroundStyle(.secondary)
+                if context.date < ends {
+                    Text(timerInterval: context.date...ends, countsDown: true).font(.system(size: 40, weight: .semibold).monospacedDigit())
+                }
+                if let next { Text("Next: \(next.exercise)").font(.caption2).lineLimit(1) }
+                HStack {
+                    Button("+30 s") { workout.addRest() }
+                    Button("Skip") { workout.skipRest() }
+                }
+                .font(.footnote)
+            }
+        }
+    }
+}
+
+/// The set to do: adjust with the Digital Crown (tap reps or kg to choose which), then Log.
+struct LogSetView: View {
+    let workout: WatchWorkout
+    let set: WatchSet
+    @State private var reps = 0.0
+    @State private var kgIndex = 0.0
+    @State private var seconds = 0.0
+    @State private var editingKg = false
+    @FocusState private var focused: Bool
+
+    private var loads: [Double] {
+        self.set.loads.isEmpty ? stride(from: 0, through: 300, by: 0.5).map { $0 } : set.loads
+    }
+    private var kg: Double? { self.set.kg == nil && set.loads.isEmpty ? nil : loads[min(max(Int(kgIndex.rounded()), 0), loads.count - 1)] }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(set.exercise).font(.headline).lineLimit(2)
+                Text(set.label + " · " + set.target).font(.caption2).foregroundStyle(.secondary).lineLimit(2)
+                if let p = set.precaution { Text(p).font(.caption2).foregroundStyle(.orange).lineLimit(3) }
+                HStack {
+                    if set.timed {
+                        value("\(Int(seconds)) s", selected: true)
+                    } else {
+                        value("\(Int(reps)) reps", selected: !editingKg).onTapGesture { editingKg = false }
+                        if let kg { value(Self.kg(kg), selected: editingKg).onTapGesture { editingKg = true } }
+                    }
+                }
+                .focusable()
+                .focused($focused)
+                .digitalCrownRotation(crownBinding, from: 0, through: crownMax, by: 1, sensitivity: .low)
+                HStack {
+                    Button { workout.log(set, reps: set.timed ? nil : Int(reps), kg: set.timed ? nil : kg, seconds: set.timed ? seconds : nil) }
+                        label: { Label("Log", systemImage: "checkmark") }
+                        .tint(.green)
+                    Button { workout.skip(set) } label: { Image(systemName: "forward.end") }.frame(width: 44)
+                }
+            }
+        }
+        .onAppear {
+            reps = Double(set.reps ?? 0)
+            seconds = (set.seconds ?? 60).rounded()
+            if let target = set.kg { kgIndex = Double(loads.enumerated().min { abs($0.element - target) < abs($1.element - target) }?.offset ?? 0) }
+            focused = true
+        }
+    }
+
+    private var crownBinding: Binding<Double> {
+        self.set.timed ? $seconds : editingKg ? $kgIndex : $reps
+    }
+    private var crownMax: Double { self.set.timed ? 3600 : editingKg ? Double(loads.count - 1) : 100 }
+
+    private func value(_ text: String, selected: Bool) -> some View {
+        Text(text).font(.title3.monospacedDigit().bold())
+            .padding(.horizontal, 6).padding(.vertical, 2)
+            .background(selected ? Color.green.opacity(0.3) : .clear, in: .rect(cornerRadius: 6))
+    }
+
+    static func kg(_ v: Double) -> String { (v == v.rounded() ? String(Int(v)) : String(format: "%.1f", v)) + " kg" }
+}
+
+struct UpNextPage: View {
+    let snapshot: WatchSnapshot
+
+    var body: some View {
+        List {
+            Section("\(snapshot.done) of \(snapshot.sets.filter { $0.status != .skipped }.count) done") {
+                ForEach(snapshot.sets.filter { $0.status == .planned }.prefix(8)) { s in
+                    VStack(alignment: .leading) {
+                        Text(s.exercise).font(.footnote).lineLimit(1)
+                        Text(s.label + " · " + s.target).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                }
+            }
+        }
+    }
+}

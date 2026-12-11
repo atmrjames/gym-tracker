@@ -49,7 +49,14 @@ struct WorkoutSessionView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             if active, let start = workout.startedAt {
-                ToolbarItem(placement: .principal) { Text(start, style: .timer).monospacedDigit().font(.headline) }
+                ToolbarItem(placement: .principal) {
+                    HStack(spacing: 8) {
+                        Text(start, style: .timer).monospacedDigit().font(.headline)
+                        if let hr = WatchLink.shared.heartRate {
+                            Label("\(Int(hr))", systemImage: "heart.fill").font(.subheadline.monospacedDigit()).foregroundStyle(.red)
+                        }
+                    }
+                }
                 ToolbarItem(placement: .confirmationAction) { Button("End") { confirmEnd = true } }
             }
         }

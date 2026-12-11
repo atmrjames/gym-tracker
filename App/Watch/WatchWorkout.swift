@@ -1,0 +1,214 @@
+import Foundation
+import HealthKit
+import WatchKit
+
+/// The Watch's HealthKit workout session (heart rate, calories, the Health workout), mirrored to the iPhone,
+/// which owns the app's workout. Commands not yet confirmed by an iPhone snapshot are kept on disk and sent
+/// again, so a dropped connection or an app relaunch loses no sets.
+@MainActor @Observable
+final class WatchWorkout: NSObject {
+    static let shared = WatchWorkout()
+
+    private(set) var snapshot: WatchSnapshot?
+    private(set) var heartRate: Double?
+    private(set) var running = false
+    private(set) var problem: String?
+    private(set) var pending: [WatchMessage] = []
+
+    let store = HKHealthStore()
+    private var session: HKWorkoutSession?
+    private var builder: HKLiveWorkoutBuilder?
+    private var lastHeartRateSent = Date.distantPast
+    private let pendingURL = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("pending.json")
+    private let snapshotURL = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("snapshot.json")
+
+    override init() {
+        super.init()
+        pending = (try? Data(contentsOf: pendingURL)).flatMap { try? JSONDecoder().decode([WatchMessage].self, from: $0) } ?? []
+        snapshot = (try? Data(contentsOf: snapshotURL)).flatMap { try? JSONDecoder().decode(WatchSnapshot.self, from: $0) }
+    }
+
+    func start(_ configuration: HKWorkoutConfiguration) async {
+        guard session == nil else { return }
+        let share: Set<HKSampleType> = [HKObjectType.workoutType(), HKQuantityType(.heartRate), HKQuantityType(.activeEnergyBurned)]
+        let read: Set<HKObjectType> = [HKObjectType.workoutType(), HKQuantityType(.heartRate), HKQuantityType(.activeEnergyBurned)]
+        try? await store.requestAuthorization(toShare: share, read: read)
+        do {
+            let session = try HKWorkoutSession(healthStore: store, configuration: configuration)
+            let builder = session.associatedWorkoutBuilder()
+            builder.dataSource = HKLiveWorkoutDataSource(healthStore: store, workoutConfiguration: configuration)
+            attach(session, builder)
+            pending = []; snapshot = nil; persist()
+            let start = Date()
+            session.startActivity(with: start)
+            try await builder.beginCollection(at: start)
+            try await session.startMirroringToCompanionDevice()
+            problem = nil
+        } catch {
+            problem = "Couldn't start: \(error.localizedDescription)"
+        }
+    }
+
+    func recover() {
+        guard session == nil else { return }
+        store.recoverActiveWorkoutSession { session, _ in
+            guard let session else { return }
+            Task { @MainActor in
+                let me = WatchWorkout.shared
+                me.attach(session, session.associatedWorkoutBuilder())
+                try? await session.startMirroringToCompanionDevice()
+                me.flush()
+            }
+        }
+    }
+
+    // MARK: Commands
+
+    func log(_ set: WatchSet, reps: Int?, kg: Double?, seconds: Double?) {
+        let message = WatchMessage.log(set: set.id, reps: reps, kg: kg, seconds: seconds, at: .now)
+        // Shown at once; the iPhone's next snapshot confirms it.
+        edit(set.id) { $0.status = .completed; $0.reps = reps; $0.kg = kg; $0.seconds = seconds }
+        if var s = snapshot, s.sets.contains(where: { $0.status == .planned }) {
+            s.restEnds = set.restS > 0 ? Date.now.addingTimeInterval(TimeInterval(set.restS)) : nil
+            snapshot = s
+        }
+        WKInterfaceDevice.current().play(.success)
+        queue(message)
+    }
+
+    func skip(_ set: WatchSet) {
+        edit(set.id) { $0.status = .skipped }
+        queue(.skip(set: set.id))
+    }
+
+    func addRest() {
+        if var s = snapshot { s.restEnds = max(s.restEnds ?? .now, .now).addingTimeInterval(30); snapshot = s }
+        send(.addRest(seconds: 30))
+    }
+
+    func skipRest() {
+        if var s = snapshot { s.restEnds = nil; snapshot = s }
+        send(.skipRest)
+    }
+
+    /// Tells the iPhone (with the session effort), then ends the session, which saves the Health workout.
+    func end(rpe: Double?) {
+        queue(.end(rpe: rpe))
+        Task {
+            try? await Task.sleep(for: .seconds(2))
+            session?.end()
+        }
+    }
+
+    // MARK: Plumbing
+
+    private func edit(_ id: UUID, _ change: (inout WatchSet) -> Void) {
+        guard var s = snapshot, let i = s.sets.firstIndex(where: { $0.id == id }) else { return }
+        change(&s.sets[i])
+        snapshot = s
+        persist()
+    }
+
+    private func queue(_ message: WatchMessage) {
+        pending.append(message)
+        persist()
+        send(message)
+    }
+
+    /// Sends everything not yet confirmed, in order. The iPhone ignores what it already has.
+    private func flush() { for m in pending { send(m) } }
+
+    private func send(_ message: WatchMessage) {
+        guard let session, let data = message.data else { return }
+        Task { try? await session.sendToRemoteWorkoutSession(data: data) }
+    }
+
+    private func received(_ s: WatchSnapshot) {
+        let hadPending = !pending.isEmpty
+        // A command is confirmed once the iPhone's snapshot shows it applied.
+        pending.removeAll { m in
+            switch m {
+            case let .log(id, _, _, _, _): s.sets.first { $0.id == id }?.status == .completed
+            case let .skip(id): s.sets.first { $0.id == id }?.status != .planned
+            case .end: s.ended
+            default: true
+            }
+        }
+        snapshot = s
+        if s.ended { pending = [] }
+        persist()
+        if hadPending && !pending.isEmpty { flush() }
+        if !s.ended, builder?.metadata[HKMetadataKeyExternalUUID] == nil {
+            // Lets the iPhone find this workout in Health and link it to the app's workout.
+            Task { try? await builder?.addMetadata([HKMetadataKeyExternalUUID: s.workoutID.uuidString,
+                                                     HKMetadataKeyWorkoutBrandName: s.name]) }
+        }
+    }
+
+    private func persist() {
+        try? JSONEncoder().encode(pending).write(to: pendingURL, options: .atomic)
+        if let snapshot { try? JSONEncoder().encode(snapshot).write(to: snapshotURL, options: .atomic) }
+        else { try? FileManager.default.removeItem(at: snapshotURL) }
+    }
+
+    private func attach(_ session: HKWorkoutSession, _ builder: HKLiveWorkoutBuilder) {
+        self.session = session
+        self.builder = builder
+        session.delegate = self
+        builder.delegate = self
+        running = true
+    }
+
+    private func finish(at date: Date) async {
+        if let builder {
+            try? await builder.endCollection(at: date)
+            _ = try? await builder.finishWorkout()
+        }
+        session = nil; builder = nil; running = false; heartRate = nil
+        snapshot = nil; pending = []; persist()
+    }
+
+    fileprivate func collected(_ bpm: Double) {
+        heartRate = bpm
+        // The iPhone shows it live; every 5 s is plenty.
+        if Date.now.timeIntervalSince(lastHeartRateSent) >= 5 {
+            lastHeartRateSent = .now
+            send(.heartRate(bpm))
+        }
+    }
+
+    fileprivate func handle(_ message: WatchMessage) {
+        if case let .snapshot(s) = message { received(s) }
+    }
+
+    fileprivate func ended(at date: Date) { Task { await finish(at: date) } }
+}
+
+extension WatchWorkout: HKWorkoutSessionDelegate {
+    nonisolated func workoutSession(_ workoutSession: HKWorkoutSession, didChangeTo toState: HKWorkoutSessionState,
+                                    from fromState: HKWorkoutSessionState, date: Date) {
+        guard toState == .ended else { return }
+        Task { @MainActor in WatchWorkout.shared.ended(at: date) }
+    }
+
+    nonisolated func workoutSession(_ workoutSession: HKWorkoutSession, didFailWithError error: Error) {}
+
+    nonisolated func workoutSession(_ workoutSession: HKWorkoutSession, didReceiveDataFromRemoteWorkoutSession data: [Data]) {
+        let messages = data.compactMap(WatchMessage.decode)
+        Task { @MainActor in for m in messages { WatchWorkout.shared.handle(m) } }
+    }
+
+    nonisolated func workoutSession(_ workoutSession: HKWorkoutSession, didDisconnectFromRemoteDeviceWithError error: Error?) {}
+}
+
+extension WatchWorkout: HKLiveWorkoutBuilderDelegate {
+    nonisolated func workoutBuilderDidCollectEvent(_ workoutBuilder: HKLiveWorkoutBuilder) {}
+
+    nonisolated func workoutBuilder(_ workoutBuilder: HKLiveWorkoutBuilder, didCollectDataOf collectedTypes: Set<HKSampleType>) {
+        let bpm = HKUnit.count().unitDivided(by: .minute())
+        guard let hr = workoutBuilder.statistics(for: HKQuantityType(.heartRate))?.mostRecentQuantity()?.doubleValue(for: bpm) else { return }
+        Task { @MainActor in WatchWorkout.shared.collected(hr) }
+    }
+}

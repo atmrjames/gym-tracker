@@ -11,3 +11,5 @@ PoC/Widget/Info.plist
 App/Sources/Info.plist
 App/Sources/*.entitlements
 App/Widget/Info.plist
+App/Watch/Info.plist
+App/Watch/*.entitlements

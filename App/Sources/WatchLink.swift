@@ -1,0 +1,158 @@
+import Foundation
+import HealthKit
+import SwiftData
+import GymCore
+import GymStore
+
+/// The iPhone's half of the Watch workout. Starting a workout asks the Watch to start a HealthKit session (it
+/// records heart rate and calories and saves the Health workout), which it mirrors back here. Sets logged on
+/// either device are applied to the app's workout here, and the Watch gets a fresh snapshot after every change.
+/// Without a Watch the iPhone carries on alone and saves the Health workout itself (HealthWorkout).
+@MainActor @Observable
+final class WatchLink: NSObject {
+    static let shared = WatchLink()
+
+    private(set) var heartRate: Double?
+    private(set) var connected = false
+    private var session: HKWorkoutSession?
+    /// Held strongly: the mirrored builder's delegate is weak and nothing else keeps the builder alive.
+    private var builder: HKLiveWorkoutBuilder?
+    private let recordedKey = "watch.recorded"
+
+    /// At launch, before anything else, so a mirrored session is caught even when it relaunches the app.
+    func listen() {
+        HealthWorkout.store.workoutSessionMirroringStartHandler = { session in
+            Task { @MainActor in WatchLink.shared.attach(session) }
+        }
+    }
+
+    /// Asks the Watch to start; if there's no Watch app or it can't be reached, the workout simply runs on the iPhone.
+    func start(_ workout: Workout) {
+        Task {
+            guard await HealthWorkout.authorise() else { return }
+            let configuration = HKWorkoutConfiguration()
+            configuration.activityType = .functionalStrengthTraining
+            configuration.locationType = .indoor
+            try? await HealthWorkout.store.startWatchApp(toHandle: configuration)
+        }
+    }
+
+    /// The Watch recorded this workout, so it saves the Health workout and the iPhone only links to it.
+    func recorded(_ uid: UUID) -> Bool {
+        (UserDefaults.standard.stringArray(forKey: recordedKey) ?? []).contains(uid.uuidString)
+    }
+
+    /// Sends the workout as it now stands; a finished workout also ends the Watch's session.
+    func update(_ workout: Workout) {
+        guard let session else { return }
+        send(.snapshot(Self.snapshot(workout)))
+        if workout.status == .completed {
+            Task {
+                try? await Task.sleep(for: .seconds(2))   // let the last snapshot arrive first
+                session.end()
+            }
+        }
+    }
+
+    private func attach(_ session: HKWorkoutSession) {
+        self.session = session
+        session.delegate = self
+        let builder = session.associatedWorkoutBuilder()
+        builder.delegate = self
+        self.builder = builder
+        connected = true
+        guard let workout = activeWorkout() else { return }
+        var recorded = UserDefaults.standard.stringArray(forKey: recordedKey) ?? []
+        if !recorded.contains(workout.uid.uuidString) {
+            recorded = Array((recorded + [workout.uid.uuidString]).suffix(50))
+            UserDefaults.standard.set(recorded, forKey: recordedKey)
+        }
+        update(workout)
+    }
+
+    private func activeWorkout() -> Workout? {
+        guard let context = AppStore.container?.mainContext else { return nil }
+        return try? context.fetch(FetchDescriptor<Workout>(predicate: #Predicate { $0.statusRaw == "active" })).first
+    }
+
+    private func send(_ message: WatchMessage) {
+        guard let session, let data = message.data else { return }
+        Task { try? await session.sendToRemoteWorkoutSession(data: data) }
+    }
+
+    private func receive(_ message: WatchMessage) {
+        guard let context = AppStore.container?.mainContext, let workout = activeWorkout() else { return }
+        func set(_ id: UUID) -> WorkoutSet? { workout.executionOrder.first { $0.uid == id } }
+        switch message {
+        case let .log(id, reps, kg, seconds, at):
+            guard let s = set(id), s.status == .planned else { update(workout); return }   // already logged: resend state
+            Session.log(s, reps: reps, weightKg: kg, durationS: seconds, distanceM: nil, in: workout, context)
+            s.loggedAt = at
+            try? context.save()
+        case let .skip(id):
+            guard let s = set(id), s.status == .planned else { update(workout); return }
+            Session.skip(s, true, context)
+        case let .addRest(seconds): Session.addRest(seconds, workout, context)
+        case .skipRest: Session.skipRest(workout, context)
+        case let .end(rpe):
+            if let rpe { workout.sessionRPE = rpe }
+            Session.end(workout, context)
+        case let .heartRate(bpm): heartRate = bpm
+        case .snapshot: break
+        }
+    }
+
+    static func snapshot(_ w: Workout) -> WatchSnapshot {
+        let order = w.executionOrder
+        let sets = order.map { s -> WatchSet in
+            let entry = s.workoutExercise
+            let siblings = entry?.orderedSets ?? []
+            let timed = entry?.measurement == .duration || entry?.measurement == .durationDistance
+            let loads = Set((entry?.exercise?.equipment ?? []).flatMap(\.availableKg)).sorted()
+            return WatchSet(
+                id: s.uid, exercise: entry?.exerciseName ?? "",
+                label: (s.marker.isEmpty ? "Set" : s.kind.rawValue.capitalized + " set")
+                    + " \((siblings.firstIndex { $0 === s } ?? 0) + 1) of \(siblings.count)",
+                target: SetRow.target(s), timed: timed,
+                reps: s.reps ?? s.targetRepsMin ?? entry?.lastTime(excluding: w).sets.first?.reps,
+                kg: s.weightKg ?? s.targetWeightKg ?? entry?.lastTime(excluding: w).sets.first?.weightKg,
+                seconds: s.durationS ?? s.targetDurationS, restS: s.restSeconds,
+                status: WatchSet.Status(rawValue: s.statusRaw) ?? .planned,
+                precaution: entry?.exercise?.precautions, loads: loads)
+        }
+        return WatchSnapshot(workoutID: w.uid, name: w.title, startedAt: w.startedAt ?? .now, restEnds: w.restEndsAt,
+                             ended: w.status == .completed, sets: sets)
+    }
+}
+
+extension WatchLink: HKWorkoutSessionDelegate {
+    nonisolated func workoutSession(_ workoutSession: HKWorkoutSession, didChangeTo toState: HKWorkoutSessionState,
+                                    from fromState: HKWorkoutSessionState, date: Date) {
+        guard toState == .ended else { return }
+        Task { @MainActor in
+            let me = WatchLink.shared
+            me.session = nil; me.builder = nil; me.connected = false; me.heartRate = nil
+        }
+    }
+
+    nonisolated func workoutSession(_ workoutSession: HKWorkoutSession, didFailWithError error: Error) {}
+
+    nonisolated func workoutSession(_ workoutSession: HKWorkoutSession, didReceiveDataFromRemoteWorkoutSession data: [Data]) {
+        let messages = data.compactMap(WatchMessage.decode)
+        Task { @MainActor in for m in messages { WatchLink.shared.receive(m) } }
+    }
+
+    nonisolated func workoutSession(_ workoutSession: HKWorkoutSession, didDisconnectFromRemoteDeviceWithError error: Error?) {
+        Task { @MainActor in WatchLink.shared.connected = false }
+    }
+}
+
+extension WatchLink: HKLiveWorkoutBuilderDelegate {
+    nonisolated func workoutBuilderDidCollectEvent(_ workoutBuilder: HKLiveWorkoutBuilder) {}
+
+    nonisolated func workoutBuilder(_ workoutBuilder: HKLiveWorkoutBuilder, didCollectDataOf collectedTypes: Set<HKSampleType>) {
+        let bpm = HKUnit.count().unitDivided(by: .minute())
+        let hr = workoutBuilder.statistics(for: HKQuantityType(.heartRate))?.mostRecentQuantity()?.doubleValue(for: bpm)
+        Task { @MainActor in if let hr { WatchLink.shared.heartRate = hr } }
+    }
+}

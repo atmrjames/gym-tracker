@@ -4,6 +4,7 @@ options:
   bundleIdPrefix: com.atmrjames.gymtracker
   deploymentTarget:
     iOS: "27.0"
+    watchOS: "27.0"
 packages:
   GymCore:
     path: ../GymCore
@@ -18,7 +19,7 @@ targets:
   GymTracker:
     type: application
     platform: iOS
-    sources: [Sources, Shared]
+    sources: [Sources, Shared, WatchShared]
     dependencies:
       - package: GymCore
         product: GymCore
@@ -26,12 +27,17 @@ targets:
         product: GymStore
       - target: GymWidget
         embed: true
+      - target: GymWatch
+        embed: true
+        copy:
+          destination: productsDirectory
+          subpath: $(CONTENTS_FOLDER_PATH)/Watch
     info:
       path: Sources/Info.plist
       properties:
         CFBundleDisplayName: Gym
         UILaunchScreen: {}
-        UIBackgroundModes: [remote-notification]
+        UIBackgroundModes: [remote-notification, workout-processing]
         NSSupportsLiveActivities: true
         ITSAppUsesNonExemptEncryption: false
         NSHealthShareUsageDescription: Reads your workouts from Apple Health (runs, swims, football, walks and others) so they count towards your 3-on/1-off cycle and appear in the AI context pack, and reads calories and heart rate for your gym workouts.
@@ -70,3 +76,25 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.atmrjames.gymtracker.widget
         TARGETED_DEVICE_FAMILY: "1"
         SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) WIDGET_EXTENSION"
+  GymWatch:
+    type: application
+    platform: watchOS
+    sources: [Watch, WatchShared]
+    info:
+      path: Watch/Info.plist
+      properties:
+        CFBundleDisplayName: Gym
+        WKApplication: true
+        WKCompanionAppBundleIdentifier: com.atmrjames.gymtracker
+        WKBackgroundModes: [workout-processing]
+        NSHealthShareUsageDescription: Reads heart rate and calories during your gym workout.
+        NSHealthUpdateUsageDescription: Saves your gym workout to Apple Health.
+    entitlements:
+      path: Watch/GymWatch.entitlements
+      properties:
+        com.apple.developer.healthkit: true
+        com.apple.developer.healthkit.access: []
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.atmrjames.gymtracker.watchkitapp
+        SKIP_INSTALL: YES

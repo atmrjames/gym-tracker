@@ -56,6 +56,7 @@ enum Session {
         workout.startedAt = .now
         save(context)
         LiveWorkout.update(workout)
+        WatchLink.shared.start(workout)
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
     }
 

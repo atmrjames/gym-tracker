@@ -1,0 +1,49 @@
+import Foundation
+
+/// What the iPhone and Watch say to each other over the mirrored workout session. The iPhone owns the workout:
+/// it sends a snapshot after every change, and the Watch sends commands back. A command is keyed by set ID, so
+/// sending it twice (after a dropped connection or a Watch app relaunch) changes nothing.
+enum WatchMessage: Codable, Sendable {
+    case snapshot(WatchSnapshot)
+    case log(set: UUID, reps: Int?, kg: Double?, seconds: Double?, at: Date)
+    case skip(set: UUID)
+    case addRest(seconds: Int)
+    case skipRest
+    case end(rpe: Double?)
+    case heartRate(Double)
+
+    var data: Data? { try? JSONEncoder().encode(self) }
+    static func decode(_ data: Data) -> WatchMessage? { try? JSONDecoder().decode(WatchMessage.self, from: data) }
+}
+
+struct WatchSnapshot: Codable, Equatable, Sendable {
+    var workoutID: UUID
+    var name: String
+    var startedAt: Date
+    var restEnds: Date?
+    var ended: Bool
+    /// Every set in the order it's done.
+    var sets: [WatchSet]
+
+    var next: WatchSet? { sets.first { $0.status == .planned } }
+    var done: Int { sets.filter { $0.status == .completed }.count }
+}
+
+struct WatchSet: Codable, Equatable, Identifiable, Sendable {
+    enum Status: String, Codable, Sendable { case planned, completed, skipped }
+    var id: UUID
+    var exercise: String
+    /// "Set 2 of 4", "Ramp set 1 of 2"
+    var label: String
+    /// "10-12 reps · 140 kg · RIR 2"
+    var target: String
+    var timed: Bool
+    var reps: Int?
+    var kg: Double?
+    var seconds: Double?
+    var restS: Int
+    var status: Status
+    var precaution: String?
+    /// The loads this exercise's equipment has, for the Digital Crown; empty means any weight in 0.5 kg steps.
+    var loads: [Double]
+}
