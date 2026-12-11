@@ -36,6 +36,7 @@ struct WorkoutSummaryView: View {
     @Environment(\.modelContext) private var context
     @State private var copied = false
     @State private var notes = ""
+    @State private var calories: Double?
     @FocusState private var editingNotes: Bool
 
     var body: some View {
@@ -45,6 +46,7 @@ struct WorkoutSummaryView: View {
                 LabeledContent("Duration", value: s.durationS.map(Fmt.minutes) ?? "–")
                 LabeledContent("Sets", value: "\(s.completedSets)" + (s.skippedSets > 0 ? " (\(s.skippedSets) skipped)" : ""))
                 if s.volumeKg > 0 { LabeledContent("Volume", value: Fmt.kg(s.volumeKg.rounded())) }
+                if let calories { LabeledContent("Active calories", value: "\(Int(calories.rounded())) kcal") }
                 if !s.musclesWorked.isEmpty {
                     LabeledContent("Muscles", value: s.musclesWorked.map(\.displayName).joined(separator: ", "))
                 }
@@ -60,7 +62,7 @@ struct WorkoutSummaryView: View {
             } header: {
                 Text("How hard was the workout?")
             } footer: {
-                Text("1 easy, 10 all out. Saved as the session effort.")
+                Text("1 easy, 10 all out. Saved as the session effort" + (workout.healthKitWorkoutID == nil ? "." : " and as the effort score in Apple Fitness."))
             }
             Section("Notes") {
                 TextField("How it went, anything to change", text: $notes, axis: .vertical)
@@ -86,6 +88,7 @@ struct WorkoutSummaryView: View {
         .navigationTitle("Summary")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear { notes = workout.notes ?? "" }
+        .task(id: workout.healthKitWorkoutID) { calories = await HealthWorkout.calories(workout) }
         .onDisappear(perform: saveNotes)
     }
 
@@ -98,6 +101,7 @@ struct WorkoutSummaryView: View {
                     workout.sessionRPE = chosen ? nil : Double(n)
                     try? context.save()
                     Exporter.shared.schedule()
+                    Task { await HealthWorkout.effortChanged(workout) }
                     copied = false
                 }
                 .buttonStyle(.bordered).tint(chosen ? Color.accentColor : Color.gray)

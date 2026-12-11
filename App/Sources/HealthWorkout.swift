@@ -1,0 +1,117 @@
+import Foundation
+import HealthKit
+import SwiftData
+import GymCore
+import GymStore
+
+/// Saves each finished app workout to Apple Health once, with its session effort as the Apple Fitness effort
+/// score, and reads its calories back for the summary. Until the Watch app records the workout live (next
+/// round), the workout is written when it ends, from its start and end times.
+@MainActor
+enum HealthWorkout {
+    static let store = HKHealthStore()
+    private static let askedKey = "health.write.asked"
+    private static let effort = HKQuantityType(.workoutEffortScore)
+
+    /// Only workouts logged in the app; FitBod history and hand-added workouts may already be in Health.
+    static func belongsInHealth(_ w: Workout) -> Bool {
+        w.statusRaw == WorkoutStatus.completed.rawValue && w.startedAt != nil && w.endedAt != nil
+            && (w.sourceRaw == WorkoutSource.app.rawValue || w.sourceRaw == WorkoutSource.plan.rawValue)
+            && w.executionOrder.contains { $0.status == .completed }
+    }
+
+    static func authorise() async -> Bool {
+        guard HKHealthStore.isHealthDataAvailable() else { return false }
+        let share: Set<HKSampleType> = [HKObjectType.workoutType(), effort]
+        let read: Set<HKObjectType> = [HKObjectType.workoutType(), effort, HKQuantityType(.activeEnergyBurned), HKQuantityType(.heartRate)]
+        do {
+            try await store.requestAuthorization(toShare: share, read: read)
+            UserDefaults.standard.set(true, forKey: askedKey)
+            return store.authorizationStatus(for: HKObjectType.workoutType()) == .sharingAuthorized
+        } catch { return false }
+    }
+
+    /// Called when a workout ends. Idempotent: the workout carries the app's ID, so a retry finds it.
+    static func save(_ w: Workout, _ context: ModelContext) async {
+        guard belongsInHealth(w), w.healthKitWorkoutID == nil, await authorise(),
+              let start = w.startedAt, let end = w.endedAt else { return }
+        do {
+            let hk: HKWorkout
+            if let existing = try await find(uid: w.uid) ?? overlappingStrengthWorkout(start: start, end: end) {
+                hk = existing   // already saved, or recorded by the Watch's Workout app: one Health workout per session
+            } else {
+                let configuration = HKWorkoutConfiguration()
+                configuration.activityType = .functionalStrengthTraining
+                configuration.locationType = .indoor
+                let builder = HKWorkoutBuilder(healthStore: store, configuration: configuration, device: .local())
+                try await builder.beginCollection(at: start)
+                try await builder.addMetadata([HKMetadataKeyExternalUUID: w.uid.uuidString,
+                                               HKMetadataKeyWorkoutBrandName: w.title])
+                try await builder.endCollection(at: end)
+                guard let saved = try await builder.finishWorkout() else { return }
+                hk = saved
+            }
+            w.healthKitWorkoutID = hk.uuid
+            try? context.save()
+            if let rpe = w.sessionRPE { await relate(rpe, to: hk) }
+            Exporter.shared.schedule()
+        } catch {
+            // Tried again at the next launch.
+        }
+    }
+
+    /// The summary's effort grid: Apple Fitness shows it on the workout; choosing again replaces it.
+    static func effortChanged(_ w: Workout) async {
+        guard let rpe = w.sessionRPE, let id = w.healthKitWorkoutID, let hk = try? await workout(id) else { return }
+        await relate(rpe, to: hk)
+    }
+
+    /// Active calories during the workout, from whatever recorded them (usually the Watch).
+    static func calories(_ w: Workout) async -> Double? {
+        guard UserDefaults.standard.bool(forKey: askedKey), let start = w.startedAt, let end = w.endedAt else { return nil }
+        let descriptor = HKStatisticsQueryDescriptor(
+            predicate: .quantitySample(type: HKQuantityType(.activeEnergyBurned),
+                                       predicate: HKQuery.predicateForSamples(withStart: start, end: end, options: [])),
+            options: .cumulativeSum)
+        let kcal = try? await descriptor.result(for: store)?.sumQuantity()?.doubleValue(for: .kilocalorie())
+        return kcal.flatMap { $0 > 0 ? $0 : nil }
+    }
+
+    /// At launch: finish any recent workout whose save didn't go through (no signal, app killed, Health busy).
+    static func retryUnsaved(_ context: ModelContext) async {
+        guard UserDefaults.standard.bool(forKey: askedKey) else { return }
+        let since = Date.now.addingTimeInterval(-7 * 86_400)
+        let unsaved = (try? context.fetch(FetchDescriptor<Workout>(predicate: #Predicate {
+            $0.statusRaw == "completed" && $0.healthKitWorkoutID == nil && $0.sourceRaw != "fitbod"
+        }))) ?? []
+        for w in unsaved where (w.endedAt ?? .distantPast) > since && belongsInHealth(w) { await save(w, context) }
+    }
+
+    private static func relate(_ rpe: Double, to hk: HKWorkout) async {
+        let sample = HKQuantitySample(type: effort, quantity: HKQuantity(unit: .appleEffortScore(), doubleValue: min(10, max(1, rpe))),
+                                      start: hk.startDate, end: hk.endDate)
+        try? await store.relateWorkoutEffortSample(sample, with: hk, activity: nil)
+    }
+
+    private static func find(uid: UUID) async throws -> HKWorkout? {
+        let predicate = HKQuery.predicateForObjects(withMetadataKey: HKMetadataKeyExternalUUID, allowedValues: [uid.uuidString])
+        return try await HKSampleQueryDescriptor(predicates: [.workout(predicate)], sortDescriptors: [], limit: 1)
+            .result(for: store).first
+    }
+
+    private static func workout(_ id: UUID) async throws -> HKWorkout? {
+        try await HKSampleQueryDescriptor(predicates: [.workout(HKQuery.predicateForObject(with: id))], sortDescriptors: [], limit: 1)
+            .result(for: store).first
+    }
+
+    /// A strength workout from another app (say the Watch's Workout app) covering most of this one.
+    private static func overlappingStrengthWorkout(start: Date, end: Date) async throws -> HKWorkout? {
+        let window = HKQuery.predicateForSamples(withStart: start.addingTimeInterval(-3600), end: end.addingTimeInterval(3600))
+        let candidates = try await HKSampleQueryDescriptor(predicates: [.workout(window)], sortDescriptors: []).result(for: store)
+        let length = max(end.timeIntervalSince(start), 1)
+        return candidates.first { hk in
+            [.traditionalStrengthTraining, .functionalStrengthTraining].contains(hk.workoutActivityType)
+                && (min(hk.endDate, end).timeIntervalSince(max(hk.startDate, start))) / length > 0.5
+        }
+    }
+}
