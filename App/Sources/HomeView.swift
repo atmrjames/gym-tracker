@@ -78,9 +78,7 @@ struct HomeView: View {
             .fileImporter(isPresented: $pickingFile, allowedContentTypes: [.commaSeparatedText, .plainText, .text]) { result in
                 if case .success(let url) = result { router.open(url) }
             }
-            .navigationDestination(for: Workout.self) { w in
-                if w.statusRaw == WorkoutStatus.completed.rawValue { WorkoutDetailView(workout: w) } else { WorkoutSessionView(workout: w) }
-            }
+            .navigationDestination(for: Workout.self) { WorkoutPage(workout: $0) }
         }
     }
 }
@@ -134,5 +132,21 @@ struct WorkoutRow: View {
             }
             .font(.caption).foregroundStyle(.secondary)
         }
+    }
+}
+
+/// Opens a workout as it was when tapped: a planned or active one stays on the session screen after End, so its
+/// summary shows (choosing by the current status swapped in the plain detail page the moment it ended).
+struct WorkoutPage: View {
+    let workout: Workout
+    @State private var live: Bool
+
+    init(workout: Workout) {
+        self.workout = workout
+        _live = State(initialValue: workout.statusRaw != WorkoutStatus.completed.rawValue)
+    }
+
+    var body: some View {
+        if live { WorkoutSessionView(workout: workout) } else { WorkoutDetailView(workout: workout) }
     }
 }
