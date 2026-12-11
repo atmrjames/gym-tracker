@@ -279,11 +279,10 @@ struct WorkoutRow: View {
         let calories = workout.activeCalories ?? health?.calories
         // A run or walk reads by its distance, as in Health; a gym session by its name.
         let title = kind != .gym && km > 0 ? String(format: "%.1f km", km) : name
-        let detail = [minutes.map { "\(Int($0.rounded())) min" }, calories.map { "\(Int($0.rounded())) kcal" }].compactMap { $0 }
         ActivityRowLayout(style: ActivityStyle(kind: kind, name: name), title: title, date: workout.displayDate,
-                          plannedFor: workout.plannedFor, detail: detail.joined(separator: " · "),
+                          plannedFor: workout.plannedFor, detail: minutes.map { "\(Int($0.rounded())) min" } ?? "",
                           effort: workout.sessionRPE ?? health?.effort,
-                          avgHR: workout.avgHeartRate ?? info?.avgHR ?? health?.avgHR,
+                          avgHR: workout.avgHeartRate ?? info?.avgHR ?? health?.avgHR, calories: calories,
                           temperatureC: workout.temperatureC ?? health?.temperatureC, weatherSymbol: workout.weatherSymbol)
     }
 }

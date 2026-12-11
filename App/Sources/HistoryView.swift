@@ -204,7 +204,7 @@ struct HealthActivityRow: View {
     var body: some View {
         ActivityRowLayout(style: ActivityStyle(kind: activity.kind, name: activity.name), title: activity.title, date: activity.date,
                           detail: activity.metrics, effort: activity.effort, effortEstimated: activity.effortEstimated,
-                          avgHR: activity.avgHR, temperatureC: activity.temperatureC, weatherSymbol: nil)
+                          avgHR: activity.avgHR, calories: activity.calories, temperatureC: activity.temperatureC, weatherSymbol: nil)
     }
 }
 
@@ -212,10 +212,9 @@ extension Activity {
     /// "9.9 km" for a run, walk or swim, else the activity's name.
     var title: String { km > 0 ? String(format: "%.1f km", km) : name }
 
-    /// "65 min · 420 kcal · light"
+    /// "65 min · light"
     var metrics: String {
-        ([minutes > 0 ? "\(Int(minutes.rounded())) min" : nil,
-          calories.map { "\(Int($0.rounded())) kcal" }, counts ? nil : "light"].compactMap { $0 }).joined(separator: " · ")
+        ([minutes > 0 ? "\(Int(minutes.rounded())) min" : nil, counts ? nil : "light"].compactMap { $0 }).joined(separator: " · ")
     }
 }
 
@@ -230,6 +229,7 @@ struct ActivityRowLayout: View {
     let effort: Double?
     var effortEstimated = false
     let avgHR: Double?
+    var calories: Double? = nil
     let temperatureC: Double?
     let weatherSymbol: String?
 
@@ -240,14 +240,6 @@ struct ActivityRowLayout: View {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Text(style.tag.uppercased()).font(.caption2.weight(.heavy)).foregroundStyle(style.colour).fixedSize()
                     Text(title).font(.body.weight(.semibold)).lineLimit(1)
-                    if let t = temperatureC {
-                        // Weather beside the title, so the line below has room for time and calories.
-                        HStack(spacing: 2) {
-                            if let weatherSymbol { WeatherIcon(symbol: weatherSymbol) }
-                            Text("\(Int(t.rounded()))°")
-                        }
-                        .font(.caption).foregroundStyle(.secondary).fixedSize()
-                    }
                 }
                 HStack(spacing: 6) {
                     if let date {
@@ -256,6 +248,13 @@ struct ActivityRowLayout: View {
                         Text(plannedFor)
                     }
                     if !detail.isEmpty { Text("· " + detail) }
+                    if let t = temperatureC {
+                        HStack(spacing: 2) {
+                            if let weatherSymbol { WeatherIcon(symbol: weatherSymbol) }
+                            Text("\(Int(t.rounded()))°")
+                        }
+                        .fixedSize()
+                    }
                 }
                 .font(.caption).foregroundStyle(.secondary).lineLimit(1)
             }
@@ -278,8 +277,17 @@ struct ActivityRowLayout: View {
                     .accessibilityElement(children: .ignore)
                     .accessibilityLabel("Average heart rate \(Int(hr.rounded()))")
                 }
+                if let kcal = calories {
+                    HStack(spacing: 2) {
+                        Image(systemName: "flame.fill").font(.caption2)
+                        Text("\(Int(kcal.rounded()))").font(.caption.monospacedDigit())
+                    }
+                    .foregroundStyle(.orange)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("\(Int(kcal.rounded())) active calories")
+                }
             }
-            .frame(width: 44, alignment: .trailing)
+            .frame(width: 50, alignment: .trailing)
         }
         .padding(.vertical, 2)
     }

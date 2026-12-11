@@ -274,6 +274,14 @@ enum HealthWorkout {
                 if done || error != nil, let all = readings.finish() { continuation.resume(returning: all) }
             }
             store.execute(query)
+            // With no readings (or no permission) the query may never call back: give up after a few seconds with
+            // what it has, so the heart-rate chart doesn't spin for ever.
+            DispatchQueue.global().asyncAfter(deadline: .now() + 6) {
+                if let all = readings.finish() {
+                    store.stop(query)
+                    continuation.resume(returning: all)
+                }
+            }
         }
     }
 
