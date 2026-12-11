@@ -268,20 +268,29 @@ struct NumberField: View {
     @Binding var value: Double?
     @State private var text = ""
     @State private var shown = ""
+    @State private var before = ""
+    @FocusState private var focused: Bool
 
     var body: some View {
         HStack {
             Text(label)
-            // Fills the rest of the row, so a tap anywhere after the label brings up the keyboard.
-            TextField("–", text: $text)
+            // Fills the rest of the row, so a tap anywhere after the label brings up the keyboard. A tap starts a
+            // fresh number (the old one shows faintly); leaving it empty keeps the old value.
+            TextField(before.isEmpty ? "–" : before, text: $text)
                 .keyboardType(digits == 0 ? .numberPad : .decimalPad)
                 .multilineTextAlignment(.trailing)
+                .focused($focused)
         }
         .onAppear { shown = value.map(Self.format(digits)) ?? ""; text = shown }
+        .onChange(of: focused) { _, isFocused in
+            if isFocused { before = text; shown = ""; text = "" }
+            else if text.isEmpty { shown = before; text = before; before = "" }
+            else { before = "" }
+        }
         .onChange(of: text) { _, new in
             guard new != shown else { return }   // only the rounded display: leave the stored value as it is
             let cleaned = new.replacingOccurrences(of: ",", with: ".").trimmingCharacters(in: .whitespaces)
-            if cleaned.isEmpty { value = nil } else if let v = Double(cleaned) { value = v }
+            if let v = Double(cleaned) { value = v }
         }
     }
 
