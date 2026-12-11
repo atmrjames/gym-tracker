@@ -19,31 +19,37 @@ public enum ExecutionOrder {
 
     public static func order<T>(_ blocks: [Block<T>], kind: (T) -> SetType, round: (T) -> Int) -> [Step<T>] {
         func isPrep(_ k: SetType) -> Bool { k == .ramp || k == .warmup }
+        func key(_ name: String) -> String { name.lowercased() }
         var steps: [Step<T>] = []
-        var carried: [String: [T]] = [:]   // ramp-only blocks waiting for the superset after them
-        var carriedOrder: [Step<T>] = []   // the same, in case no superset claims them
-        for (i, block) in blocks.enumerated() {
+        var waiting: [(name: String, sets: [T])] = []   // a run of ramp-only blocks, waiting to see what follows
+        func flush() {
+            steps += waiting.flatMap(\.sets).map { Step(set: $0, endsRound: true) }
+            waiting = []
+        }
+        for block in blocks {
             if block.kind == .single {
-                let rampOnly = block.exercises.count == 1 && !block.exercises[0].sets.isEmpty
-                    && block.exercises[0].sets.allSatisfy { isPrep(kind($0)) }
-                let next = blocks.dropFirst(i + 1).first
-                if rampOnly, let next, next.kind != .single,
-                   next.exercises.contains(where: { $0.name.lowercased() == block.exercises[0].name.lowercased() }) {
-                    carried[block.exercises[0].name.lowercased(), default: []] += block.exercises[0].sets
-                    carriedOrder += block.exercises[0].sets.map { Step(set: $0, endsRound: true) }
+                if block.exercises.count == 1, !block.exercises[0].sets.isEmpty,
+                   block.exercises[0].sets.allSatisfy({ isPrep(kind($0)) }) {
+                    waiting.append(block.exercises[0])
                     continue
                 }
-                steps += carriedOrder; carriedOrder = []; carried = [:]
+                flush()
                 steps += block.exercises.flatMap(\.sets).map { Step(set: $0, endsRound: true) }
                 continue
             }
-            carriedOrder = []
-            let prep = block.exercises.map { e in (carried[e.name.lowercased()] ?? []) + e.sets.filter { isPrep(kind($0)) } }
+            // Ramp-only blocks for exercises in this superset join it; any others are done first, as written.
+            let names = Set(block.exercises.map { key($0.name) })
+            var carried: [String: [T]] = [:]
+            let kept = waiting.filter { !names.contains(key($0.name)) }
+            for w in waiting where names.contains(key(w.name)) { carried[key(w.name), default: []] += w.sets }
+            waiting = kept
+            flush()
+            let prep = block.exercises.map { e in (carried[key(e.name)] ?? []) + e.sets.filter { isPrep(kind($0)) } }
             let work = block.exercises.map { e in e.sets.filter { !isPrep(kind($0)) }.sorted { round($0) < round($1) } }
-            carried = [:]
             steps += lined(prep) + lined(work)
         }
-        return steps + carriedOrder
+        flush()
+        return steps
     }
 
     /// Round by round, each exercise joining late enough to finish in the last round.
