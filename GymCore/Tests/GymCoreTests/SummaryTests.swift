@@ -117,6 +117,14 @@ import Testing
         #expect(summary.weather == "31°C, 71% humidity")
     }
 
+    @Test func perSideSetsCompareFairlyWithLastTimeLoggedAsOne() {
+        var both = set(12, 35)
+        both.repsRight = 10
+        let curl = WorkoutSummary.Exercise(name: "Standing Leg Curl", sets: [both], lastTime: [set(12, 35)], volumeFactor: 2)
+        // 12x35 + 10x35 = 770 against 12x35 doubled = 840; the top set isn't "same" with fewer right reps.
+        #expect(WorkoutSummary.versusLast(curl) == "vs last: top set 35 x 12/10 (was 35 x 12), volume −8%")
+    }
+
     @Test func versusLastNamesTheDateAndSupersetsAreGrouped() throws {
         let start = Date(timeIntervalSince1970: 1_765_000_000)
         let row = WorkoutSummary.Exercise(name: "Lat Pulldown", sets: [set(12, 100)], lastTime: [set(12, 100)],
