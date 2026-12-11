@@ -12,13 +12,26 @@ public struct WorkoutSummary: Equatable, Sendable {
         public var notes: String?
         /// Completed working sets of this exercise in earlier workouts, any order (for PRs).
         public var history: [SetRecord]
-        /// Completed working sets from the most recent earlier workout (for "vs last").
+        /// Completed working sets from the most recent earlier workout that had any, whichever app logged it (for "vs last").
         public var lastTime: [SetRecord]
+        public var lastDate: Date?
+        /// How many times the logged weight counts towards volume: 2 for two dumbbells or reps on each side.
+        public var volumeFactor: Double
+        /// "Superset 3" when the exercise's working sets were in a superset or circuit.
+        public var group: String?
 
         public init(name: String, primaryMuscles: [Muscle] = [], sets: [SetRecord], effortRPE: Double? = nil,
-                    tags: [String] = [], notes: String? = nil, history: [SetRecord] = [], lastTime: [SetRecord] = []) {
+                    tags: [String] = [], notes: String? = nil, history: [SetRecord] = [], lastTime: [SetRecord] = [],
+                    lastDate: Date? = nil, volumeFactor: Double = 1, group: String? = nil) {
             self.name = name; self.primaryMuscles = primaryMuscles; self.sets = sets; self.effortRPE = effortRPE
             self.tags = tags; self.notes = notes; self.history = history; self.lastTime = lastTime
+            self.lastDate = lastDate; self.volumeFactor = volumeFactor; self.group = group
+        }
+
+        /// Reps × kg over completed working sets, times the volume factor.
+        public var volumeKg: Double { Self.volume(working, factor: volumeFactor) }
+        static func volume(_ sets: [SetRecord], factor: Double) -> Double {
+            sets.reduce(0) { $0 + Double($1.reps ?? 0) * ($1.weightKg ?? 0) } * factor
         }
 
         var done: [SetRecord] { sets.filter { $0.status == .completed } }
@@ -46,12 +59,19 @@ public struct WorkoutSummary: Equatable, Sendable {
     public var endedAt: Date?
     public var sessionRPE: Double?
     public var notes: String?
+    public var estimatedMinutes: Int?
     public var exercises: [Exercise]
 
     public init(name: String, startedAt: Date?, endedAt: Date?, sessionRPE: Double? = nil, notes: String? = nil,
-                exercises: [Exercise]) {
+                estimatedMinutes: Int? = nil, exercises: [Exercise]) {
         self.name = name; self.startedAt = startedAt; self.endedAt = endedAt; self.sessionRPE = sessionRPE
-        self.notes = notes; self.exercises = Self.merged(exercises)
+        self.notes = notes; self.estimatedMinutes = estimatedMinutes; self.exercises = Self.merged(exercises)
+    }
+
+    /// Completed working sets and the working sets the plan had (planned sets that were skipped count too).
+    public var workingSets: (done: Int, planned: Int) {
+        let all = exercises.flatMap(\.sets).filter { $0.kind == .working }
+        return (all.filter { $0.status == .completed }.count, all.count)
     }
 
     /// One entry per exercise: a ramp-only block and its superset, or an exercise repeated later, read as one line.
@@ -64,6 +84,7 @@ public struct WorkoutSummary: Equatable, Sendable {
             result[i].tags += e.tags.filter { !result[i].tags.contains($0) }
             result[i].notes = [result[i].notes, e.notes].compactMap { $0 }.joined(separator: "; ").nilIfEmpty
             if result[i].primaryMuscles.isEmpty { result[i].primaryMuscles = e.primaryMuscles }
+            result[i].group = result[i].group ?? e.group
         }
         return result
     }
@@ -77,9 +98,7 @@ public struct WorkoutSummary: Equatable, Sendable {
     public var skippedSets: Int { exercises.reduce(0) { $0 + $1.sets.filter { $0.status == .skipped }.count } }
 
     /// Reps × kg over completed working sets (ramps and warm-ups left out).
-    public var volumeKg: Double {
-        exercises.flatMap(\.working).reduce(0) { $0 + Double($1.reps ?? 0) * ($1.weightKg ?? 0) }
-    }
+    public var volumeKg: Double { exercises.reduce(0) { $0 + $1.volumeKg } }
 
     /// Primary muscles of exercises with at least one completed working set, in first-trained order.
     public var musclesWorked: [Muscle] {
@@ -124,11 +143,20 @@ public struct WorkoutSummary: Equatable, Sendable {
             header.append(f.string(from: startedAt))
         }
         if !name.isEmpty { header.append(name) }
-        if let d = durationS { header.append("\(Int((d / 60).rounded())) min") }
+        if let d = durationS {
+            header.append("\(Int((d / 60).rounded())) min" + (estimatedMinutes.map { " (planned \($0))" } ?? ""))
+        }
+        let sets = workingSets
+        if sets.planned > 0 { header.append(sets.done == sets.planned ? "\(sets.done) working sets" : "\(sets.done) of \(sets.planned) working sets") }
         if volumeKg > 0 { header.append("volume \(Self.number(volumeKg.rounded())) kg") }
         if let sessionRPE { header.append("session effort \(Self.number(sessionRPE))/10") }
         var lines = [header.joined(separator: " · ")]
+        var lastGroup: String?
         for e in exercises where !e.done.isEmpty || !e.sets.isEmpty {
+            if let g = e.group, g != lastGroup {
+                lines.append("\(g): " + exercises.filter { $0.group == g }.map(\.name).joined(separator: " + "))
+            }
+            lastGroup = e.group
             lines.append(Self.line(e))
         }
         let prs = records
@@ -163,7 +191,7 @@ public struct WorkoutSummary: Equatable, Sendable {
             let value: String
             if let reps = s.reps { value = "\(reps)" }
             else if let d = s.durationS { value = duration(d) + (s.distanceM.map { " \(number(($0 / 10).rounded() / 100)) km" } ?? "") }
-            else { value = "?" }
+            else { value = s.status == .completed ? "done" : "?" }
             let kg = (s.weightKg ?? 0) > 0 ? s.weightKg : nil
             if let last = runs.last, last.kg == kg { runs[runs.count - 1].values.append(value) }
             else { runs.append((kg, [value])) }
@@ -195,17 +223,40 @@ public struct WorkoutSummary: Equatable, Sendable {
 
     /// Heavier or lighter top weight than last time; at the same weight, the change in reps over the sets done
     /// both times, matched in order (so skipped sets don't count as lost reps).
+    /// The top set (heaviest, then most reps) against last time's, then working volume, so a heavier plan
+    /// isn't read as progress on its own: "vs 8 Dec: top set 155 x 10 (same), volume +3%".
     static func versusLast(_ e: Exercise) -> String? {
-        guard !e.working.isEmpty, !e.lastTime.isEmpty else { return nil }
-        let top = e.working.compactMap(\.weightKg).max() ?? 0
-        let lastTop = e.lastTime.compactMap(\.weightKg).max() ?? 0
-        if top != lastTop { return (top > lastTop ? "+" : "−") + number(abs(top - lastTop)) + " kg vs last" }
-        let n = min(e.working.count, e.lastTime.count)
-        let reps = e.working.prefix(n).compactMap(\.reps).reduce(0, +)
-        let lastReps = e.lastTime.prefix(n).compactMap(\.reps).reduce(0, +)
-        guard reps > 0 || lastReps > 0 else { return nil }
-        let d = reps - lastReps
-        return d == 0 ? "same as last" : "\(d > 0 ? "+" : "−")\(abs(d)) rep\(abs(d) == 1 ? "" : "s") vs last"
+        let now = e.working.filter { ($0.reps ?? 0) > 0 }, before = e.lastTime.filter { ($0.reps ?? 0) > 0 }
+        guard let top = topSet(now), let lastTop = topSet(before) else { return nil }
+        let when = e.lastDate.map { "vs " + dayMonth($0) } ?? "vs last"
+        var parts: [String] = []
+        let topText = setText(top)
+        if top.weightKg == lastTop.weightKg && top.reps == lastTop.reps { parts.append("top set \(topText) (same)") }
+        else { parts.append("top set \(topText) (was \(setText(lastTop)))") }
+        let v = Exercise.volume(now, factor: 1), lastV = Exercise.volume(before, factor: 1)
+        if v > 0, lastV > 0 {
+            let pct = Int(((v / lastV - 1) * 100).rounded())
+            parts.append(pct == 0 ? "volume same" : "volume \(pct > 0 ? "+" : "−")\(abs(pct))%")
+        } else {
+            let reps = now.compactMap(\.reps).reduce(0, +), lastReps = before.compactMap(\.reps).reduce(0, +)
+            if reps != lastReps { parts.append("reps \(lastReps) → \(reps)") }
+        }
+        if now.count != before.count { parts.append("\(now.count) set\(now.count == 1 ? "" : "s") (was \(before.count))") }
+        return "\(when): " + parts.joined(separator: ", ")
+    }
+
+    static func topSet(_ sets: [SetRecord]) -> SetRecord? {
+        sets.max { (($0.weightKg ?? 0), ($0.reps ?? 0)) < (($1.weightKg ?? 0), ($1.reps ?? 0)) }
+    }
+
+    static func setText(_ s: SetRecord) -> String {
+        (s.weightKg ?? 0) > 0 ? "\(number(s.weightKg!)) x \(s.reps ?? 0)" : "\(s.reps ?? 0) reps"
+    }
+
+    static func dayMonth(_ d: Date) -> String {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_AU"); f.timeZone = HistoryCSV.timeZone; f.dateFormat = "d MMM"
+        return f.string(from: d)
     }
 
     static func number(_ v: Double) -> String {

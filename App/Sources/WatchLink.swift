@@ -107,7 +107,7 @@ final class WatchLink: NSObject {
         let sets = order.map { s -> WatchSet in
             let entry = s.workoutExercise
             let siblings = entry?.orderedSets ?? []
-            let timed = entry?.measurement == .duration || entry?.measurement == .durationDistance
+            let timed = s.isTimed
             let loads = Set((entry?.exercise?.equipment ?? []).flatMap(\.availableKg)).sorted()
             return WatchSet(
                 id: s.uid, exercise: entry?.exerciseName ?? "",

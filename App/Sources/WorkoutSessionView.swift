@@ -173,7 +173,7 @@ struct SetRow: View {
 
     private var measurement: GymCore.Measurement { self.set.workoutExercise?.measurement ?? .repsWeight }
     private var showsWeight: Bool { measurement == .repsWeight || set.targetWeightKg != nil }
-    private var timed: Bool { measurement == .duration || measurement == .durationDistance }
+    private var timed: Bool { self.set.isTimed }
 
     var body: some View {
         HStack(spacing: 8) {

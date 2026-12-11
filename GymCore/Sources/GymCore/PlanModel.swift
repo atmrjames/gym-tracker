@@ -5,6 +5,16 @@ public enum SetType: String, Codable, Sendable, CaseIterable { case warmup, mobi
 public enum WeightMode: String, Codable, Sendable, CaseIterable { case stack, total, perSide, bodyweight, bodyweightPlus, assisted }
 public enum SideMode: String, Codable, Sendable, CaseIterable { case bilateral, alternating, eachSide }
 
+/// Volume convention (the same for FitBod history and the app's own workouts): logged weight × reps, doubled when
+/// the weight is per hand (two dumbbells) or the reps are per side (a stack lifted by each leg in turn). Never
+/// doubled twice: a single dumbbell rowed by each arm is per hand and per side but moves one weight at a time.
+public func volumeFactor(_ weightMode: WeightMode?, _ sideMode: SideMode?) -> Double {
+    switch weightMode {
+    case .bodyweight, .assisted: return 0
+    default: return weightMode == .perSide || sideMode == .eachSide ? 2 : 1
+    }
+}
+
 /// Inclusive rep range: "10-12" or a single "8".
 public struct RepRange: Equatable, Codable, Sendable, CustomStringConvertible {
     public var min: Int

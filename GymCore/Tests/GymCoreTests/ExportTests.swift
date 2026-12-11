@@ -85,7 +85,7 @@ import Testing
         let stroll = Activity(date: w.startedAt!.addingTimeInterval(-2 * 86_400), kind: .walk, name: "Walking", minutes: 40, km: 3)
         let withHealth = ContextPack.markdown(.init(exportedAt: w.endedAt!, equipment: [], library: library, workouts: [w], cardio: [run, stroll]))
         #expect(withHealth.contains("- Now: 2 of 3 active."))
-        #expect(withHealth.contains("2025-12-09") == false)   // dates are written as weekday day month
+        #expect(withHealth.contains("- Latest Apple Health workout: 2025-12-09T"))
         #expect(withHealth.contains("Running, 32 min, 5.1 km\n"))
         #expect(withHealth.contains("Walking, 40 min, 3.0 km (doesn't count towards the cycle)"))
         #expect(!withHealth.contains("Apple Health isn't connected"))

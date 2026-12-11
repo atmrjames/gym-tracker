@@ -8,24 +8,34 @@ extension Workout {
     /// Summary with PRs and "vs last" measured against workouts done before this one.
     var summary: WorkoutSummary {
         let start = startedAt ?? .distantFuture
-        func earlier(_ use: WorkoutExercise) -> Bool {
-            guard let w = use.block?.workout, w !== self, w.status == .completed else { return false }
-            return (w.startedAt ?? .distantPast) < start
-        }
         func working(_ use: WorkoutExercise) -> [SetRecord] {
             use.orderedSets.filter { $0.status == .completed && $0.kind == .working }.map(\.record)
         }
         let entries = orderedBlocks.flatMap(\.orderedExercises)
         return WorkoutSummary(
             name: sourceRaw == WorkoutSource.fitbod.rawValue ? "" : name, startedAt: startedAt, endedAt: endedAt,
-            sessionRPE: sessionRPE, notes: notes,
+            sessionRPE: sessionRPE, notes: notes, estimatedMinutes: estimatedMinutes,
             exercises: entries.map { e in
-                let previous = (e.exercise?.uses ?? []).filter(earlier)
-                let last = previous.max { ($0.block?.workout?.startedAt ?? .distantPast) < ($1.block?.workout?.startedAt ?? .distantPast) }
+                // Earlier completed workouts with this exercise, whichever app logged them, grouped per workout so a
+                // ramp block and its superset count as one session.
+                var byWorkout: [UUID: (date: Date, sets: [SetRecord])] = [:]
+                for use in e.exercise?.uses ?? [] {
+                    guard let w = use.block?.workout, w !== self, w.status == .completed,
+                          let date = w.startedAt, date < start else { continue }
+                    byWorkout[w.uid, default: (date, [])].sets += working(use)
+                }
+                let last = byWorkout.values.filter { !$0.sets.isEmpty }.max { $0.date < $1.date }
+                let block = e.block
+                let grouped = block.map { $0.kindRaw != BlockType.single.rawValue } ?? false
+                    && e.orderedSets.contains { $0.kind == .working }
                 return .init(name: e.exerciseName,
                              primaryMuscles: (e.exercise?.primaryMuscles ?? []).compactMap(Muscle.init(rawValue:)),
                              sets: e.orderedSets.map(\.record), effortRPE: e.effortRPE, tags: e.feedbackTags,
-                             notes: e.notes, history: previous.flatMap(working), lastTime: last.map(working) ?? [])
+                             notes: e.notes, history: byWorkout.values.flatMap(\.sets),
+                             lastTime: last?.sets ?? [], lastDate: last?.date,
+                             volumeFactor: volumeFactor(e.exercise?.weightModeRaw.flatMap(WeightMode.init(rawValue:)),
+                                                        e.exercise?.sideModeRaw.flatMap(SideMode.init(rawValue:))),
+                             group: grouped ? "\(block!.kindRaw.capitalized) \(block!.order + 1)" : nil)
             })
     }
 }

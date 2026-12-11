@@ -18,7 +18,7 @@ import Testing
     }
 
     @Test func compactLineMatchesTheRoutineTableStyle() {
-        #expect(WorkoutSummary.line(bench) == "Machine Bench Press: ramps 65 x 6, 105 x 3 | 140 x 12, 12, 11 | RPE 8 (RIR 2) | +1 rep vs last")
+        #expect(WorkoutSummary.line(bench) == "Machine Bench Press: ramps 65 x 6, 105 x 3 | 140 x 12, 12, 11 | RPE 8 (RIR 2) | vs last: top set 140 x 12 (same), volume +3%")
     }
 
     @Test func totalsCountWorkingSetsOnly() throws {
@@ -32,7 +32,7 @@ import Testing
         #expect(s.musclesWorked == [.chest, .triceps, .abs])
         var utc = Calendar(identifier: .gregorian); utc.timeZone = TimeZone(identifier: "UTC")!
         let lines = s.text(calendar: utc).split(separator: "\n").map(String.init)
-        #expect(lines[0] == "Sat 6 Dec 2025 · Push A · 58 min · volume 4900 kg · session effort 7/10")
+        #expect(lines[0] == "Sat 6 Dec 2025 · Push A · 58 min · 4 of 5 working sets · volume 4900 kg · session effort 7/10")
         #expect(lines[2] == "Plank: 1:00 | 1 skipped")
         #expect(lines.last == "Notes: Felt strong")
     }
@@ -61,13 +61,13 @@ import Testing
     @Test func changesFromThePlanAreNoted() {
         let e = WorkoutSummary.Exercise(name: "Cable Row", sets: [set(10, 65, target: (8, 10, 70)), set(7, 65, target: (8, 10, 70))],
                                         lastTime: [set(10, 70)])
-        #expect(WorkoutSummary.line(e) == "Cable Row: 65 x 10, 7 | plan 70 kg, 1 below rep range | −5 kg vs last")
+        #expect(WorkoutSummary.line(e) == "Cable Row: 65 x 10, 7 | plan 70 kg, 1 below rep range | vs last: top set 65 x 10 (was 70 x 10), volume +58%, 2 sets (was 1)")
     }
 
     @Test func repsVersusLastCompareOnlySetsDoneBothTimes() {
         let e = WorkoutSummary.Exercise(name: "Cable Row", sets: [set(10, 125), set(nil, 115, .skipped), set(nil, 115, .skipped)],
                                         lastTime: [set(12, 125), set(12, 115), set(12, 115)])
-        #expect(WorkoutSummary.line(e) == "Cable Row: 125 x 10 | 2 skipped | −2 reps vs last")
+        #expect(WorkoutSummary.line(e) == "Cable Row: 125 x 10 | 2 skipped | vs last: top set 125 x 10 (was 125 x 12), volume −71%, 1 set (was 3)")
     }
 
     @Test func anExerciseInTwoBlocksIsOneLine() {
@@ -77,5 +77,34 @@ import Testing
             .init(name: "Dead Bug", sets: [set(10, nil), set(10, nil)])])
         #expect(s.exercises.map(\.name) == ["Hammer Curls", "Dead Bug"])
         #expect(WorkoutSummary.line(s.exercises[0]) == "Hammer Curls: ramps 10 x 6 | 15 x 12, 12 | RPE 8 (RIR 2)")
+    }
+
+    @Test func volumeCountsBothHandsOrBothSidesOnce() {
+        #expect(volumeFactor(.stack, .bilateral) == 1)
+        #expect(volumeFactor(.perSide, .bilateral) == 2)        // two dumbbells
+        #expect(volumeFactor(.stack, .eachSide) == 2)           // Standing Leg Curl: each leg lifts the stack
+        #expect(volumeFactor(.perSide, .eachSide) == 2)         // one dumbbell, each arm in turn
+        #expect(volumeFactor(.bodyweight, nil) == 0)
+        let curl = WorkoutSummary.Exercise(name: "Standing Leg Curl", sets: [set(12, 35), set(10, 35)], volumeFactor: 2)
+        #expect(WorkoutSummary(name: "", startedAt: nil, endedAt: nil, exercises: [curl]).volumeKg == 22 * 35 * 2)
+    }
+
+    @Test func versusLastNamesTheDateAndSupersetsAreGrouped() throws {
+        let start = Date(timeIntervalSince1970: 1_765_000_000)
+        let row = WorkoutSummary.Exercise(name: "Lat Pulldown", sets: [set(12, 100)], lastTime: [set(12, 100)],
+                                          lastDate: start.addingTimeInterval(-3 * 86_400), group: "Superset 4")
+        let curl = WorkoutSummary.Exercise(name: "Standing Leg Curl", sets: [set(12, 35)], group: "Superset 4")
+        let lines = WorkoutSummary(name: "", startedAt: start, endedAt: nil, estimatedMinutes: 40, exercises: [row, curl])
+            .text().split(separator: "\n").map(String.init)
+        #expect(lines[1] == "Superset 4: Lat Pulldown + Standing Leg Curl")
+        #expect(lines[2] == "Lat Pulldown: 100 x 12 | vs 3 Dec: top set 100 x 12 (same), volume same")
+        #expect(WorkoutSummary.group([set(nil, nil)]) == "done")   // a timed set marked done with no time entered
+    }
+
+    @Test func theDocumentedExamplePlanImportsCleanly() throws {
+        let result = PlanParser.parse(PlanFormat.example)
+        #expect(result.errors.isEmpty)
+        #expect(result.issues.filter { $0.severity == .warning && !$0.message.contains("library") }.isEmpty)
+        #expect(PromptSnippet.text(equipment: Equipment.gym).contains("SetNo counts separately"))
     }
 }

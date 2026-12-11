@@ -190,7 +190,11 @@ public enum ContextPack {
             .sorted { $0.startedAt! > $1.startedAt! }
         let now = input.exportedAt
         var out: [String] = [title, ""]
-        out.append("Exported \(HistoryCSV.timestamp(now)) by the gym app. Latest workout: \(HistoryCSV.timestamp(done.first?.startedAt)).")
+        out.append("- Generated: \(HistoryCSV.timestamp(now)) by the gym app.")
+        out.append("- Latest workout in the data: \(HistoryCSV.timestamp(done.first?.startedAt)) (\(done.first?.source == .fitbod ? "FitBod" : "gym app")).")
+        if let cardio = input.cardio {
+            out.append("- Latest Apple Health workout: " + (cardio.map(\.date).max().map(HistoryCSV.timestamp) ?? "none in the last year") + ".")
+        }
         out.append("Generated data only. Training phase, goals and injury history live in your context log, which stays the authority.")
         if let log = input.contextLog {
             let age = log.modified.map { Int(now.timeIntervalSince($0) / 86_400) }
@@ -280,9 +284,19 @@ public enum ContextPack {
         out += [
                 "- Heart rate per set isn't in the app yet.",
                 "- FitBod history has no gym, effort or feedback, and its supersets show as separate exercises.",
-                "", "## Plan format", "",
-                "Plans are CSV FormatVersion 1, one row per set, with these columns: " + PlanWriter.columns.joined(separator: ", ") + ".",
-                "The full history is in GymApp_History_v1.csv (same format plus actuals)."]
+                "", "## Plan format (CSV FormatVersion 1)", ""]
+        out += PlanFormat.rules.map { "- " + $0 }
+        out += ["", "Example:", "", "```csv", PlanFormat.example, "```", "",
+                "## Reading the history", "",
+                "- GymApp_History_v1.csv has every completed workout, one row per set, oldest first: the plan columns plus "
+                    + "SetStatus, Reps, WeightKg, DurationS, DistanceM, LoggedAt, AvgHR and MaxHR for what was actually done.",
+                "- SessionRPE (1-10) is on every row of its workout. EffortValue is the RIR recorded once per exercise after its "
+                    + "last working set, written on that set's row (EffortScale RIR); it describes how close to failure that "
+                    + "last set was. Blank means not recorded: don't infer it.",
+                "- FeedbackTags (pain, reducedROM, compensation, stoppedEarly, goodTechnique) and ExerciseNote are on the "
+                    + "exercise's last row; Note is per set; WorkoutNote is on the workout's first row.",
+                "- Volume = weight × reps, doubled for perSide weights or eachSide reps (see WeightMode and SideMode).",
+                "- Source fitbod rows come from FitBod: no gym, effort or feedback, and supersets appear as separate exercises."]
         return out.joined(separator: "\n") + "\n"
     }
 
@@ -311,11 +325,15 @@ public extension WorkoutSummary {
     /// A summary from an exported record (no PRs or "vs last": the pack lists recent sessions instead).
     init(record w: WorkoutRecord, library: ExerciseLibrary) {
         self.init(name: w.source == .fitbod ? "" : w.name, startedAt: w.startedAt, endedAt: w.endedAt,
-                  sessionRPE: w.sessionRPE, notes: w.notes,
-                  exercises: w.blocks.flatMap(\.exercises).map { e in
-            .init(name: e.exercise, primaryMuscles: library.match(e.exercise)?.primaryMuscles ?? [], sets: e.sets,
-                  effortRPE: e.effortRPE, tags: e.feedbackTags, notes: e.notes)
-        })
+                  sessionRPE: w.sessionRPE, notes: w.notes, estimatedMinutes: w.estimatedMinutes,
+                  exercises: w.blocks.enumerated().flatMap { bi, block in block.exercises.map { e in
+            let ref = library.match(e.exercise)
+            return Exercise(name: e.exercise, primaryMuscles: ref?.primaryMuscles ?? [], sets: e.sets,
+                            effortRPE: e.effortRPE, tags: e.feedbackTags, notes: e.notes,
+                            volumeFactor: volumeFactor(e.weightMode ?? ref?.weightMode, e.sideMode ?? ref?.sideMode),
+                            group: block.kind == .single || !e.sets.contains { $0.kind == .working }
+                                ? nil : "\(block.kind.rawValue.capitalized) \(bi + 1)")
+        } })
     }
 }
 
@@ -326,13 +344,17 @@ public enum PromptSnippet {
         let loads = equipment.filter { !$0.availableKg.isEmpty }
             .map { "\($0.name): \(ContextPack.loads($0.availableKg)) kg\($0.perSide ? " per hand" : "")" }
         return """
-        When I ask for a gym routine, also give me a CSV plan in a single code block for my gym app. \
-        Use FormatVersion 1 with exactly these columns: \(PlanWriter.columns.joined(separator: ",")). \
-        One row per set, including warm-up, mobility and ramp sets; in a superset or circuit every round lists every exercise. \
-        Use only exercise names from my context pack (GymApp_Context.md), and only these loads: \(loads.joined(separator: "; ")). \
-        Use rep ranges like 10-12 in TargetReps and RIR 0-4 in TargetRIR. RestS is the rest after that row: 0 between \
-        exercises in a superset, the round rest on the last row of each round. Put one short cue and one progression target \
-        on the first row of each exercise. The table and the CSV must agree. Keep the usual table above the CSV.
+        When I ask for a gym routine, give me the usual table, then the same plan as CSV in a single code block for my gym \
+        app. Use only exercise names from my context pack (GymApp_Context.md) and only these loads: \(loads.joined(separator: "; ")). \
+        Put one short cue and one progression target on the first row of each exercise. The table and the CSV must agree.
+
+        CSV rules:
+        \(PlanFormat.rules.map { "- " + $0 }.joined(separator: "\n"))
+
+        Example:
+        ```csv
+        \(PlanFormat.example)
+        ```
         """
     }
 }

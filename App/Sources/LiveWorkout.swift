@@ -86,7 +86,7 @@ enum LiveWorkout {
         guard let set = try? context.fetch(FetchDescriptor<WorkoutSet>(predicate: #Predicate { $0.uid == uid })).first,
               let workout = set.workoutExercise?.block?.workout else { return }
         guard set.status == .planned, workout.status == .active else { update(workout); return }   // already logged
-        let timed = set.workoutExercise?.measurement == .duration || set.workoutExercise?.measurement == .durationDistance
+        let timed = set.isTimed
         Session.log(set, reps: timed ? nil : (set.reps ?? set.targetRepsMin),
                     weightKg: timed ? nil : (set.weightKg ?? set.targetWeightKg),
                     durationS: timed ? (set.durationS ?? set.targetDurationS) : nil, distanceM: nil, in: workout, context)
