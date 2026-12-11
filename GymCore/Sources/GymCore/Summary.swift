@@ -248,14 +248,17 @@ public struct WorkoutSummary: Equatable, Sendable {
         let when = e.lastDate.map { "vs " + dayMonth($0) } ?? "vs last"
         var parts: [String] = []
         let topText = setText(top)
-        if top.weightKg == lastTop.weightKg && top.reps == lastTop.reps { parts.append("top set \(topText) (same)") }
+        if top.weightKg == lastTop.weightKg && top.reps == lastTop.reps && top.repsRight == lastTop.repsRight
+            && top.weightKgRight == lastTop.weightKgRight { parts.append("top set \(topText) (same)") }
         else { parts.append("top set \(topText) (was \(setText(lastTop)))") }
-        let v = Exercise.volume(now, factor: 1), lastV = Exercise.volume(before, factor: 1)
+        // The exercise's factor both times, so sets logged per side compare fairly with sets logged as one.
+        let v = Exercise.volume(now, factor: e.volumeFactor), lastV = Exercise.volume(before, factor: e.volumeFactor)
         if v > 0, lastV > 0 {
             let pct = Int(((v / lastV - 1) * 100).rounded())
             parts.append(pct == 0 ? "volume same" : "volume \(pct > 0 ? "+" : "−")\(abs(pct))%")
         } else {
-            let reps = now.compactMap(\.reps).reduce(0, +), lastReps = before.compactMap(\.reps).reduce(0, +)
+            let reps = now.reduce(0) { $0 + ($1.reps ?? 0) + ($1.repsRight ?? 0) }
+            let lastReps = before.reduce(0) { $0 + ($1.reps ?? 0) + ($1.repsRight ?? 0) }
             if reps != lastReps { parts.append("reps \(lastReps) → \(reps)") }
         }
         if now.count != before.count { parts.append("\(now.count) set\(now.count == 1 ? "" : "s") (was \(before.count))") }
