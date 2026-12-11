@@ -86,6 +86,9 @@ struct LibraryView: View {
                     }
                 } label: { Image(systemName: "line.3.horizontal.decrease.circle") }
             }
+            // A muscle already sits in one type (upper, lower, core), so the two filters replace each other.
+            .onChange(of: muscle) { _, m in if m != nil { region = nil } }
+            .onChange(of: region) { _, r in if r != nil { muscle = nil } }
             .navigationDestination(for: Exercise.self) { ExerciseDetailView(exercise: $0) }
             .navigationDestination(for: Workout.self) { WorkoutDetailView(workout: $0) }
         }
