@@ -362,7 +362,7 @@ struct WorkoutEditForm: View {
             HStack {
                 VStack(alignment: .leading, spacing: 0) {
                     if grouped { Text("\(block.kindRaw.capitalized) \(number)").font(.caption2.bold()).foregroundStyle(.indigo) }
-                    Text(entry.exerciseName)
+                    Label { Text(entry.exerciseName) } icon: { ExerciseIcon(exercise: entry.exercise, name: entry.exerciseName, size: .caption) }
                 }
                 Spacer()
                 Menu {

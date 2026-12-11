@@ -9,6 +9,7 @@ struct LibraryView: View {
     @State private var search = ""
     @AppStorage("library.sort") private var sort = Sort.used
     @State private var muscle: Muscle?
+    @State private var region: ExerciseClass.Region?
 
     enum Sort: String, CaseIterable { case used = "Most used", recent = "Recently done", name = "Name" }
 
@@ -20,6 +21,7 @@ struct LibraryView: View {
                     || Fmt.muscles(e.primaryMuscles).localizedCaseInsensitiveContains(search)
             }
         }
+        if let region { list = list.filter { $0.exerciseClass.region == region } }
         if let muscle { list = list.filter { $0.primaryMuscles.contains(muscle.rawValue) || $0.secondaryMuscles.contains(muscle.rawValue) } }
         switch sort {
         case .name: return list
@@ -34,6 +36,8 @@ struct LibraryView: View {
         NavigationStack {
             List(shown) { e in
                 NavigationLink(value: e) {
+                    HStack(spacing: 10) {
+                    ExerciseIcon(exercise: e, name: e.name)
                     VStack(alignment: .leading, spacing: 2) {
                         HStack {
                             Text(e.name)
@@ -42,17 +46,22 @@ struct LibraryView: View {
                                     .background(.quaternary, in: .capsule)
                             }
                         }
-                        Text([Fmt.muscles(e.primaryMuscles), e.lastDone.map { "last " + $0.formatted(.dateTime.day().month().year()) } ?? ""]
+                        Text([e.exerciseClass.label, Fmt.muscles(e.primaryMuscles), e.lastDone.map { "last " + $0.formatted(.dateTime.day().month().year()) } ?? ""]
                                 .filter { !$0.isEmpty }.joined(separator: " · "))
                             .font(.caption).foregroundStyle(.secondary)
+                    }
                     }
                 }
             }
             .searchable(text: $search, prompt: "Exercise or muscle")
-            .navigationTitle(muscle.map { "\($0.displayName) (\(shown.count))" } ?? "Exercises (\(exercises.count))")
+            .navigationTitle(region.map { "\(ExerciseClass(region: $0).label) (\(shown.count))" } ?? muscle.map { "\($0.displayName) (\(shown.count))" } ?? "Exercises (\(exercises.count))")
             .toolbar {
                 Menu {
                     Picker("Sort", selection: $sort) { ForEach(Sort.allCases, id: \.self) { Text($0.rawValue) } }
+                    Picker("Type", selection: $region) {
+                        Text("All types").tag(ExerciseClass.Region?.none)
+                        ForEach(ExerciseClass.Region.allCases, id: \.self) { Text(ExerciseClass(region: $0).label).tag(ExerciseClass.Region?.some($0)) }
+                    }
                     Picker("Muscle", selection: $muscle) {
                         Text("All muscles").tag(Muscle?.none)
                         ForEach(Muscle.allCases, id: \.self) { Text($0.displayName).tag(Muscle?.some($0)) }

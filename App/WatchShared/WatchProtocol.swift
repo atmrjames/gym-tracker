@@ -46,4 +46,6 @@ struct WatchSet: Codable, Equatable, Identifiable, Sendable {
     var precaution: String?
     /// The loads this exercise's equipment has, for the Digital Crown; empty means any weight in 0.5 kg steps.
     var loads: [Double]
+    /// SF Symbol for the exercise's type (push/pull, upper/lower/core, cardio, mobility).
+    var symbol: String? = nil
 }

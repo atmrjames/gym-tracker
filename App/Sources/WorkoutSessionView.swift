@@ -210,6 +210,7 @@ struct ExerciseCard: View {
             let precaution = entry.exercise?.precautions
             let hasInfo = precaution != nil || entry.cue != nil || entry.progression != nil
             HStack(spacing: 10) {
+                ExerciseIcon(exercise: entry.exercise, name: entry.exerciseName)
                 Text(entry.exerciseName).font(.headline).foregroundStyle(.tint)
                 if entry.exercise?.preferenceRaw == ExercisePreference.low.rawValue {
                     Text("Low priority").font(.caption2).padding(.horizontal, 4).background(.quaternary, in: .capsule)
