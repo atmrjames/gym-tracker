@@ -42,6 +42,9 @@ final class Exporter {
     private(set) var lastExport: Date?
     private(set) var problems: [ExportFile: String] = [:]
     private(set) var running = false
+    /// Set when WorkoutExport.csv was held back for sessions the app doesn't have: "Overwrite anyway" is offered.
+    private(set) var legacyBlocked = false
+    private var overwriteLegacyOnce = false
     var legacyEnabled: Bool {
         didSet { UserDefaults.standard.set(legacyEnabled, forKey: "export.legacy.enabled"); schedule() }
     }
@@ -134,6 +137,13 @@ final class Exporter {
         }
     }
 
+    /// After the user confirmed: write WorkoutExport.csv once even though it holds sessions the app doesn't.
+    func overwriteLegacy() async {
+        overwriteLegacyOnce = true
+        await exportNow()
+        overwriteLegacyOnce = false
+    }
+
     func exportNow() async {
         guard let container, isSetUp, !running else { return }
         running = true
@@ -187,15 +197,27 @@ final class Exporter {
             guard file.isOwnContent(existing) else {
                 return "\(url.lastPathComponent) now holds other content, so it wasn't overwritten."
             }
-            if file == .legacy, !existing.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                let missing = FitBod.missingSessions(in: (try? FitBod.parse(existing)) ?? [], from: (try? FitBod.parse(text)) ?? [])
-                if let newest = missing.first {
-                    return "WorkoutExport.csv has \(missing.count) FitBod session\(missing.count == 1 ? "" : "s") the app doesn't "
-                        + "(newest \(newest.prefix(10))). Import that file under FitBod history first, so nothing is lost."
+            if file == .legacy {
+                legacyBlocked = false
+                if !overwriteLegacyOnce, !existing.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    let rows = (try? FitBod.parse(existing)) ?? []
+                    let written = Set(defaults.stringArray(forKey: "export.legacy.written") ?? [])
+                    let missing = FitBod.missingSessions(in: rows, from: (try? FitBod.parse(text)) ?? [], written: written)
+                    if let newest = missing.first {
+                        legacyBlocked = true
+                        return "WorkoutExport.csv has \(missing.count) session\(missing.count == 1 ? "" : "s") the app doesn't, "
+                            + "newest \(FitBod.describeSession(newest, in: rows)). If that's from FitBod, import the file under "
+                            + "FitBod history first. If it's an app workout you edited or deleted, tap Overwrite anyway below."
+                    }
                 }
+                overwriteLegacyOnce = false
             }
-            if existing == text { return nil }
-            try Self.coordinatedWrite(text, to: url)
+            if existing != text { try Self.coordinatedWrite(text, to: url) }
+            if file == .legacy {
+                // Remember the sessions the app wrote, so editing or deleting one later isn't mistaken for FitBod's.
+                let dates = Set(((try? FitBod.parse(text)) ?? []).map(\.date))
+                defaults.set(Array(dates), forKey: "export.legacy.written")
+            }
             return nil
         } catch {
             return error.localizedDescription

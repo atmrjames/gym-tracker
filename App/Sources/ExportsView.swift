@@ -14,6 +14,7 @@ struct ExportsSection: View {
     /// Opens DataView's save screen for a new export file.
     let create: (ExportFile) -> Void
     @State private var confirmCutOver = false
+    @State private var confirmOverwrite = false
 
     var body: some View {
         Section {
@@ -39,6 +40,10 @@ struct ExportsSection: View {
                         }
                     }
                 }
+            }
+            if exporter.legacyBlocked {
+                Button("Overwrite WorkoutExport.csv anyway…", systemImage: "arrow.up.doc",
+                       role: .destructive) { confirmOverwrite = true }
             }
             Toggle(isOn: Binding(get: { exporter.legacyEnabled }, set: { on in
                 if on { confirmCutOver = true } else { exporter.legacyEnabled = false }
@@ -68,6 +73,13 @@ struct ExportsSection: View {
             Text("Exports")
         } footer: {
             Text(footer)
+        }
+        .alert("Overwrite WorkoutExport.csv?", isPresented: $confirmOverwrite) {
+            Button("Overwrite", role: .destructive) { Task { await exporter.overwriteLegacy() } }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Sessions in the file that the app doesn't have will be replaced by the app's history. "
+                 + "Your workouts in the app aren't changed.")
         }
         .alert("Cut over from FitBod?", isPresented: $confirmCutOver) {
             Button("Switch on") { exporter.legacyEnabled = true }
