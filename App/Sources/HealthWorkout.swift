@@ -95,6 +95,53 @@ enum HealthWorkout {
         for w in unsaved where (w.endedAt ?? .distantPast) > since && belongsInHealth(w) { await save(w, context) }
     }
 
+    /// Session effort for finished workouts that have none (FitBod history, or ones rated later in Fitness): the
+    /// effort score rated in Apple Fitness on the strength workout in Health at the same time. Never overwrites an
+    /// effort set in the app. The first run looks at all of Health; later runs (at most daily) at the last 30 days.
+    static func importEfforts(_ context: ModelContext) async {
+        guard UserDefaults.standard.bool(forKey: askedKey) else { return }
+        let lastKey = "health.effort.imported"
+        let last = UserDefaults.standard.object(forKey: lastKey) as? Date
+        if let last, last > .now.addingTimeInterval(-20 * 3600) { return }
+        let since = last.map { $0.addingTimeInterval(-30 * 86_400) } ?? .distantPast
+        guard let missing = try? context.fetch(FetchDescriptor<Workout>(predicate: #Predicate {
+            $0.statusRaw == "completed" && $0.sessionRPE == nil && $0.startedAt != nil
+        })) else { return }
+        let candidates = missing.filter { ($0.startedAt ?? .distantPast) >= since }
+        guard !candidates.isEmpty else { UserDefaults.standard.set(Date.now, forKey: lastKey); return }
+        let strength = HKQuery.predicateForWorkouts(with: .traditionalStrengthTraining)
+        let functional = HKQuery.predicateForWorkouts(with: .functionalStrengthTraining)
+        let when = HKQuery.predicateForSamples(withStart: since == .distantPast ? nil : since, end: nil)
+        let predicate = NSCompoundPredicate(andPredicateWithSubpredicates: [
+            when, NSCompoundPredicate(orPredicateWithSubpredicates: [strength, functional])])
+        guard let health = try? await HKSampleQueryDescriptor(predicates: [.workout(predicate)], sortDescriptors: [])
+            .result(for: store), !health.isEmpty else { return }
+        var changed = 0
+        for w in candidates {
+            guard let start = w.startedAt else { continue }
+            // The Health workout running when this one started (FitBod's start can be a few minutes out).
+            let match = health.filter { $0.startDate.addingTimeInterval(-15 * 60) <= start && start <= $0.endDate }
+                .min { abs($0.startDate.timeIntervalSince(start)) < abs($1.startDate.timeIntervalSince(start)) }
+            guard let hk = match, let score = await ratedEffort(hk) else { continue }
+            w.sessionRPE = score.rounded()
+            changed += 1
+        }
+        if changed > 0 {
+            try? context.save()
+            Exporter.shared.schedule()
+        }
+        UserDefaults.standard.set(Date.now, forKey: lastKey)
+    }
+
+    /// The effort score rated for a Health workout (in Fitness, or by the app that saved it); nil if none.
+    private static func ratedEffort(_ hk: HKWorkout) async -> Double? {
+        let related = HKQuery.predicateForWorkoutEffortSamplesRelated(workout: hk, activity: nil)
+        let samples = try? await HKSampleQueryDescriptor(predicates: [.quantitySample(type: effort, predicate: related)],
+                                                         sortDescriptors: [SortDescriptor(\.startDate, order: .reverse)], limit: 1)
+            .result(for: store)
+        return samples?.first?.quantity.doubleValue(for: .appleEffortScore())
+    }
+
     /// Average and peak heart rate for each set, from its start to when it was logged (needs the Watch).
     static func heartRatePerSet(_ w: Workout) async {
         guard let start = w.startedAt, let end = w.endedAt else { return }

@@ -75,6 +75,7 @@ struct RootView: View {
             Exporter.shared.attach(context.container)
             LiveWorkout.resume(context)
             await HealthWorkout.retryUnsaved(context)
+            await HealthWorkout.importEfforts(context)
             await ActivityLog.shared.loadHealth()
             Exporter.shared.catchUp()   // anything changed since the last export
         }
