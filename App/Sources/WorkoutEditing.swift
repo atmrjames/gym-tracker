@@ -189,9 +189,9 @@ struct SetEditor: View {
     @Environment(\.modelContext) private var context
     @Environment(\.dismiss) private var dismiss
 
-    private var finished: Bool { set.workoutExercise?.block?.workout?.status == .completed }
-    private var planned: Bool { set.status == .planned }
-    private var inGroup: Bool { set.workoutExercise?.block.map { $0.kindRaw != BlockType.single.rawValue } ?? false }
+    private var finished: Bool { self.set.workoutExercise?.block?.workout?.status == .completed }
+    private var planned: Bool { self.set.status == .planned }
+    private var inGroup: Bool { self.set.workoutExercise?.block.map { $0.kindRaw != BlockType.single.rawValue } ?? false }
 
     private func int(_ path: ReferenceWritableKeyPath<WorkoutSet, Int?>) -> Binding<Double?> {
         Binding(get: { set[keyPath: path].map(Double.init) }, set: { set[keyPath: path] = $0.map { Int($0.rounded()) } })
