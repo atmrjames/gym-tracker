@@ -34,6 +34,7 @@ final class ActivityLog {
         computedOn = .now
         status = CycleStatus.compute(all)
         marks = ActivityCalendar.marks(all)
+        GymActions.syncWidget()
         lightDays = Set(all.filter { !$0.counts }.map { Calendar.current.startOfDay(for: $0.date) })
     }
     /// What the context pack gets: nil when Health isn't connected.

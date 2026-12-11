@@ -18,6 +18,8 @@ struct DataView: View {
     enum Picking: Hashable { case fitbod, library, restore, export(ExportFile), contextLog }
     @State private var pendingRestore: Backup?
     @State private var activity = ActivityLog.shared
+    @AppStorage("shortcut.start") private var startShortcut = ""
+    @AppStorage("shortcut.end") private var endShortcut = ""
 
     var body: some View {
         NavigationStack {
@@ -51,7 +53,15 @@ struct DataView: View {
                 } header: {
                     Text("Apple Health")
                 } footer: {
-                    Text("Gym workouts are saved to Health with their effort score. Runs, swims, football, long walks and other workouts count towards the 3-on/1-off cycle and go in the context pack. If something is missing, check Settings > Health > Data Access > Gym.")
+                    Text("Gym workouts are saved to Health with their effort score, and finished workouts without one take the effort you rated in Apple Fitness. Runs, swims, football, long walks and other workouts count towards the 3-on/1-off cycle and go in the context pack. If something is missing, check Settings > Health > Data Access > Gym.")
+                }
+                Section {
+                    TextField("Shortcut to run at the start", text: $startShortcut)
+                    TextField("Shortcut to run at the end", text: $endShortcut)
+                } header: {
+                    Text("Shortcuts")
+                } footer: {
+                    Text("The exact name of a shortcut in the Shortcuts app. It runs when you start or end a workout on the iPhone, then Shortcuts comes back here. The app's own actions (Start workout, End workout, Get cycle status, Get last workout summary, Import plan) are in Shortcuts under Gym.")
                 }
                 Section("Gym equipment") {
                     ForEach(equipment) { item in

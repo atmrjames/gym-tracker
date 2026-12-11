@@ -80,13 +80,16 @@ struct HomeView: View {
                     try? context.save()
                 }
             }
-            .onChange(of: router.openWorkout) { _, uid in
-                // A plan started straight from its preview.
-                guard let uid, let w = try? GymStore(context).workout(uid: uid) else { return }
-                router.openWorkout = nil
-                path = [w]
-            }
+            // A plan started straight from its preview, or a workout started from the widget or Shortcuts.
+            .onChange(of: router.openWorkout) { openRequested() }
+            .onAppear(perform: openRequested)
         }
+    }
+
+    private func openRequested() {
+        guard let uid = router.openWorkout, let w = try? GymStore(context).workout(uid: uid) else { return }
+        router.openWorkout = nil
+        path = [w]
     }
 }
 

@@ -44,6 +44,10 @@ targets:
         NSHealthUpdateUsageDescription: Saves each gym workout to Apple Health with its effort score.
         NSLocationWhenInUseUsageDescription: Looks up the outside temperature and humidity where you are when a workout starts, for its summary. Your location isn't stored.
         LSSupportsOpeningDocumentsInPlace: false
+        CFBundleURLTypes:
+          - CFBundleURLName: com.atmrjames.gymtracker
+            CFBundleURLSchemes: [gymtracker]
+        LSApplicationQueriesSchemes: [shortcuts]
         CFBundleDocumentTypes:
           - CFBundleTypeName: CSV
             CFBundleTypeRole: Viewer
@@ -75,6 +79,10 @@ targets:
         CFBundleDisplayName: Gym
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    entitlements:
+      path: Widget/GymWidget.entitlements
+      properties:
+        com.apple.security.application-groups: [group.com.atmrjames.gymtracker]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.atmrjames.gymtracker.widget
