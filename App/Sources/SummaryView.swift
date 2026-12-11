@@ -47,7 +47,11 @@ extension Workout {
 /// After End, and from History: totals, PRs, session effort, notes and Copy summary for the AI.
 struct WorkoutSummaryView: View {
     @Bindable var workout: Workout
+    /// Straight after End: a Done button back to Home.
+    var showsDone = false
     @Environment(\.modelContext) private var context
+    @Environment(\.dismiss) private var dismiss
+    @State private var weatherProblem: String?
     @State private var copied = false
     @State private var notes = ""
     @State private var calories: Double?
@@ -62,6 +66,7 @@ struct WorkoutSummaryView: View {
                 if s.volumeKg > 0 { LabeledContent("Volume", value: Fmt.kg(s.volumeKg.rounded())) }
                 if let calories { LabeledContent("Active calories", value: "\(Int(calories.rounded())) kcal") }
                 if let weather = s.weather { LabeledContent("Weather", value: weather) }
+                else if let weatherProblem { LabeledContent("Weather", value: weatherProblem).foregroundStyle(.secondary) }
                 if !s.musclesWorked.isEmpty {
                     LabeledContent("Muscles", value: s.musclesWorked.map(\.displayName).joined(separator: ", "))
                 }
@@ -102,7 +107,15 @@ struct WorkoutSummaryView: View {
         }
         .navigationTitle("Summary")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if showsDone {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { saveNotes(); dismiss() }
+                }
+            }
+        }
         .onAppear { notes = workout.notes ?? "" }
+        .task(id: workout.uid) { weatherProblem = await WorkoutWeather.fill(workout, context) }
         .task(id: workout.healthKitWorkoutID) {
             // A workout the Watch recorded reaches the iPhone's Health a little after it ends: keep looking.
             for _ in 0..<12 where workout.healthKitWorkoutID == nil && HealthWorkout.belongsInHealth(workout) {

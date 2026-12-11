@@ -1,25 +1,55 @@
 import CoreLocation
 import SwiftData
 import WeatherKit
+import GymCore
 import GymStore
 
 /// The outside temperature and humidity when a workout starts (James, 11 Dec: "how hot and humid was it").
-/// One location fix while the app is in use, then WeatherKit's current conditions; nothing else is kept.
+/// One location fix while the app is in use, then WeatherKit; nothing else is kept. If it couldn't be had at the
+/// start, the summary tries again with the hour the workout started.
 @MainActor
 enum WorkoutWeather {
+    /// At Start: current conditions.
     static func record(_ workout: Workout, _ context: ModelContext) {
-        guard workout.temperatureC == nil else { return }
-        Task {
-            guard let location = await location(),
-                  let current = try? await WeatherService.shared.weather(for: location, including: .current)
-            else { return }
-            workout.temperatureC = current.temperature.converted(to: .celsius).value
-            workout.humidity = current.humidity
+        Task { _ = await fill(workout, context) }
+    }
+
+    /// Fills in a recent app workout's weather if it's missing. Returns why it couldn't, for the summary to show;
+    /// nil when it's there, or the workout is too old or imported (no point asking where it was).
+    static func fill(_ workout: Workout, _ context: ModelContext) async -> String? {
+        guard workout.temperatureC == nil, workout.sourceRaw == WorkoutSource.app.rawValue,
+              let started = workout.startedAt, started > .now.addingTimeInterval(-2 * 86_400) else { return nil }
+        guard let location = await location() else {
+            return "No location. Allow it in Settings › Gym › Location (While Using)."
+        }
+        do {
+            let (temperature, humidity) = try await conditions(at: location, on: started)
+            workout.temperatureC = temperature
+            workout.humidity = humidity
             try? context.save()
+            Exporter.shared.schedule()
+            return nil
+        } catch {
+            return "Unavailable: \(error.localizedDescription)"
         }
     }
 
-    /// One fix, asking for permission the first time; nil if refused or nothing within 20 seconds.
+    /// Current conditions within 15 minutes of the start, else the forecast hour nearest it.
+    private static func conditions(at location: CLLocation, on date: Date) async throws -> (Double, Double) {
+        if abs(date.timeIntervalSinceNow) < 15 * 60 {
+            let c = try await WeatherService.shared.weather(for: location, including: .current)
+            return (c.temperature.converted(to: .celsius).value, c.humidity)
+        }
+        let hours = try await WeatherService.shared.weather(
+            for: location, including: .hourly(startDate: date.addingTimeInterval(-3600), endDate: date.addingTimeInterval(3600)))
+        guard let h = hours.min(by: { abs($0.date.timeIntervalSince(date)) < abs($1.date.timeIntervalSince(date)) }) else {
+            throw CocoaError(.featureUnsupported)
+        }
+        return (h.temperature.converted(to: .celsius).value, h.humidity)
+    }
+
+    /// One fix, asking for permission the first time; nil if refused or nothing within a minute (time to answer
+    /// the permission prompt).
     private static func location() async -> CLLocation? {
         let session = CLServiceSession(authorization: .whenInUse)
         defer { session.invalidate() }
@@ -27,13 +57,13 @@ enum WorkoutWeather {
             group.addTask {
                 do {
                     for try await update in CLLocationUpdate.liveUpdates() {
-                        if update.authorizationDenied || update.authorizationDeniedGlobally { return nil }
+                        if update.authorizationDenied || update.authorizationDeniedGlobally || update.authorizationRestricted { return nil }
                         if let l = update.location { return l }
                     }
                 } catch {}
                 return nil
             }
-            group.addTask { try? await Task.sleep(for: .seconds(20)); return nil }
+            group.addTask { try? await Task.sleep(for: .seconds(60)); return nil }
             let first = await group.next() ?? nil
             group.cancelAll()
             return first
