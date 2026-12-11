@@ -117,7 +117,7 @@ enum HealthWorkout {
     @discardableResult
     static func backfill(_ context: ModelContext, full: Bool = false) async -> BackfillReport? {
         guard UserDefaults.standard.bool(forKey: askedKey) else { return nil }
-        let lastKey = "health.backfill.v5"   // v5: heart rate, calories and FitBod end times, so one full pass
+        let lastKey = "health.backfill.v6"   // v6: heart rate, calories and FitBod end times, so one full pass
         let last = full ? nil : UserDefaults.standard.object(forKey: lastKey) as? Date
         if let last, last > .now.addingTimeInterval(-20 * 3600) { return nil }
         _ = await authorise()   // asks once more for Apple's estimated effort, added in this version
@@ -126,6 +126,15 @@ enum HealthWorkout {
         guard let all = try? context.fetch(FetchDescriptor<Workout>(predicate: #Predicate {
             $0.statusRaw == "completed" && $0.startedAt != nil
         })) else { return nil }
+        // v5 took end times from Health workouts left running for days: clear any FitBod end it set that gives
+        // a session over 3 hours or under 3 minutes (FitBod's own export has none), so this pass redoes them.
+        if !UserDefaults.standard.bool(forKey: "health.endfix.v6") {
+            for w in all where w.sourceRaw == WorkoutSource.fitbod.rawValue {
+                if let s = w.startedAt, let e = w.endedAt, !(180...3 * 3600).contains(e.timeIntervalSince(s)) { w.endedAt = nil }
+            }
+            try? context.save()
+            UserDefaults.standard.set(true, forKey: "health.endfix.v6")
+        }
         let candidates = all.filter {
             ($0.sessionRPE == nil || $0.temperatureC == nil || $0.weatherSymbol == nil || $0.avgHeartRate == nil
                 || $0.activeCalories == nil || $0.endedAt == nil)
@@ -152,7 +161,7 @@ enum HealthWorkout {
                 (w.avgHeartRate, w.maxHeartRate) = heartRate(of: hk)
                 if w.avgHeartRate != nil { report.heartRate += 1 }
             }
-            if w.endedAt == nil, let hk, hk.endDate > start {
+            if w.endedAt == nil, let hk, hk.endDate > start, (180...3 * 3600).contains(hk.duration) {
                 // FitBod's export has no end time: Health's copy of the session does (James, 11 Dec: gym rows had
                 // no duration).
                 w.endedAt = start.addingTimeInterval(hk.duration)
