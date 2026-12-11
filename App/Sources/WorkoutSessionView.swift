@@ -262,8 +262,9 @@ struct SetRow: View {
                 Text(Self.target(self.set)).font(.caption2).foregroundStyle(.secondary).padding(.leading, 22).lineLimit(2)
             }
             // Rest after this set, so the plan's pacing is visible at a glance.
-            if self.set.restSeconds > 0, self.set.status == .planned {
-                Label(Fmt.duration(Double(self.set.restSeconds)) + " rest", systemImage: "timer")
+            let rest = self.set.status == .planned ? workout.restAfter(self.set) : 0
+            if rest > 0 {
+                Label(Fmt.duration(Double(rest)) + " rest", systemImage: "timer")
                     .font(.caption2).foregroundStyle(.indigo).padding(.leading, 22)
             }
         }
