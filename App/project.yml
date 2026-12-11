@@ -19,7 +19,7 @@ targets:
   GymTracker:
     type: application
     platform: iOS
-    sources: [Sources, Shared, WatchShared]
+    sources: [Sources, Shared, WatchShared, SnapshotShared]
     dependencies:
       - package: GymCore
         product: GymCore
@@ -73,7 +73,7 @@ targets:
   GymWidget:
     type: app-extension
     platform: iOS
-    sources: [Widget, Shared]
+    sources: [Widget, Shared, SnapshotShared]
     info:
       path: Widget/Info.plist
       properties:
@@ -92,7 +92,10 @@ targets:
   GymWatch:
     type: application
     platform: watchOS
-    sources: [Watch, WatchShared]
+    sources: [Watch, WatchShared, SnapshotShared]
+    dependencies:
+      - target: GymWatchWidget
+        embed: true
     info:
       path: Watch/Info.plist
       properties:
@@ -105,6 +108,7 @@ targets:
     entitlements:
       path: Watch/GymWatch.entitlements
       properties:
+        com.apple.security.application-groups: [group.com.atmrjames.gymtracker]
         com.apple.developer.healthkit: true
         com.apple.developer.healthkit.access: []
     settings:
@@ -112,4 +116,22 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.atmrjames.gymtracker.watchkitapp
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        SKIP_INSTALL: YES
+  GymWatchWidget:
+    type: app-extension
+    platform: watchOS
+    sources: [WatchWidget, SnapshotShared]
+    info:
+      path: WatchWidget/Info.plist
+      properties:
+        CFBundleDisplayName: Gym
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    entitlements:
+      path: WatchWidget/GymWatchWidget.entitlements
+      properties:
+        com.apple.security.application-groups: [group.com.atmrjames.gymtracker]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.atmrjames.gymtracker.watchkitapp.widget
         SKIP_INSTALL: YES
