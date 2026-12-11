@@ -120,11 +120,13 @@ enum HealthWorkout {
         if let last, last > .now.addingTimeInterval(-20 * 3600) { return nil }
         _ = await authorise()   // asks once more for Apple's estimated effort, added in this version
         let since = last.map { $0.addingTimeInterval(-30 * 86_400) } ?? .distantPast
+        // The "anything missing" test is done here: in the #Predicate it was too much for the type checker.
         guard let all = try? context.fetch(FetchDescriptor<Workout>(predicate: #Predicate {
             $0.statusRaw == "completed" && $0.startedAt != nil
-                && ($0.sessionRPE == nil || $0.temperatureC == nil || $0.weatherSymbol == nil)
         })) else { return nil }
-        let candidates = all.filter { ($0.startedAt ?? .distantPast) >= since }
+        let candidates = all.filter {
+            ($0.sessionRPE == nil || $0.temperatureC == nil || $0.weatherSymbol == nil) && ($0.startedAt ?? .distantPast) >= since
+        }
         var report = BackfillReport()
         guard !candidates.isEmpty else { UserDefaults.standard.set(Date.now, forKey: lastKey); return report }
         let when = HKQuery.predicateForSamples(withStart: since == .distantPast ? nil : since.addingTimeInterval(-86_400), end: nil)
