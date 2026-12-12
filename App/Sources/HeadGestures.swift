@@ -1,0 +1,142 @@
+import AVFoundation
+import CoreMotion
+import Foundation
+import SwiftData
+import GymCore
+import GymStore
+
+/// AirPods head gestures during a workout (James, 12 Dec): nod twice to log the next set at its target, shake
+/// your head within 10 seconds to undo it. The app says what it did in your AirPods, so the phone can stay in a
+/// pocket. Head tracking works with AirPods Pro, AirPods Max and AirPods 3 or later.
+@MainActor @Observable
+final class HeadGestures: NSObject {
+    static let shared = HeadGestures()
+    static let key = "airpods.gestures"
+
+    var enabled: Bool {
+        didSet {
+            UserDefaults.standard.set(enabled, forKey: Self.key)
+            update()
+        }
+    }
+    /// AirPods that report head movement are connected (only known while listening).
+    private(set) var connected = false
+    private(set) var listening = false
+    /// What the last gesture did, for Settings to show it works.
+    private(set) var lastEvent: String?
+
+    @ObservationIgnored private let manager = CMHeadphoneMotionManager()
+    @ObservationIgnored private var detector = HeadGestureDetector()
+    @ObservationIgnored private var workoutID: UUID?
+    @ObservationIgnored private var lastLogged: (set: UUID, at: Date)?
+    @ObservationIgnored private let speech = AVSpeechSynthesizer()
+
+    var available: Bool { manager.isDeviceMotionAvailable }
+
+    private override init() {
+        enabled = UserDefaults.standard.bool(forKey: Self.key)
+        super.init()
+        manager.delegate = self
+        speech.delegate = self
+    }
+
+    /// Called with every change to the workout: listens while one is active and the setting is on.
+    func sync(_ workout: Workout?) {
+        guard let workout else { return }
+        let active = workout.status == .active
+        if active { workoutID = workout.uid } else if workoutID == workout.uid { workoutID = nil }
+        update()
+    }
+
+    private func update() {
+        let want = enabled && workoutID != nil && manager.isDeviceMotionAvailable
+        if want && !listening {
+            detector = HeadGestureDetector()
+            listening = true
+            manager.startDeviceMotionUpdates(to: .main) { [weak self] motion, _ in
+                guard let motion else { return }
+                let t = motion.timestamp, pitch = motion.attitude.pitch, yaw = motion.attitude.yaw
+                MainActor.assumeIsolated { self?.handle(time: t, pitch: pitch, yaw: yaw) }
+            }
+        } else if !want && listening {
+            manager.stopDeviceMotionUpdates()
+            listening = false
+            connected = false
+        }
+    }
+
+    private func handle(time: TimeInterval, pitch: Double, yaw: Double) {
+        connected = true
+        switch detector.add(time: time, pitch: pitch, yaw: yaw) {
+        case .doubleNod: logNext()
+        case .shake: undoLast()
+        case nil: break
+        }
+    }
+
+    private func workout(_ context: ModelContext) -> Workout? {
+        guard let uid = workoutID else { return nil }
+        return try? context.fetch(FetchDescriptor<Workout>(predicate: #Predicate { $0.uid == uid })).first
+    }
+
+    /// Logs the next set as the Live Activity's Log Set button does: at its target, or what's typed in for it.
+    private func logNext() {
+        guard let context = AppStore.container?.mainContext, let w = workout(context), w.status == .active else { return }
+        guard let set = w.nextSet else { say("All sets are done."); return }
+        let exercise = set.workoutExercise?.exerciseName ?? ""
+        let timed = set.isTimed
+        Session.log(set, reps: timed ? nil : (set.reps ?? set.targetRepsMin),
+                    weightKg: timed ? nil : (set.weightKg ?? set.targetWeightKg),
+                    durationS: timed ? (set.durationS ?? set.targetDurationS) : nil, distanceM: nil, in: w, context)
+        lastLogged = (set.uid, .now)
+        let done = SetRow.target(set).replacingOccurrences(of: " · ", with: ", ")
+        var line = "Logged \(exercise)" + (done.isEmpty ? "." : ", \(done).")
+        if let next = w.nextSet, let name = next.workoutExercise?.exerciseName {
+            line += name == exercise ? " Next set: \(SetRow.target(next).replacingOccurrences(of: " · ", with: ", "))." : " Next: \(name)."
+        } else {
+            line += " That was the last set."
+        }
+        lastEvent = "Nodded: logged \(exercise) at \(Date.now.formatted(date: .omitted, time: .shortened))"
+        say(line.replacingOccurrences(of: " kg", with: " kilos"))
+    }
+
+    private func undoLast() {
+        guard let last = lastLogged, Date.now.timeIntervalSince(last.at) < 10,
+              let context = AppStore.container?.mainContext, let w = workout(context),
+              let set = w.executionOrder.first(where: { $0.uid == last.set }), set.status == .completed else { return }
+        Session.undo(set, in: w, context)
+        lastLogged = nil
+        lastEvent = "Shook: undid \(set.workoutExercise?.exerciseName ?? "the set") at \(Date.now.formatted(date: .omitted, time: .shortened))"
+        say("Undone.")
+    }
+
+    /// Speaks over any music (ducking it), then hands the audio back.
+    private func say(_ text: String) {
+        let session = AVAudioSession.sharedInstance()
+        try? session.setCategory(.playback, mode: .voicePrompt, options: [.duckOthers, .interruptSpokenAudioAndMixWithOthers])
+        try? session.setActive(true)
+        speech.stopSpeaking(at: .immediate)
+        let utterance = AVSpeechUtterance(string: text)
+        utterance.voice = AVSpeechSynthesisVoice(language: Locale.current.identifier.replacingOccurrences(of: "_", with: "-"))
+            ?? AVSpeechSynthesisVoice(language: "en-AU")
+        speech.speak(utterance)
+    }
+}
+
+extension HeadGestures: CMHeadphoneMotionManagerDelegate {
+    nonisolated func headphoneMotionManagerDidConnect(_ manager: CMHeadphoneMotionManager) {
+        Task { @MainActor in self.connected = true }
+    }
+    nonisolated func headphoneMotionManagerDidDisconnect(_ manager: CMHeadphoneMotionManager) {
+        Task { @MainActor in self.connected = false }
+    }
+}
+
+extension HeadGestures: AVSpeechSynthesizerDelegate {
+    nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
+        Task { @MainActor in
+            guard !self.speech.isSpeaking else { return }
+            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        }
+    }
+}

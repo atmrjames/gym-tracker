@@ -10,7 +10,7 @@ import GymStore
 enum LiveWorkout {
     /// Starts, updates or ends the activity to match the workout. Called after every change Session makes.
     static func update(_ workout: Workout?) {
-        if let workout { WatchLink.shared.update(workout) }
+        if let workout { WatchLink.shared.update(workout); HeadGestures.shared.sync(workout) }
         guard let workout, ActivityAuthorizationInfo().areActivitiesEnabled || workout.status != .active else { return }
         let id = workout.uid.uuidString
         let existing = Activity<GymActivityAttributes>.activities.first { $0.attributes.workoutID == id }
