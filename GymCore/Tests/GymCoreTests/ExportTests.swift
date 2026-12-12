@@ -83,6 +83,7 @@ import Testing
         #expect(md.contains("Cable Row: ramps 85 x 6, 105 x 3 | 125 x 10, 115 x 12, 12 | RPE 8 (RIR 2) | good technique"))
         #expect(md.contains("- Now: active today, 1 of the last 4 days."))
         #expect(md.contains("Apple Health isn't connected"))
+        #expect(md.contains("## Muscle recovery") && md.contains("- Ready (90%+): Chest, "))
 
         var run = Activity(date: w.startedAt!.addingTimeInterval(-86_400), kind: .run, name: "Running", minutes: 31.6, km: 5.12)
         run.effort = 6

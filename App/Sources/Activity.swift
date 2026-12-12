@@ -29,6 +29,8 @@ final class ActivityLog {
     private(set) var lightStyles: [Date: ActivityStyle] = [:]
     /// Exercise use counts and last dates for the library, built with the gym days.
     private(set) var usage: [PersistentIdentifier: ExerciseUsage] = [:]
+    /// How recovered each muscle is, worked out on every refresh because it changes with the time of day.
+    private(set) var recovery: [MuscleRecovery] = []
     /// What each finished workout's row shows, so scrolling History doesn't walk every set as rows appear.
     private(set) var rows: [PersistentIdentifier: WorkoutRowInfo] = [:]
     @ObservationIgnored private var builtFor: String?
@@ -96,12 +98,23 @@ final class ActivityLog {
     /// Rebuilds the gym days off the main thread (840 workouts' sets take seconds to walk), only when the
     /// workouts have changed since the last build: tab switches used to rebuild every time.
     func refresh(_ container: ModelContainer, force: Bool = false) async {
+        await refreshRecovery(container)
         guard let key = try? await Background.run(container, ActivityBuilder.key), force || key != builtFor else {
             if !Calendar.current.isDateInToday(computedOn) { recompute() }   // a new day moves the cycle on
             return
         }
         builtFor = key
         if let built = try? await Background.run(container, ActivityBuilder.build) { gym = built.days; usage = built.usage; rows = built.rows }
+    }
+
+    func refreshRecovery(_ container: ModelContainer) async {
+        let now = Date.now
+        let built = try? await Background.run(container) { context in
+            let store = GymStore(context)
+            return Recovery.compute(try store.completedRecords(since: now.addingTimeInterval(-Recovery.window)),
+                                    library: try store.library(), now: now)
+        }
+        if let built { recovery = built }
     }
 
     /// Asks for read access to workouts. iOS shows the sheet once; after that the answer lives in Settings.

@@ -1,0 +1,288 @@
+import SwiftUI
+import GymCore
+
+// Muscle recovery map (James, 12 Dec): how fresh each muscle is from the last week's sets (GymCore Recovery).
+
+/// Freshness colours: calm green when ready, then yellow through orange to red as a muscle gets more tired.
+enum RecoveryColour {
+    static func colour(_ freshness: Double) -> Color {
+        freshness >= Recovery.readyLevel ? .green.opacity(0.4) : solid(freshness)
+    }
+    /// The same without the softened green, for bars and text.
+    static func solid(_ freshness: Double) -> Color {
+        if freshness >= Recovery.readyLevel { return .green }
+        return Color(hue: max(0, freshness - 0.2) / 0.7 * 0.16, saturation: 0.8, brightness: 0.95)
+    }
+}
+
+/// A front or back figure with each muscle drawn in its freshness colour. Shapes live in a 100 x 220 box.
+struct BodyMap: View {
+    enum Side { case front, back }
+    let side: Side
+    let freshness: [Muscle: Double]
+    var selected: Muscle? = nil
+    var onTap: ((Muscle) -> Void)? = nil
+
+    var body: some View {
+        ZStack {
+            BodyShape(outline: true).fill(.quaternary)
+            ForEach(BodyPart.all.indices.filter { BodyPart.all[$0].side == side }, id: \.self) { i in
+                let part = BodyPart.all[i]
+                let shape = BodyShape(part: part)
+                shape.fill(RecoveryColour.colour(freshness[part.muscle] ?? 1))
+                    .overlay(shape.stroke(selected == part.muscle ? AnyShapeStyle(.primary) : AnyShapeStyle(Color(.secondarySystemGroupedBackground)),
+                                          lineWidth: selected == part.muscle ? 1.6 : 0.8))
+                    .contentShape(shape)
+                    .onTapGesture { onTap?(part.muscle) }
+            }
+        }
+        .aspectRatio(100 / 220, contentMode: .fit)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(side == .front ? "Front of the body" : "Back of the body")
+    }
+}
+
+struct BodyPart {
+    enum Form { case poly([(Double, Double)]), ellipse(Double, Double, Double, Double, Double) }
+    let muscle: Muscle
+    let side: BodyMap.Side
+    let form: Form
+    var mirrored = true
+
+    init(_ muscle: Muscle, _ side: BodyMap.Side, _ form: Form, mirrored: Bool = true) {
+        self.muscle = muscle; self.side = side; self.form = form; self.mirrored = mirrored
+    }
+
+    /// The left half of the figure (x under 50), mirrored for the right.
+    static let outline: [(Double, Double)] = [(46, 23), (45, 30), (36, 32), (27, 35), (22, 41), (20, 52), (20, 64), (18, 72), (17, 86), (17, 93), (16, 99), (19, 104), (23, 103), (24, 96), (25, 90), (27, 76), (29, 66), (31, 56), (33, 64), (34, 78), (33, 90), (31, 100), (31, 118), (33, 140), (34, 150), (33, 160), (34, 178), (37, 200), (35, 209), (38, 214), (45, 214), (45, 206), (44, 198), (45, 178), (46, 160), (46, 150), (48, 132), (49, 116), (50, 108)]
+
+    static let all: [BodyPart] = [
+        .init(.traps, .front, .poly([(45, 29), (40, 33), (46, 33)])),
+        .init(.frontDelts, .front, .ellipse(32, 40, 5.5, 6.5, 0)),
+        .init(.sideDelts, .front, .ellipse(25.5, 43, 3.2, 6.5, 0)),
+        .init(.chest, .front, .poly([(49, 36), (38, 36.5), (34, 43), (36, 52), (43, 55), (49, 54)])),
+        .init(.biceps, .front, .ellipse(25, 57, 4.2, 9, 8)),
+        .init(.forearms, .front, .poly([(20, 68), (27, 67), (25.5, 88), (19.5, 90), (18.5, 80)])),
+        .init(.abs, .front, .poly([(44.5, 59), (55.5, 59), (56.5, 90), (50, 96), (43.5, 90)]), mirrored: false),
+        .init(.obliques, .front, .poly([(42.5, 58), (36, 57), (35, 72), (36.5, 86), (42.5, 92)])),
+        .init(.hipFlexors, .front, .poly([(37, 94), (43, 96), (47, 106), (41, 104)])),
+        .init(.abductors, .front, .poly([(31.8, 97), (34.6, 98.5), (33.2, 112), (31.5, 108)])),
+        .init(.quads, .front, .poly([(36.5, 100), (41, 106), (46, 111), (45.5, 136), (43, 148), (37, 147), (33.5, 132), (34, 114)])),
+        .init(.adductors, .front, .poly([(47.5, 108), (49.6, 111), (49, 128), (47, 122)])),
+        .init(.calves, .front, .poly([(34.5, 158), (39, 155), (42.5, 162), (41.5, 182), (37.5, 187), (34.5, 172)])),
+        .init(.traps, .back, .poly([(50, 25), (45, 29.5), (38, 34), (44, 40), (50, 56), (56, 40), (62, 34), (55, 29.5)]), mirrored: false),
+        .init(.rearDelts, .back, .ellipse(32, 40, 5.5, 6.5, 0)),
+        .init(.sideDelts, .back, .ellipse(25.5, 43, 3.2, 6.5, 0)),
+        .init(.rotatorCuff, .back, .ellipse(38, 45, 4, 3.4, -20)),
+        .init(.upperBack, .back, .poly([(44, 42), (48.5, 51), (48.5, 58), (42, 56), (38.5, 51)])),
+        .init(.lats, .back, .poly([(35, 52), (42, 58), (48, 62), (46, 76), (40, 82), (35, 70), (33.5, 60)])),
+        .init(.lowerBack, .back, .poly([(47.5, 64), (52.5, 64), (54.5, 80), (53, 92), (47, 92), (45.5, 80)]), mirrored: false),
+        .init(.triceps, .back, .ellipse(25, 57, 4.2, 9, 8)),
+        .init(.forearms, .back, .poly([(20, 68), (27, 67), (25.5, 88), (19.5, 90), (18.5, 80)])),
+        .init(.abductors, .back, .poly([(31.6, 90), (35.4, 90.5), (34.6, 99), (31.6, 101)])),
+        .init(.glutes, .back, .poly([(37.5, 93), (46, 94), (49.5, 100), (49, 110), (42, 113), (35, 109), (35, 101)])),
+        .init(.hamstrings, .back, .poly([(34, 113), (41, 115.5), (48.5, 114.5), (47, 140), (44, 148), (38, 148), (34, 136)])),
+        .init(.calves, .back, .poly([(34, 156), (40, 154), (45.5, 158), (45, 176), (41, 188), (36, 184), (33.5, 170)])),
+    ]
+}
+
+struct BodyShape: Shape {
+    var part: BodyPart? = nil
+    var outline = false
+
+    func path(in rect: CGRect) -> Path {
+        let sx = rect.width / 100, sy = rect.height / 220
+        func pt(_ p: (Double, Double), _ flip: Bool) -> CGPoint {
+            CGPoint(x: rect.minX + (flip ? 100 - p.0 : p.0) * sx, y: rect.minY + p.1 * sy)
+        }
+        var path = Path()
+        if outline {
+            let half = BodyPart.outline
+            path.addPath(Self.smooth((half + half.reversed().map { (100 - $0.0, $0.1) }).map { pt($0, false) }))
+            path.addEllipse(in: CGRect(x: rect.minX + 42 * sx, y: rect.minY + 3 * sy, width: 16 * sx, height: 20 * sy))
+            return path
+        }
+        guard let part else { return path }
+        for flip in part.mirrored ? [false, true] : [false] {
+            switch part.form {
+            case .poly(let points):
+                path.addPath(Self.smooth(points.map { pt($0, flip) }))
+            case .ellipse(let cx, let cy, let rx, let ry, let degrees):
+                let centre = pt((cx, cy), flip)
+                let oval = Path(ellipseIn: CGRect(x: -rx * sx, y: -ry * sy, width: 2 * rx * sx, height: 2 * ry * sy))
+                let turn = CGAffineTransform(rotationAngle: (flip ? -degrees : degrees) * .pi / 180)
+                    .concatenating(CGAffineTransform(translationX: centre.x, y: centre.y))
+                path.addPath(oval.applying(turn))
+            }
+        }
+        return path
+    }
+
+    /// A closed Catmull-Rom curve through every point, so the outlines read as muscles rather than polygons.
+    static func smooth(_ p: [CGPoint], tension t: CGFloat = 0.18) -> Path {
+        var path = Path()
+        guard p.count > 2 else { return path }
+        let n = p.count
+        path.move(to: p[0])
+        for i in 0..<n {
+            let p0 = p[(i - 1 + n) % n], p1 = p[i], p2 = p[(i + 1) % n], p3 = p[(i + 2) % n]
+            path.addCurve(to: p2,
+                          control1: CGPoint(x: p1.x + (p2.x - p0.x) * t, y: p1.y + (p2.y - p0.y) * t),
+                          control2: CGPoint(x: p2.x - (p3.x - p1.x) * t, y: p2.y - (p3.y - p1.y) * t))
+        }
+        path.closeSubpath()
+        return path
+    }
+}
+
+extension MuscleRecovery {
+    /// "Ready", "Ready tomorrow 9 pm" or "Ready Sun 10 am".
+    var readyText: String {
+        guard let at = readyAt else { return "Ready" }
+        let cal = Calendar.current
+        let time = at.formatted(.dateTime.hour())
+        if cal.isDateInToday(at) { return "Ready today \(time)" }
+        if cal.isDateInTomorrow(at) { return "Ready tomorrow \(time)" }
+        return "Ready " + at.formatted(.dateTime.weekday(.abbreviated)) + " \(time)"
+    }
+}
+
+/// Home's card: both figures small, and the muscles that need more time.
+struct RecoverySection: View {
+    let log: ActivityLog
+
+    struct Route: Hashable {}
+
+    var body: some View {
+        let muscles = log.recovery
+        let fresh = Dictionary(uniqueKeysWithValues: muscles.map { ($0.muscle, $0.freshness) })
+        let tired = muscles.filter { $0.status != .ready }.sorted { $0.freshness < $1.freshness }
+        Section("Recovery") {
+            NavigationLink(value: Route()) {
+                HStack(spacing: 14) {
+                    HStack(spacing: 2) {
+                        BodyMap(side: .front, freshness: fresh)
+                        BodyMap(side: .back, freshness: fresh)
+                    }
+                    .frame(height: 118)
+                    VStack(alignment: .leading, spacing: 6) {
+                        if muscles.isEmpty {
+                            Text("Working it out…").foregroundStyle(.secondary)
+                        } else if tired.isEmpty {
+                            Text("All recovered").font(.headline)
+                            Text("Every muscle is ready to train.").font(.subheadline).foregroundStyle(.secondary)
+                        } else {
+                            ForEach(tired.prefix(4), id: \.muscle) { m in
+                                HStack(spacing: 6) {
+                                    Circle().fill(RecoveryColour.colour(m.freshness)).frame(width: 8, height: 8)
+                                    Text(m.muscle.displayName).font(.subheadline).lineLimit(1)
+                                    Spacer(minLength: 4)
+                                    Text("\(m.percent)%").font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
+                                }
+                            }
+                            if tired.count > 4 {
+                                Text("and \(tired.count - 4) more").font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                }
+                .padding(.vertical, 4)
+            }
+        }
+    }
+}
+
+/// The full map: tap a muscle for when it's ready and what tired it.
+struct RecoveryView: View {
+    let log: ActivityLog
+    @State private var selected: Muscle?
+
+    var body: some View {
+        let muscles = log.recovery
+        let byMuscle = Dictionary(uniqueKeysWithValues: muscles.map { ($0.muscle, $0) })
+        let fresh = byMuscle.mapValues(\.freshness)
+        List {
+            Section {
+                HStack(spacing: 16) {
+                    ForEach([BodyMap.Side.front, .back], id: \.self) { side in
+                        VStack(spacing: 6) {
+                            BodyMap(side: side, freshness: fresh, selected: selected) { m in
+                                withAnimation(.snappy) { selected = selected == m ? nil : m }
+                            }
+                            Text(side == .front ? "Front" : "Back").font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                .frame(height: 330)
+                .frame(maxWidth: .infinity)
+                .sensoryFeedback(.selection, trigger: selected)
+                if let m = selected.flatMap({ byMuscle[$0] }) {
+                    MuscleRecoveryRow(recovery: m, detailed: true)
+                } else {
+                    legend
+                }
+            }
+            ForEach(MuscleGroup.allCases, id: \.self) { group in
+                let rows = muscles.filter { MuscleGroup($0.muscle) == group }.sorted { $0.freshness < $1.freshness }
+                if !rows.isEmpty {
+                    Section(group.label) {
+                        ForEach(rows, id: \.muscle) { m in
+                            Button { withAnimation(.snappy) { selected = m.muscle } } label: { MuscleRecoveryRow(recovery: m) }
+                                .tint(.primary)
+                        }
+                    }
+                }
+            }
+            Section {
+                Text("Worked out from the last 7 days of working sets. Primary muscles count a full set, secondary half; easy sets (more than 3 reps in reserve) and cardio machines count less. Large muscles take about 2 days to recover, small ones about a day and a half.")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+        }
+        .navigationTitle("Recovery")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private var legend: some View {
+        HStack(spacing: 14) {
+            ForEach([(1.0, "Ready"), (0.75, "Recovering"), (0.3, "Fatigued")], id: \.1) { f, label in
+                HStack(spacing: 5) {
+                    Circle().fill(RecoveryColour.colour(f)).frame(width: 9, height: 9)
+                    Text(label).font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            Spacer()
+            Text("Tap a muscle").font(.caption).foregroundStyle(.tertiary)
+        }
+    }
+}
+
+struct MuscleRecoveryRow: View {
+    let recovery: MuscleRecovery
+    var detailed = false
+
+    var body: some View {
+        let m = recovery
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text(m.muscle.displayName).font(detailed ? .headline : .body)
+                Spacer()
+                Text("\(m.percent)%").font(.body.monospacedDigit().weight(.semibold))
+                    .foregroundStyle(m.status == .ready ? AnyShapeStyle(.secondary) : AnyShapeStyle(RecoveryColour.solid(m.freshness)))
+            }
+            ProgressView(value: m.freshness).tint(RecoveryColour.solid(m.freshness))
+            HStack {
+                Text(m.readyText)
+                Spacer()
+                if let last = m.lastTrained {
+                    Text("Last " + last.formatted(.relative(presentation: .named)))
+                }
+            }
+            .font(.caption).foregroundStyle(.secondary)
+            if detailed, !m.lastExercises.isEmpty {
+                Text(m.lastExercises.prefix(4).joined(separator: ", "))
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .padding(.vertical, 2)
+    }
+}

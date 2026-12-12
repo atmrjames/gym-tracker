@@ -24,6 +24,7 @@ struct HomeView: View {
             List {
                 StartSection(live: inProgress.first, start: startTapped)
                 CycleSection(log: activity)
+                RecoverySection(log: activity)
                 if !inProgress.isEmpty {
                     Section("In progress") {
                         ForEach(inProgress) { w in
@@ -85,6 +86,7 @@ struct HomeView: View {
             }
             .navigationDestination(for: Workout.self) { WorkoutPage(workout: $0, startEditing: $0.uid == added) }
             .navigationDestination(for: Activity.self) { HealthActivityView(activity: $0) }
+            .navigationDestination(for: RecoverySection.Route.self) { _ in RecoveryView(log: activity) }
             .onChange(of: path.count) { _, count in
                 // A past workout added and left without any exercises isn't kept.
                 guard count == 0, let uid = added else { return }
