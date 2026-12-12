@@ -6,8 +6,8 @@
   "workers_dev": true,
   "observability": { "enabled": true },
   "d1_databases": [
-    // database_id is filled in by `wrangler d1 create gym` during setup (see README).
-    { "binding": "DB", "database_name": "gym", "database_id": "00000000-0000-0000-0000-000000000000", "migrations_dir": "migrations" }
+    // Created 12 Dec 2026 with `wrangler d1 create gym` (not a secret: only this account can reach it).
+    { "binding": "DB", "database_name": "gym", "database_id": "10172347-3bb0-4d76-9f0a-7e798a3713f6", "migrations_dir": "migrations" }
   ]
   // Secrets (never in this file): CLAUDE_KEY for the Claude connector, APP_KEY for the iPhone app.
 }

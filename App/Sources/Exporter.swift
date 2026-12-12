@@ -14,6 +14,17 @@ enum ExportBuilder {
         }
     }
 
+    /// Just the context pack, for the Claude connector.
+    static func context(_ container: ModelContainer, contextLog: (name: String, modified: Date?)?,
+                        cardio: [Activity]?) async throws -> String {
+        try await Background.run(container) { modelContext in
+            let store = GymStore(modelContext)
+            return ContextPack.markdown(.init(exportedAt: .now, equipment: Equipment.gym, library: try store.library(),
+                                              workouts: try store.records(), contextLog: contextLog, cardio: cardio,
+                                              planned: PlanStore.load()))
+        }
+    }
+
     private static func texts(_ modelContext: ModelContext, exportedAt: Date, contextLog: (name: String, modified: Date?)?,
                               cardio: [Activity]?) throws -> [ExportFile: String] {
         let store = GymStore(modelContext)
@@ -130,6 +141,7 @@ final class Exporter {
     /// Exports a few seconds after the last change, so a burst of edits writes once.
     func schedule() {
         defaults.set(true, forKey: "export.dirty")   // so a change is still exported if the app is closed first
+        CloudSync.shared.schedule()
         pending?.cancel()
         pending = Task {
             try? await Task.sleep(for: .seconds(3))
@@ -225,7 +237,7 @@ final class Exporter {
         }
     }
 
-    private func contextLogInfo() -> (name: String, modified: Date?)? {
+    func contextLogInfo() -> (name: String, modified: Date?)? {
         guard let url = try? resolve("contextLog"), url.startAccessingSecurityScopedResource() else { return nil }
         defer { url.stopAccessingSecurityScopedResource() }
         let modified = try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate

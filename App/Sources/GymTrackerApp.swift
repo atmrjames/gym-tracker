@@ -72,16 +72,21 @@ struct RootView: View {
         .task {
             _ = try? GymStore(context).seedGym()
             Exporter.shared.attach(context.container)
+            CloudSync.shared.attach(context.container)
             LiveWorkout.resume(context)
             await HealthWorkout.retryUnsaved(context)
             await HealthWorkout.backfill(context)
             await ActivityLog.shared.loadHealth()
             Exporter.shared.catchUp()   // anything changed since the last export
+            CloudSync.shared.schedule(after: 1)   // Claude's edits and plans since last time, then anything new
         }
         .onOpenURL { router.open($0) }
         // On opening too, so an update's new widget layout shows without waiting for a change (James, 12 Dec).
-        .onChange(of: phase) { _, p in if p == .background || p == .active { GymActions.syncWidget() } }
-        .sheet(item: $router.pendingPlan) { PlanImportView(text: $0.text, appendTo: $0.appendTo, autoStart: $0.autoStart).environment(router) }
+        .onChange(of: phase) { _, p in
+            if p == .background || p == .active { GymActions.syncWidget() }
+            if p == .active { CloudSync.shared.schedule(after: 1) }   // plans Claude sent while the app was closed
+        }
+        .sheet(item: $router.pendingPlan) { PlanImportView(text: $0.text, appendTo: $0.appendTo, autoStart: $0.autoStart, cloudPlanID: $0.cloudPlanID).environment(router) }
         .alert("Can't open that", isPresented: Binding(get: { router.notice != nil }, set: { if !$0 { router.notice = nil } })) {
             Button("OK") { router.notice = nil }
         } message: { Text(router.notice ?? "") }

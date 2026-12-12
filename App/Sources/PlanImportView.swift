@@ -11,6 +11,8 @@ struct PendingPlan: Identifiable {
     var appendTo: UUID? = nil
     /// From Home's Start button: start straight away if nothing needs a decision, else show the preview.
     var autoStart = false
+    /// A plan Claude sent: marked imported on the server once saved here.
+    var cloudPlanID: String? = nil
 }
 
 @MainActor @Observable
@@ -41,6 +43,7 @@ struct PlanImportView: View {
     let text: String
     var appendTo: UUID? = nil
     var autoStart = false
+    var cloudPlanID: String? = nil
     @Environment(\.modelContext) private var context
     @Environment(AppRouter.self) private var router
     @Environment(\.dismiss) private var dismiss
@@ -221,6 +224,7 @@ struct PlanImportView: View {
             } else {
                 let record = WorkoutRecord(plan: adjusted)
                 try store.savePlan(record)
+                if let cloudPlanID { CloudSync.shared.mark(planID: cloudPlanID, "imported") }
                 if start, let w = try store.workout(uid: record.id) {
                     Session.start(w, context)
                     router.openWorkout = w.uid

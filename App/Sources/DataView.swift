@@ -94,6 +94,7 @@ struct DataView: View {
                 } footer: {
                     Text("Gym workouts are saved to Health with their effort score, and finished workouts without an effort or weather take them from the matching workout in Apple Health (as Fitness shows them). Runs, swims, football, long walks and other workouts count towards the 3-on/1-off cycle and go in the context pack. If something is missing, check Settings > Health > Data Access > Gym.")
                 }
+                ClaudeSection()
                 AirPodsSection()
                 Section {
                     TextField("Shortcut to run at the start", text: $startShortcut)
