@@ -24,7 +24,8 @@ enum ExportBuilder {
             .legacy: FitBod.legacyExport(records, library: library),
             .history: HistoryCSV.write(records, exportedAt: exportedAt),
             .context: ContextPack.markdown(.init(exportedAt: exportedAt, equipment: Equipment.gym, library: library,
-                                                 workouts: records, contextLog: contextLog, cardio: cardio)),
+                                                 workouts: records, contextLog: contextLog, cardio: cardio,
+                                                 planned: PlanStore.load())),
         ]
     }
 }

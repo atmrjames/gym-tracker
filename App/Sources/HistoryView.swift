@@ -13,17 +13,24 @@ struct HistorySections: View {
     @State private var recentDays = 14
     @State private var kind: Activity.Kind?
     @State private var exporter = Exporter.shared
+    @State private var plans = PlanStore.shared
 
     var body: some View {
         Section {
             MonthCalendar(month: $month, selected: $selectedDay, marks: activity.marks, light: activity.lightDays, styles: activity.dayStyles,
-                          lightStyles: activity.lightStyles)
+                          lightStyles: activity.lightStyles, planned: plans.plans)
         } header: {
             Text("History")
         }
         let total = activity.rows.count
         Section {
-            WorkoutListRows(range: range, health: activity.health, kind: kind, deleting: $deleting)
+            // Today or a later day: what's planned for it (James, 12 Dec).
+            if let day = selectedDay, day >= Calendar.current.startOfDay(for: .now) {
+                DayPlanRow(day: day)
+            }
+            if !(selectedDay.map { $0 > Calendar.current.startOfDay(for: .now) } ?? false) {
+                WorkoutListRows(range: range, health: activity.health, kind: kind, deleting: $deleting)
+            }
             if selectedDay == nil && showingThisMonth && !reachedStart {
                 // More loads as the end of the list comes into view (James, 12 Dec: no Show more button). The task
                 // runs again each time the window grows, so while this row is still on screen (a filter that
@@ -384,6 +391,8 @@ struct MonthCalendar: View {
     var styles: [Date: ActivityStyle] = [:]
     /// A light workout's type: its ring in that colour (James, 12 Dec: a walk's ring is yellow, golf's mint).
     var lightStyles: [Date: ActivityStyle] = [:]
+    /// Planned days by day key: a dashed ring in the plan's colour on today and later days.
+    var planned: [String: DayPlan] = [:]
     private let cal = Calendar.current
     @State private var dragX: CGFloat = 0
     @State private var width: CGFloat = 0
@@ -473,7 +482,11 @@ struct MonthCalendar: View {
                     case .gym: Circle().fill(ActivityStyle.gym.colour)
                     case .other: Circle().fill((styles[day] ?? .other).colour)
                     case .notCounted: Circle().stroke(lightStyles[day]?.colour ?? Color.primary, lineWidth: 2)
-                    case nil: EmptyView()
+                    case nil:
+                        if let plan = planned[DayPlan.key(day)], day >= cal.startOfDay(for: .now) {
+                            Circle().fill(plan.style.colour.opacity(0.15))
+                                .overlay(Circle().strokeBorder(plan.style.colour, style: StrokeStyle(lineWidth: 1.5, dash: [3, 2])))
+                        }
                     }
                 }
                 .overlay {
@@ -486,7 +499,8 @@ struct MonthCalendar: View {
                 .background { if isSelected { RoundedRectangle(cornerRadius: 10).fill(Color.secondary.opacity(0.35)).padding(.horizontal, 2).padding(.vertical, -3) } }
         }
         .buttonStyle(.plain)
-        .disabled(mark == nil)
+        // Today and later days can be picked to plan them.
+        .disabled(mark == nil && day < cal.startOfDay(for: .now))
     }
 
     private func legend(_ dot: some View, _ text: String) -> some View {

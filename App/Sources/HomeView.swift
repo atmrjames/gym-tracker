@@ -225,6 +225,12 @@ struct CycleSection: View {
                             Image(systemName: style.symbol).foregroundStyle(style.colour)
                                 .frame(maxWidth: .infinity, minHeight: 52)
                                 .background(style.colour.opacity(0.16), in: .rect(cornerRadius: 12))
+                        } else if isToday, let plan = PlanStore.shared.plan(for: date) {
+                            // Today's plan from the calendar, dashed until it's done.
+                            Image(systemName: plan.style.symbol).foregroundStyle(plan.style.colour)
+                                .frame(maxWidth: .infinity, minHeight: 52)
+                                .background(plan.style.colour.opacity(0.08), in: .rect(cornerRadius: 12))
+                                .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(plan.style.colour, style: StrokeStyle(lineWidth: 1.5, dash: [4, 3])))
                         } else if isToday && !status.restDue {
                             Image(systemName: "plus").foregroundStyle(.tint)
                                 .symbolEffect(.pulse)

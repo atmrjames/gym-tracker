@@ -79,6 +79,8 @@ struct ActivityStyle: Hashable {
     static let hiit = ActivityStyle("figure.highintensity.intervaltraining", .pink, "HIIT")
     static let tennis = ActivityStyle("figure.tennis", .green, "Tennis")
     static let other = ActivityStyle("figure.mixed.cardio", .purple, "Other")
+    /// A planned rest day (as the rest moon on Home).
+    static let rest = ActivityStyle("moon.zzz.fill", .indigo, "Rest")
 
     init(kind: Activity.Kind, name: String) {
         switch kind {
