@@ -359,7 +359,6 @@ struct HealthActivityView: View {
                 if let t = activity.temperatureC {
                     stat("Weather", "thermometer.medium", WorkoutSummary.weatherText(temperatureC: t, humidity: activity.humidity, condition: activity.weatherCondition))
                 }
-                if !activity.counts { stat("Cycle", "circle.dashed", "Light workout, doesn't count") }
             }
             Section("Heart rate") { HeartRateChart(start: activity.date, end: activity.end) }
         }
