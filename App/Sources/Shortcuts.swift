@@ -164,7 +164,7 @@ extension GymActions {
             let style = ActivityStyle(kind: h.kind, name: h.name)
             let parts = [h.km > 0 ? String(format: "%.1f km", h.km) : nil, h.minutes > 0 ? "\(Int(h.minutes.rounded())) min" : nil,
                          h.calories.map { "\(Int($0.rounded())) kcal" }].compactMap { $0 }
-            return .init(symbol: style.symbol, title: h.name, date: h.date, line: parts.joined(separator: " · "),
+            return .init(symbol: style.symbol, title: style.tag, date: h.date, line: parts.joined(separator: " · "),
                          effort: h.effort.map { Int($0.rounded()) })
         }
         guard let w, let start = w.startedAt else { return nil }
@@ -176,7 +176,9 @@ extension GymActions {
         let minutes = info?.minutes ?? w.endedAt.map { $0.timeIntervalSince(start) / 60 }
         let parts = [minutes.map { "\(Int($0.rounded())) min" }, "\(sets) sets",
                      w.activeCalories.map { "\(Int($0.rounded())) kcal" }].compactMap { $0 }
-        return .init(symbol: ActivityStyle(kind: info?.kind ?? .gym, name: w.title).symbol, title: w.title, date: start,
+        // The type ("Gym", "Run") rather than the workout's name, which for FitBod is a list of exercises (James, 12 Dec).
+        let style = ActivityStyle(kind: info?.kind ?? .gym, name: w.title)
+        return .init(symbol: style.symbol, title: style.tag, date: start,
                      line: parts.joined(separator: " · "),
                      detail: names.isEmpty ? nil : names.prefix(3).joined(separator: ", ") + (names.count > 3 ? " +\(names.count - 3)" : ""),
                      effort: w.sessionRPE.map { Int($0.rounded()) }, pr: info?.pr ?? false)
