@@ -486,15 +486,17 @@ struct MonthCalendar: View {
                         Circle().stroke(lightStyles[day]?.colour ?? Color.primary, lineWidth: 2).padding(-3)
                     }
                 }
-                // Today: a bold number in an accent-coloured rounded square (James, 12 Dec: make it stand out).
-                .overlay {
+                // Selection: a soft grey rounded square behind the day, so it never reads as the light-workout ring.
+                // Today: the same square in the accent teal, stronger (James, 12 Dec: no outline), and stronger
+                // still when it's also the selected day.
+                .background {
                     if cal.isDateInToday(day) {
-                        RoundedRectangle(cornerRadius: 10).strokeBorder(Color.accentColor, lineWidth: 2.5)
-                            .padding(.horizontal, 1).padding(.vertical, -4)
+                        RoundedRectangle(cornerRadius: 10).fill(Color.accentColor.opacity(isSelected ? 0.55 : 0.32))
+                            .padding(.horizontal, 2).padding(.vertical, -3)
+                    } else if isSelected {
+                        RoundedRectangle(cornerRadius: 10).fill(Color.secondary.opacity(0.35)).padding(.horizontal, 2).padding(.vertical, -3)
                     }
                 }
-                // Selection: a soft rounded square behind the day, so it never reads as the light-workout ring.
-                .background { if isSelected { RoundedRectangle(cornerRadius: 10).fill(Color.secondary.opacity(0.35)).padding(.horizontal, 2).padding(.vertical, -3) } }
         }
         .buttonStyle(.plain)
         // Today and later days can be picked to plan them.
