@@ -442,19 +442,24 @@ struct MonthCalendar: View {
         let days = cells.compactMap { $0 }
         let active = Array(Set(days.compactMap { marks[$0] == .other ? styles[$0] ?? .other : nil })).sorted { $0.tag < $1.tag }
         let lights = Array(Set(days.compactMap { light.contains($0) ? lightStyles[$0] : nil })).sorted { $0.tag < $1.tag }
+        let gym = days.contains { marks[$0] == .gym }
+        // Nothing marked this month: the legend hides (James, 12 Dec), keeping its space so the card doesn't
+        // change height as months slide past.
         return ViewThatFits {
-            HStack(spacing: 10) { legendItems(active: active, lights: lights) }
+            HStack(spacing: 10) { legendItems(gym: gym, active: active, lights: lights) }
             VStack(spacing: 4) {
-                HStack(spacing: 10) { legend(Circle().fill(ActivityStyle.gym.colour), "Gym"); ForEach(active, id: \.self) { legend(Circle().fill($0.colour), $0.tag) } }
+                HStack(spacing: 10) { if gym { legend(Circle().fill(ActivityStyle.gym.colour), "Gym") }; ForEach(active, id: \.self) { legend(Circle().fill($0.colour), $0.tag) } }
                 HStack(spacing: 10) { ForEach(lights, id: \.self) { legend(Circle().stroke($0.colour, lineWidth: 1.5), $0.tag) } }
             }
         }
         .font(.caption2).foregroundStyle(.secondary)
+        .frame(minHeight: 14)
+        .opacity(gym || !active.isEmpty || !lights.isEmpty ? 1 : 0)
     }
 
     @ViewBuilder
-    private func legendItems(active: [ActivityStyle], lights: [ActivityStyle]) -> some View {
-        legend(Circle().fill(ActivityStyle.gym.colour), "Gym")
+    private func legendItems(gym: Bool, active: [ActivityStyle], lights: [ActivityStyle]) -> some View {
+        if gym { legend(Circle().fill(ActivityStyle.gym.colour), "Gym") }
         ForEach(active, id: \.self) { legend(Circle().fill($0.colour), $0.tag) }
         ForEach(lights, id: \.self) { legend(Circle().stroke($0.colour, lineWidth: 1.5), $0.tag) }
     }
