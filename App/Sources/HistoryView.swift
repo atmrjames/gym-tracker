@@ -465,7 +465,7 @@ struct MonthCalendar: View {
             selected = isSelected ? nil : day
         } label: {
             Text("\(cal.component(.day, from: day))")
-                .font(.callout.monospacedDigit())
+                .font(cal.isDateInToday(day) ? .callout.monospacedDigit().weight(.heavy) : .callout.monospacedDigit())
                 .frame(maxWidth: .infinity, minHeight: 32)
                 .foregroundStyle(mark == .gym || mark == .other ? Color.white : cal.isDateInToday(day) ? Color.accentColor : Color.primary)
                 .background {
@@ -484,6 +484,13 @@ struct MonthCalendar: View {
                     // An active day that also had a light workout: a ring outside the filled circle.
                     if light.contains(day), mark == .gym || mark == .other {
                         Circle().stroke(lightStyles[day]?.colour ?? Color.primary, lineWidth: 2).padding(-3)
+                    }
+                }
+                // Today: a bold number in an accent-coloured rounded square (James, 12 Dec: make it stand out).
+                .overlay {
+                    if cal.isDateInToday(day) {
+                        RoundedRectangle(cornerRadius: 10).strokeBorder(Color.accentColor, lineWidth: 2.5)
+                            .padding(.horizontal, 1).padding(.vertical, -4)
                     }
                 }
                 // Selection: a soft rounded square behind the day, so it never reads as the light-workout ring.
