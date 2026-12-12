@@ -287,6 +287,13 @@ public struct GymStore {
             .map(Self.record)
     }
 
+    /// Finished workouts started since a date, for the recovery map (a week's worth, not all 840).
+    public func completedRecords(since date: Date) throws -> [WorkoutRecord] {
+        let done = WorkoutStatus.completed.rawValue
+        let recent = #Predicate<Workout> { $0.statusRaw == done && $0.startedAt != nil && $0.startedAt! >= date }
+        return try context.fetch(FetchDescriptor(predicate: recent, sortBy: [SortDescriptor(\.startedAt)])).map(Self.record)
+    }
+
     static func record(_ w: Workout) -> WorkoutRecord {
         var r = WorkoutRecord(id: w.uid, planID: w.planID, name: w.name, status: WorkoutStatus(rawValue: w.statusRaw) ?? .completed,
                               source: WorkoutSource(rawValue: w.sourceRaw) ?? .app, plannedFor: w.plannedFor, startedAt: w.startedAt,

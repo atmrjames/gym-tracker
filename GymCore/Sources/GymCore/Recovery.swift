@@ -1,0 +1,123 @@
+import Foundation
+
+/// How recovered each muscle is from recent training, for the recovery map and the context pack.
+///
+/// Each completed working set adds load to the muscles it trains: 1 to each primary muscle, 0.5 to each secondary
+/// and 0.25 to each tertiary, scaled down for easy sets (more than 3 reps in reserve) and cardio machines. Load
+/// fades exponentially, faster for small muscles than large ones. Freshness is 1 − load ÷ capacity, so about six
+/// hard sets leave a large muscle at 40% straight after, about 75% a day later and about 90% two days later.
+public struct MuscleRecovery: Sendable, Equatable {
+    public enum Status: String, Sendable, CaseIterable {
+        case ready, recovering, fatigued
+        public var label: String {
+            switch self {
+            case .ready: "Ready"
+            case .recovering: "Recovering"
+            case .fatigued: "Fatigued"
+            }
+        }
+    }
+
+    public var muscle: Muscle
+    /// 0 (just trained hard) to 1 (fully recovered).
+    public var freshness: Double
+    /// Remaining load in hard-set equivalents.
+    public var load: Double
+    public var lastTrained: Date?
+    /// Hard-set equivalents from the most recent workout that trained it.
+    public var lastSets: Double
+    /// The exercises of that workout that trained it, most load first.
+    public var lastExercises: [String]
+    /// When it will be ready again (freshness 90%); nil when it already is.
+    public var readyAt: Date?
+
+    public var status: Status { freshness >= Recovery.readyLevel ? .ready : freshness >= 0.6 ? .recovering : .fatigued }
+    public var percent: Int { Int((freshness * 100).rounded()) }
+}
+
+public enum Recovery {
+    public static let readyLevel = 0.9
+    /// Only workouts this recent still matter: after a week even a hard session has faded below 5%.
+    public static let window: TimeInterval = 7 * 86_400
+
+    public static func isLarge(_ m: Muscle) -> Bool {
+        switch m {
+        case .chest, .lats, .upperBack, .lowerBack, .glutes, .quads, .hamstrings: true
+        default: false
+        }
+    }
+    /// Hours for load to fall to 1/e (37%).
+    public static func tau(_ m: Muscle) -> Double { isLarge(m) ? 30 : 22 }
+    /// Load at which a muscle counts as 0% fresh.
+    public static func capacity(_ m: Muscle) -> Double { isLarge(m) ? 10 : 8 }
+
+    /// One workout's load on each muscle, with the exercises behind it.
+    struct Hit { var date: Date; var load: [Muscle: Double]; var exercises: [Muscle: [String: Double]] }
+
+    public static func compute(_ workouts: [WorkoutRecord], library: ExerciseLibrary, now: Date = .now) -> [MuscleRecovery] {
+        var hits: [Hit] = []
+        for w in workouts where w.status == .completed {
+            guard let start = w.startedAt, start <= now, now.timeIntervalSince(start) < window else { continue }
+            var hit = Hit(date: start, load: [:], exercises: [:])
+            for e in w.blocks.flatMap(\.exercises) {
+                guard let ref = library.match(e.exercise) else { continue }
+                let cls = ExerciseClass(ref)
+                if cls.region == .mobility { continue }
+                let sets = e.sets.filter { $0.status == .completed && $0.kind == .working }
+                guard !sets.isEmpty else { continue }
+                // A bike or rower logged by time still counts as cardio when the library gives it leg muscles.
+                let cardio = cls.region == .cardio || (ref.measurement == .duration && ExerciseClass(ExerciseRef(name: ref.name)).region == .cardio)
+                var factor = cardio ? 0.3 : 1.0
+                if let rpe = e.effortRPE, rpe < 7 { factor *= 0.6 }
+                let weights = ref.primaryMuscles.map { ($0, 1.0) } + ref.secondaryMuscles.map { ($0, 0.5) }
+                    + ref.tertiaryMuscles.map { ($0, 0.25) }
+                for (m, weight) in weights {
+                    // A muscle listed twice counts once, at its strongest role.
+                    let add = Double(sets.count) * factor * weight
+                    let current = hit.exercises[m]?[ref.name] ?? 0
+                    if add > current {
+                        hit.load[m, default: 0] += add - current
+                        hit.exercises[m, default: [:]][ref.name] = add
+                    }
+                }
+                // Sets logged later in a long workout still date from its start: close enough at this scale.
+            }
+            if !hit.load.isEmpty { hits.append(hit) }
+        }
+        hits.sort { $0.date > $1.date }
+        return Muscle.allCases.map { m in
+            var load = 0.0
+            for h in hits { if let l = h.load[m] { load += l * exp(-now.timeIntervalSince(h.date) / 3600 / tau(m)) } }
+            let last = hits.first { $0.load[m] != nil }
+            let freshness = max(0, min(1, 1 - load / capacity(m)))
+            let readyLoad = (1 - readyLevel) * capacity(m)
+            let readyAt = load > readyLoad ? now.addingTimeInterval(tau(m) * log(load / readyLoad) * 3600) : nil
+            return MuscleRecovery(muscle: m, freshness: freshness, load: load, lastTrained: last?.date,
+                                  lastSets: last?.load[m] ?? 0,
+                                  lastExercises: (last?.exercises[m] ?? [:]).sorted { $0.value > $1.value }.map(\.key),
+                                  readyAt: readyAt)
+        }
+    }
+
+    /// Freshness of a group: its least recovered muscle, so "Shoulders 50%" means at least one head is that tired.
+    public static func groups(_ muscles: [MuscleRecovery]) -> [(group: MuscleGroup, freshness: Double)] {
+        var out: [MuscleGroup: Double] = [:]
+        for m in muscles { out[MuscleGroup(m.muscle)] = min(out[MuscleGroup(m.muscle)] ?? 1, m.freshness) }
+        return MuscleGroup.allCases.compactMap { g in out[g].map { (g, $0) } }
+    }
+
+    /// "Ready: chest, back. Recovering: quads 72% (ready Sun 9 am)." for the context pack.
+    public static func lines(_ muscles: [MuscleRecovery], now: Date, calendar: Calendar) -> [String] {
+        let tired = muscles.filter { $0.status != .ready }.sorted { $0.freshness < $1.freshness }
+        let fmt = DateFormatter()
+        fmt.calendar = calendar; fmt.timeZone = calendar.timeZone; fmt.locale = Locale(identifier: "en_AU")
+        fmt.dateFormat = "EEE h a"
+        var out = tired.map { m in
+            "- \(m.muscle.displayName): \(m.percent)% (\(m.status.label.lowercased()); ready around \(m.readyAt.map(fmt.string) ?? "now")"
+                + (m.lastExercises.isEmpty ? "" : "; last: \(m.lastExercises.prefix(3).joined(separator: ", "))") + ")"
+        }
+        let ready = muscles.filter { $0.status == .ready }.map(\.muscle.displayName)
+        out.append("- Ready (90%+): " + (ready.isEmpty ? "none" : ready.joined(separator: ", ")) + ".")
+        return out
+    }
+}

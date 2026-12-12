@@ -291,6 +291,10 @@ public enum ContextPack {
                 + "Active = a gym workout, any run, swim or football, a walk over 10 km, or other exercise from 20 minutes.", "",
                 "- Now: \(cycle.summary).",
                 "- Streak: \(cycle.streak) \(cycle.streak == 1 ? "day" : "days") in a row meeting it (longest \(cycle.longest))."]
+        out += ["", "## Muscle recovery", "",
+                "Estimated from the last 7 days of working sets (primary muscles count 1, secondary 0.5; easy sets and cardio "
+                + "machines less), fading over about 2 days for large muscles and 1.5 for small ones. Least recovered first.", ""]
+        out += Recovery.lines(Recovery.compute(input.workouts, library: input.library, now: now), now: now, calendar: c)
         if let cardio = input.cardio {
             let twoWeeks = c.date(byAdding: .day, value: -14, to: now)!
             let recentCardio = cardio.filter { $0.date >= twoWeeks && $0.kind != .gym }.sorted { $0.date > $1.date }
