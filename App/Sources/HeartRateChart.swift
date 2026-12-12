@@ -36,7 +36,7 @@ struct HeartRateChart: View {
     /// labels overlapped at every 10 minutes).
     private var axisStep: Int {
         let span: Double
-        if let first = points.first?.date, let last = points.last?.date { span = last.timeIntervalSince(first) / 60 }
+        if let first = points?.first?.date, let last = points?.last?.date { span = last.timeIntervalSince(first) / 60 }
         else if let start, let end { span = end.timeIntervalSince(start) / 60 } else { span = 60 }
         return [5, 10, 15, 30, 60, 90, 120].first { span / Double($0) <= 5 } ?? 180
     }
