@@ -119,7 +119,7 @@ struct CycleWidgetView: View {
         HStack(spacing: 6) {
             BarbellLogo(height: 15)
             Spacer(minLength: 0)
-            Image(systemName: "flame.fill").font(.caption).foregroundStyle(renderingMode == .fullColor ? AnyShapeStyle(Color.orange) : AnyShapeStyle(.white))
+            Image(systemName: "flame.fill").font(.caption).foregroundStyle(.white)   // white (James, 12 Dec)
             Text("\(s.streak)").font(.title3.bold().monospacedDigit())
         }
     }
@@ -200,7 +200,6 @@ struct CycleWidgetView: View {
             if kcal, let c = last.calories {
                 HStack(spacing: 2) {
                     Image(systemName: "flame.fill").font(.system(size: 9))
-                        .foregroundStyle(fullColour ? AnyShapeStyle(Color.orange) : AnyShapeStyle(.primary))
                     Text("\(c)").font(.caption2.monospacedDigit())
                 }
             }
