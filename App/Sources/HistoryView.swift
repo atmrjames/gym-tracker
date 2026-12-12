@@ -288,13 +288,22 @@ struct ActivityRowLayout: View {
                         .accessibilityLabel("Effort \(n), \(EffortScale.label(n))")
                 }
                 if let hr = avgHR {
-                    HStack(spacing: 2) {
-                        Image(systemName: "heart.fill").font(.caption2)
-                        Text("\(Int(hr.rounded()))").font(.caption.monospacedDigit())
+                    // The average's zone beside it, in its zone colour (James, 12 Dec).
+                    let zone = HeartZones.mine.zone(for: hr)
+                    HStack(spacing: 4) {
+                        Text("Z\(zone)").font(.caption2.weight(.heavy))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 4).padding(.vertical, 1)
+                            .background(HeartZones.colour(zone), in: .rect(cornerRadius: 4))
+                        HStack(spacing: 2) {
+                            Image(systemName: "heart.fill").font(.caption2)
+                            Text("\(Int(hr.rounded()))").font(.caption.monospacedDigit())
+                        }
+                        .foregroundStyle(.red)
                     }
-                    .foregroundStyle(.red)
+                    .fixedSize()
                     .accessibilityElement(children: .ignore)
-                    .accessibilityLabel("Average heart rate \(Int(hr.rounded()))")
+                    .accessibilityLabel("Average heart rate \(Int(hr.rounded())), zone \(zone)")
                 }
                 if let kcal = calories {
                     HStack(spacing: 2) {
@@ -306,7 +315,7 @@ struct ActivityRowLayout: View {
                     .accessibilityLabel("\(Int(kcal.rounded())) active calories")
                 }
             }
-            .frame(width: 42, alignment: .trailing)
+            .frame(width: 72, alignment: .trailing)
         }
         .padding(.vertical, 2)
     }
