@@ -316,7 +316,9 @@ struct ActivityRowLayout: View {
                     .accessibilityLabel("\(Int(kcal.rounded())) active calories")
                 }
             }
-            .frame(width: 72, alignment: .trailing)
+            // As wide as its contents, right-aligned, so the title runs up to it (James, 12 Dec).
+            .fixedSize()
+            .layoutPriority(1)
         }
         .padding(.vertical, 2)
     }
