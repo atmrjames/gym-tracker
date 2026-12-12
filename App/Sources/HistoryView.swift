@@ -376,8 +376,10 @@ struct MonthCalendar: View {
     private let cal = Calendar.current
     @State private var dragX: CGFloat = 0
     @State private var width: CGFloat = 0
-    /// True while a month slides into place, so a second swipe waits for it.
-    @State private var paging = false
+    /// True while a month slides into place, so a second swipe waits for it. Kept out of SwiftUI's state: changing
+    /// a @State here as the slide starts re-renders the card and drops the slide's animation, so the month popped in.
+    @State private var pager = Pager()
+    private final class Pager { var busy = false }
 
     var body: some View {
         VStack(spacing: 8) {
@@ -408,11 +410,11 @@ struct MonthCalendar: View {
         .contentShape(.rect)
         .gesture(DragGesture(minimumDistance: 16)
             .onChanged { g in
-                guard !paging, abs(g.translation.width) > abs(g.translation.height) else { return }
+                guard !pager.busy, abs(g.translation.width) > abs(g.translation.height) else { return }
                 dragX = g.translation.width
             }
             .onEnded { g in
-                guard !paging else { return }
+                guard !pager.busy else { return }
                 let x = g.predictedEndTranslation.width
                 if abs(g.translation.width) > abs(g.translation.height), abs(x) > width * 0.3 {
                     shift(x < 0 ? 1 : -1)
@@ -511,8 +513,8 @@ struct MonthCalendar: View {
 
     /// Slides the strip one month over, then makes that month the middle one without moving anything on screen.
     private func shift(_ months: Int) {
-        guard !paging else { return }
-        paging = true
+        guard !pager.busy else { return }
+        pager.busy = true
         withAnimation(.smooth(duration: 0.3)) {
             dragX = months > 0 ? -width : width
         } completion: {
@@ -523,7 +525,7 @@ struct MonthCalendar: View {
                 selected = nil
                 dragX = 0
             }
-            paging = false
+            pager.busy = false
         }
     }
 }
