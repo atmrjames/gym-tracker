@@ -205,27 +205,40 @@ struct CycleSection: View {
     }
 
     /// Four columns: the three days before today, then today.
+    /// The last four days as tiles with each day's activity (James, 12 Dec: like the widget), a rest tile for a
+    /// day off, and today dashed until it's done (or the rest day after three on).
     private func lastFourDays(_ status: CycleStatus) -> some View {
         let cal = Calendar.current
         let today = cal.startOfDay(for: .now)
-        let days = status.recent + [status.today]
-        return HStack(spacing: 0) {
+        return HStack(spacing: 8) {
             ForEach(0..<4, id: \.self) { i in
                 let date = cal.date(byAdding: .day, value: i - 3, to: today)!
+                let style: ActivityStyle? = switch log.marks[date] {
+                case .gym: .gym
+                case .other: log.dayStyles[date] ?? .other
+                default: nil
+                }
+                let isToday = i == 3
                 VStack(spacing: 6) {
                     Group {
-                        if i == 3 && status.restDue {
-                            Image(systemName: "moon.zzz.fill").foregroundStyle(.indigo)
-                        } else if days[i] {
-                            Image(systemName: i == 3 ? "checkmark.circle.fill" : "circle.fill").foregroundStyle(.tint)
+                        if let style {
+                            Image(systemName: style.symbol).foregroundStyle(style.colour)
+                                .frame(maxWidth: .infinity, minHeight: 52)
+                                .background(style.colour.opacity(0.16), in: .rect(cornerRadius: 12))
+                        } else if isToday && !status.restDue {
+                            Image(systemName: "plus").foregroundStyle(.tint)
+                                .symbolEffect(.pulse)
+                                .frame(maxWidth: .infinity, minHeight: 52)
+                                .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.tint, style: StrokeStyle(lineWidth: 1.5, dash: [4, 3])))
                         } else {
-                            Image(systemName: i == 3 ? "circle.dashed" : "circle").foregroundStyle(i == 3 ? AnyShapeStyle(.tint) : AnyShapeStyle(.tertiary))
+                            Image(systemName: "moon.zzz.fill").foregroundStyle(isToday ? AnyShapeStyle(.indigo) : AnyShapeStyle(.tertiary))
+                                .frame(maxWidth: .infinity, minHeight: 52)
+                                .background(isToday ? AnyShapeStyle(Color.indigo.opacity(0.16)) : AnyShapeStyle(.quaternary.opacity(0.5)), in: .rect(cornerRadius: 12))
                         }
                     }
-                    .font(.title)
-                    .symbolEffect(.pulse, isActive: i == 3 && !days[3] && !status.restDue)
-                    Text(i == 3 ? "Today" : date.formatted(.dateTime.weekday(.abbreviated)))
-                        .font(.caption.weight(i == 3 ? .semibold : .regular)).foregroundStyle(i == 3 ? .primary : .secondary)
+                    .font(.title2)
+                    Text(isToday ? "Today" : date.formatted(.dateTime.weekday(.abbreviated)))
+                        .font(.caption.weight(isToday ? .semibold : .regular)).foregroundStyle(isToday ? .primary : .secondary)
                 }
                 .frame(maxWidth: .infinity)
             }

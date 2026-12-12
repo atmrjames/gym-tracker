@@ -109,16 +109,23 @@ struct CycleDayIcons: View {
 
     var body: some View {
         let symbols = s.daySymbols ?? (s.days ?? [false, false, false, false]).map { $0 ? "figure.strengthtraining.traditional" : nil }
-        HStack(spacing: 0) {
+        HStack(spacing: size * 0.4) {
             ForEach(0..<4, id: \.self) { i in
                 let isToday = i == 3
                 let symbol = symbols.indices.contains(i) ? symbols[i] : nil
                 VStack(spacing: 2) {
-                    Image(systemName: isToday && symbol == nil ? (s.restDue ? "moon.zzz.fill" : "circle.dashed") : symbol ?? "moon.zzz")
+                    // Each day in its own tile (James, 12 Dec); today outlined.
+                    Image(systemName: isToday && symbol == nil ? (s.restDue ? "moon.zzz.fill" : "plus") : symbol ?? "moon.zzz")
                         .font(.system(size: size, weight: .semibold))
-                        .frame(width: size * 2, height: size * 2)
-                        .background { if isToday { Circle().fill(.white.opacity(0.22)) } }
                         .opacity(symbol == nil && !isToday ? 0.55 : 1)
+                        .frame(maxWidth: .infinity, minHeight: size * 2.2)
+                        .background(.white.opacity(symbol == nil ? 0.1 : 0.22), in: .rect(cornerRadius: size * 0.6))
+                        .overlay {
+                            if isToday {
+                                RoundedRectangle(cornerRadius: size * 0.6)
+                                    .strokeBorder(.white.opacity(0.85), style: StrokeStyle(lineWidth: 1, dash: symbol == nil && !s.restDue ? [3, 2] : []))
+                            }
+                        }
                     if labels {
                         Text(isToday ? "Today" : Calendar.current.date(byAdding: .day, value: i - 3, to: .now)!
                                 .formatted(.dateTime.weekday(.abbreviated)))
