@@ -99,6 +99,8 @@ describe("sync and tools", () => {
     const d = await tool("delete_workout", { workout_uid: "W9", reason: "duplicate" });
     expect((await tool("list_workouts")).data.map((w: { uid: string }) => w.uid)).not.toContain("W9");
     expect((await tool("exercise_history", { exercise: "Lat Pulldown" })).data.map((h: { workoutUid: string }) => h.workoutUid)).not.toContain("W9");
+    expect(((await (await call("/api/workouts/W9", { key: APP })).json()) as { deleted: boolean }).deleted).toBe(true);
+    expect((await call("/api/workouts/nope", { key: APP })).status).toBe(404);
     await tool("undo_change", { change: d.data.change });
     expect((await tool("list_workouts")).data.map((w: { uid: string }) => w.uid)).toContain("W9");
   });

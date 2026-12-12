@@ -57,6 +57,7 @@ characters give the local day.
 | `PUT /api/workouts` | `{ workouts: [WorkoutDoc] }` (up to 100) | `{ saved, pendingChanges }` |
 | `PUT /api/activities` | `{ activities: [ActivityDoc] }` (up to 500) | `{ saved }` |
 | `PUT /api/context` | `{ markdown }` (GymApp_Context.md) | `{ saved }` |
+| `GET /api/workouts/<uid>` | | the Worker's copy (to restore a workout Claude deleted, then undid) |
 | `GET /api/changes?after=<seq>` | | `{ changes: [Change] }` that the app hasn't acknowledged, oldest first |
 | `POST /api/changes/ack` | `{ upTo: <seq> }` | `{ acked }` |
 | `GET /api/plans` | | `{ plans: [{ plan_id, name, workout_date, note, csv, … }] }` pending |

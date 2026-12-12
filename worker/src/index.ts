@@ -118,6 +118,11 @@ async function api(request: Request, env: Env, path: string): Promise<Response> 
     if (!Number.isInteger(upTo)) throw new InputError("upTo must be a change number");
     return json({ acked: await store.ackChanges(env, upTo as number) });
   }
+  const one = /^\/api\/workouts\/([^/]+)$/.exec(path);
+  if (one && m === "GET") {
+    const doc = await store.getWorkout(env, decodeURIComponent(one[1]));
+    return doc ? json(doc) : json({ error: "Not found" }, 404);
+  }
   if (path === "/api/plans" && m === "GET") {
     return json({ plans: await store.listPlans(env, "pending") });
   }
