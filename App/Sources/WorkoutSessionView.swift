@@ -265,7 +265,7 @@ struct ExerciseCard: View {
                 if let progression = entry.progression { Label(progression, systemImage: "chart.line.uptrend.xyaxis").font(.caption).foregroundStyle(.secondary) }
             }
             if showHistory {
-                Label("\(last.date.map { $0.formatted(.dateTime.day().month()) } ?? "Last time"): "
+                Label("\(last.date.map { $0.formatted(Date.FormatStyle.dateTime.day().month().withYear(unlessThisYear: $0)) } ?? "Last time"): "
                       + last.sets.map(\.summary).joined(separator: ", "), systemImage: "clock.arrow.circlepath")
                     .font(.caption).foregroundStyle(.secondary)
             }

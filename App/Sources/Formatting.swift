@@ -68,3 +68,10 @@ enum Fmt {
         raw.compactMap { Muscle(rawValue: $0)?.displayName }.joined(separator: ", ")
     }
 }
+
+extension Date.FormatStyle {
+    /// Adds the year to a date from another year (James, 12 Dec), leaving this year's dates short.
+    func withYear(unlessThisYear date: Date) -> Date.FormatStyle {
+        Calendar.current.isDate(date, equalTo: .now, toGranularity: .year) ? self : year()
+    }
+}

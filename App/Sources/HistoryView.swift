@@ -38,7 +38,7 @@ struct HistorySections: View {
             }
         } header: {
             HStack {
-                Text(selectedDay.map { $0.formatted(.dateTime.weekday(.wide).day().month()) }
+                Text(selectedDay.map { $0.formatted(Date.FormatStyle.dateTime.weekday(.wide).day().month().withYear(unlessThisYear: $0)) }
                      ?? (showingThisMonth ? "Recent" : month.formatted(.dateTime.month(.wide).year())))
                 Spacer()
                 // Filter by type (James, 11 Dec).
@@ -262,7 +262,7 @@ struct ActivityRowLayout: View {
                 }
                 HStack(spacing: 6) {
                     if let date {
-                        Text(date, format: .dateTime.weekday(.abbreviated).day().month())
+                        Text(date, format: Date.FormatStyle.dateTime.weekday(.abbreviated).day().month().withYear(unlessThisYear: date))
                     } else if let plannedFor {
                         Text(plannedFor)
                     }
