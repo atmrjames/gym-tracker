@@ -4,9 +4,11 @@ import UniformTypeIdentifiers
 import GymCore
 import GymStore
 
+/// Settings (was the Data tab; James, 12 Dec): opened from Home. The exercise library and the gym's equipment
+/// are pages from here.
 struct DataView: View {
     @Environment(\.modelContext) private var context
-    @Query(sort: \GymEquipment.name) private var equipment: [GymEquipment]
+    @Environment(\.dismiss) private var dismiss
     @State private var model = ImportModel()
     @State private var picking: Picking = .fitbod
     @State private var showPicker = false
@@ -15,17 +17,38 @@ struct DataView: View {
     @State private var creating: ExportFile?
     @State private var showCreator = false
 
+    enum Page: Hashable { case exercises, equipment }
     enum Picking: Hashable { case fitbod, library, restore, export(ExportFile), contextLog }
     @State private var pendingRestore: Backup?
+    /// Settings' own stack. A page is pushed only from the top: taps that queued up while the sheet was busy
+    /// opened Exercises twice (James, 12 Dec).
+    @State private var path = NavigationPath()
     @State private var activity = ActivityLog.shared
     @AppStorage("shortcut.start") private var startShortcut = ""
     @State private var backfilling = false
     @State private var backfillReport: String?
     @AppStorage("shortcut.end") private var endShortcut = ""
 
+    private func pageLink(_ page: Page, _ title: String, _ icon: String) -> some View {
+        Button { if path.isEmpty { path.append(page) } } label: {
+            HStack {
+                Label(title, systemImage: icon).foregroundStyle(.primary)
+                Spacer()
+                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+            }
+            .contentShape(.rect)
+        }
+    }
+
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             List {
+                Section {
+                    // Value links, like the rows inside these pages: a view-destination link here left the
+                    // exercise rows' value links with nowhere to go.
+                    pageLink(.exercises, "Exercises", "figure.strengthtraining.traditional")
+                    pageLink(.equipment, "Gym equipment", "square.stack.3d.up.fill")
+                }
                 Section {
                     LabeledContent("Workouts", value: "\(counts.workouts)")
                     LabeledContent("Sets", value: "\(counts.sets)")
@@ -71,6 +94,7 @@ struct DataView: View {
                 } footer: {
                     Text("Gym workouts are saved to Health with their effort score, and finished workouts without an effort or weather take them from the matching workout in Apple Health (as Fitness shows them). Runs, swims, football, long walks and other workouts count towards the 3-on/1-off cycle and go in the context pack. If something is missing, check Settings > Health > Data Access > Gym.")
                 }
+                AirPodsSection()
                 Section {
                     TextField("Shortcut to run at the start", text: $startShortcut)
                     TextField("Shortcut to run at the end", text: $endShortcut)
@@ -79,16 +103,18 @@ struct DataView: View {
                 } footer: {
                     Text("The exact name of a shortcut in the Shortcuts app. It runs when you start or end a workout on the iPhone, then Shortcuts comes back here. The app's own actions (Start workout, End workout, Get cycle status, Get last workout summary, Import plan) are in Shortcuts under Gym.")
                 }
-                Section("Gym equipment") {
-                    ForEach(equipment) { item in
-                        VStack(alignment: .leading) {
-                            Text(item.name)
-                            Text(loads(item)).font(.caption).foregroundStyle(.secondary)
-                        }
-                    }
+            }
+            .navigationTitle("Settings")
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+            .navigationDestination(for: Page.self) { page in
+                switch page {
+                case .exercises: LibraryView()
+                case .equipment: EquipmentListView()
                 }
             }
-            .navigationTitle("Data")
+            .navigationDestination(for: GymEquipment.self) { EquipmentDetailView(item: $0) }
+            .navigationDestination(for: Exercise.self) { ExerciseDetailView(exercise: $0) }
+            .navigationDestination(for: Workout.self) { WorkoutDetailView(workout: $0) }
             .alert("Restore this backup?", isPresented: Binding(get: { pendingRestore != nil }, set: { if !$0 { pendingRestore = nil } }),
                    presenting: pendingRestore) { backup in
                 Button("Restore") {
@@ -135,16 +161,131 @@ struct DataView: View {
         }
     }
 
-    private func loads(_ item: GymEquipment) -> String {
-        let exercises = (item.exercises ?? []).count
-        let kg = item.availableKg
-        let range = kg.isEmpty ? "" : "\(Fmt.kg(kg.first!)) to \(Fmt.kg(kg.last!))\(item.perSide ? " each" : "") · "
-        return range + "\(exercises) exercises"
-    }
 
     private func refreshCounts() {
         counts = ((try? context.fetchCount(FetchDescriptor<Workout>())) ?? 0,
                   (try? context.fetchCount(FetchDescriptor<WorkoutSet>())) ?? 0,
                   (try? context.fetchCount(FetchDescriptor<Exercise>())) ?? 0)
+    }
+}
+
+struct EquipmentBadge: View {
+    let item: GymEquipment
+    var size: CGFloat = 36
+    var body: some View {
+        Image(systemName: ExerciseIcon.checked(item.symbol))
+            .font(.system(size: size * 0.48, weight: .semibold)).foregroundStyle(item.colour)
+            .frame(width: size, height: size)
+            .background(item.colour.opacity(0.18), in: .rect(cornerRadius: size * 0.28))
+    }
+}
+
+/// One piece of equipment: its loads, then the exercises done on it, grouped by muscle group (James, 11 Dec).
+struct EquipmentDetailView: View {
+    let item: GymEquipment
+    @State private var activity = ActivityLog.shared
+
+    var body: some View {
+        let exercises = (item.exercises ?? []).sorted { $0.name < $1.name }
+        let groups = Dictionary(grouping: exercises, by: \.muscleGroup)
+        List {
+            Section {
+                HStack(spacing: 16) {
+                    EquipmentBadge(item: item, size: 64)
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(item.kindLabel).font(.title3.bold()).foregroundStyle(item.colour)
+                        if !item.availableKg.isEmpty {
+                            Text("\(Fmt.kg(item.availableKg.first!)) to \(Fmt.kg(item.availableKg.last!))" + (item.perSide ? " each" : ""))
+                                .font(.subheadline).foregroundStyle(.secondary)
+                        }
+                        Text("\(exercises.count) exercise\(exercises.count == 1 ? "" : "s")").font(.subheadline).foregroundStyle(.secondary)
+                    }
+                }
+                .padding(.vertical, 4)
+            }
+            if !item.availableKg.isEmpty {
+                Section("Weights") {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 62), spacing: 6)], spacing: 6) {
+                        ForEach(item.availableKg, id: \.self) { kg in
+                            Text(Fmt.kg(kg)).font(.caption.monospacedDigit())
+                                .frame(maxWidth: .infinity).padding(.vertical, 4)
+                                .background(item.colour.opacity(0.15), in: .capsule)
+                        }
+                    }
+                    .padding(.vertical, 4)
+                }
+            }
+            ForEach(MuscleGroup.allCases.filter { groups[$0] != nil }, id: \.self) { g in
+                Section {
+                    ForEach(groups[g]!) { e in
+                        NavigationLink(value: e) {
+                            HStack(spacing: 10) {
+                                ExerciseIcon(exercise: e, name: e.name)
+                                Text(e.name)
+                                Spacer()
+                                if let n = activity.usage[e.persistentModelID]?.count, n > 0 {
+                                    Text("\(n)×").font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
+                                }
+                            }
+                        }
+                    }
+                } header: {
+                    Label(g.label, systemImage: "circle.fill").foregroundStyle(g.colour).font(.subheadline.weight(.semibold))
+                }
+            }
+            if let notes = item.notes { Section("Notes") { Text(notes) } }
+        }
+        .navigationTitle(item.name)
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+/// The gym's equipment, each opening its page.
+struct EquipmentListView: View {
+    @Query(sort: \GymEquipment.name) private var equipment: [GymEquipment]
+
+    var body: some View {
+        List(equipment) { item in
+            NavigationLink(value: item) {
+                HStack(spacing: 12) {
+                    EquipmentBadge(item: item)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(item.name)
+                        Text(item.kindLabel + " · " + Self.loads(item)).font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+            }
+        }
+        .navigationTitle("Gym equipment")
+    }
+
+    static func loads(_ item: GymEquipment) -> String {
+        let exercises = (item.exercises ?? []).count
+        let kg = item.availableKg
+        let range = kg.isEmpty ? "" : "\(Fmt.kg(kg.first!)) to \(Fmt.kg(kg.last!))\(item.perSide ? " each" : "") · "
+        return range + "\(exercises) exercise\(exercises == 1 ? "" : "s")"
+    }
+}
+
+/// AirPods head gestures (see HeadGestures).
+struct AirPodsSection: View {
+    @State private var gestures = HeadGestures.shared
+
+    var body: some View {
+        Section {
+            Toggle(isOn: $gestures.enabled) { Label("Nod to log a set", systemImage: "airpods.pro") }
+            if gestures.enabled {
+                if gestures.listening {
+                    LabeledContent("AirPods", value: gestures.connected ? "Listening" : "Not connected")
+                } else {
+                    Text("Starts listening when a workout starts.").font(.caption).foregroundStyle(.secondary)
+                }
+                if let last = gestures.lastEvent { Text(last).font(.caption).foregroundStyle(.secondary) }
+            }
+        } header: {
+            Text("AirPods")
+        } footer: {
+            Text("During a workout, nod twice to log the next set at its target, and shake your head within 10 seconds to undo it. You'll hear what was logged. Needs AirPods Pro, AirPods Max or AirPods 3 or later.")
+        }
     }
 }

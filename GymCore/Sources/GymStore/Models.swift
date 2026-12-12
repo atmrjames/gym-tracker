@@ -81,6 +81,11 @@ import GymCore
     /// WeatherKit's description ("Mostly Cloudy") and its SF Symbol ("cloud.sun.fill").
     public var weatherCondition: String?
     public var weatherSymbol: String?
+    /// Average and peak heart rate across the workout (bpm), from Apple Health or the Watch's readings.
+    public var avgHeartRate: Double?
+    public var maxHeartRate: Double?
+    /// Active calories from Apple Health, kcal.
+    public var activeCalories: Double?
     /// When the current rest ends; persisted so the timer survives the app being killed.
     public var restEndsAt: Date?
     public var gym: Gym?

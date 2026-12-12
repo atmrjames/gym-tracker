@@ -37,11 +37,12 @@ targets:
       properties:
         CFBundleDisplayName: Gym
         UILaunchScreen: {}
-        UIBackgroundModes: [remote-notification, workout-processing]
+        UIBackgroundModes: [remote-notification, workout-processing, audio]
         NSSupportsLiveActivities: true
         ITSAppUsesNonExemptEncryption: false
         NSHealthShareUsageDescription: Reads your workouts from Apple Health (runs, swims, football, walks and others) so they count towards your 3-on/1-off cycle and appear in the AI context pack, and reads calories and heart rate for your gym workouts.
         NSHealthUpdateUsageDescription: Saves each gym workout to Apple Health with its effort score.
+        NSMotionUsageDescription: Reads your head movement from AirPods during a workout, so a double nod logs a set and a shake undoes it.
         NSLocationWhenInUseUsageDescription: Looks up the outside temperature and humidity where you are when a workout starts, for its summary. Your location isn't stored.
         LSSupportsOpeningDocumentsInPlace: true
         UIFileSharingEnabled: true

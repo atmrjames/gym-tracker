@@ -14,7 +14,7 @@ struct LibraryView: View {
     @State private var activity = ActivityLog.shared
     @Environment(\.modelContext) private var context
 
-    enum Sort: String, CaseIterable { case used = "Most used", recent = "Recently done", name = "Name" }
+    enum Sort: String, CaseIterable { case used = "Most used", recent = "Recently done", name = "Name", muscle = "Muscle" }
 
     private var usage: [PersistentIdentifier: ExerciseUsage] { activity.usage }
 
@@ -23,6 +23,8 @@ struct LibraryView: View {
                      muscle.map(\.displayName)].compactMap { $0 }
         return parts.isEmpty ? "Exercises (\(exercises.count))" : parts.joined(separator: " · ") + " (\(shown.count))"
     }
+
+    private var filtered: Bool { muscle != nil || region != nil || pattern != nil }
 
     private var shown: [Exercise] {
         var list = exercises
@@ -37,6 +39,8 @@ struct LibraryView: View {
         if let muscle { list = list.filter { $0.primaryMuscles.contains(muscle.rawValue) || $0.secondaryMuscles.contains(muscle.rawValue) } }
         switch sort {
         case .name: return list
+        case .muscle:
+            return list.sorted { (Fmt.muscles($0.primaryMuscles), $0.name) < (Fmt.muscles($1.primaryMuscles), $1.name) }
         // Counts and dates come from the background build: walking every exercise's uses here made the tab slow.
         case .used: return list.sorted { (usage[$0.persistentModelID]?.count ?? 0) > (usage[$1.persistentModelID]?.count ?? 0) }
         case .recent:
@@ -45,35 +49,50 @@ struct LibraryView: View {
     }
 
     var body: some View {
-        NavigationStack {
-            List(shown) { e in
+        // Pushed from Settings (James, 12 Dec: no tab bar), inside its navigation stack.
+        Group {
+            List {
+                if filtered {
+                    // Plain to see and one tap away (James, 11 Dec): the toolbar icon alone was easy to miss.
+                    Button { muscle = nil; region = nil; pattern = nil } label: {
+                        Label("Clear filters", systemImage: "xmark.circle.fill")
+                    }
+                }
+                ForEach(shown) { e in
                 NavigationLink(value: e) {
                     HStack(spacing: 10) {
                     ExerciseIcon(exercise: e, name: e.name)
                     VStack(alignment: .leading, spacing: 2) {
                         HStack {
-                            Text(e.name)
+                            Text(e.name).lineLimit(1)
                             if let p = e.preferenceRaw, p != ExercisePreference.occasional.rawValue {
                                 Text(p.capitalized).font(.caption2).padding(.horizontal, 4)
-                                    .background(.quaternary, in: .capsule)
+                                    .background(.quaternary, in: .capsule).fixedSize()
                             }
                         }
-                        Text([e.exerciseClass.label, Fmt.muscles(e.primaryMuscles), usage[e.persistentModelID]?.last.map { "last " + $0.formatted(.dateTime.day().month().year()) } ?? ""]
+                        let muscles = Fmt.muscles(e.primaryMuscles)
+                        Text([muscles == e.muscleGroup.label ? "" : e.muscleGroup.label, muscles,
+                              usage[e.persistentModelID]?.last.map { "last " + $0.formatted(Date.FormatStyle.dateTime.day().month().withYear(unlessThisYear: $0)) } ?? ""]
                                 .filter { !$0.isEmpty }.joined(separator: " · "))
                             .font(.caption).foregroundStyle(.secondary)
                     }
+                    Spacer(minLength: 4)
+                    // Times done (James, 11 Dec): workouts it was in, not blocks (a ramp block and its sets are one).
+                    if let n = usage[e.persistentModelID]?.count, n > 0 {
+                        Text("\(n)×").font(.subheadline.monospacedDigit().weight(.semibold)).foregroundStyle(.secondary)
                     }
+                    }
+                }
                 }
             }
             .searchable(text: $search, prompt: "Exercise or muscle")
             .task { await activity.refresh(context.container) }
             .navigationTitle(title)
             .toolbar {
-                if muscle != nil || region != nil || pattern != nil {
-                    Button("Clear filters", systemImage: "xmark.circle") { muscle = nil; region = nil; pattern = nil }
-                }
                 Menu {
-                    Picker("Sort", selection: $sort) { ForEach(Sort.allCases, id: \.self) { Text($0.rawValue) } }
+                    Picker("Sort by", selection: $sort) { ForEach(Sort.allCases, id: \.self) { Text($0.rawValue) } }
+                } label: { Image(systemName: "arrow.up.arrow.down") }
+                Menu {
                     Picker("Push or pull", selection: $pattern) {
                         Text("Push and pull").tag(ExerciseClass.Pattern?.none)
                         Text("Push").tag(ExerciseClass.Pattern?.some(.push))
@@ -88,15 +107,12 @@ struct LibraryView: View {
                         ForEach(Muscle.allCases, id: \.self) { Text($0.displayName).tag(Muscle?.some($0)) }
                     }
                 } label: {
-                    Image(systemName: muscle != nil || region != nil || pattern != nil
-                          ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
+                    Image(systemName: filtered ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
                 }
             }
             // A muscle already sits in one type (upper, lower, core), so the two filters replace each other.
             .onChange(of: muscle) { _, m in if m != nil { region = nil } }
             .onChange(of: region) { _, r in if r != nil { muscle = nil } }
-            .navigationDestination(for: Exercise.self) { ExerciseDetailView(exercise: $0) }
-            .navigationDestination(for: Workout.self) { WorkoutDetailView(workout: $0) }
         }
     }
 }
@@ -141,13 +157,17 @@ struct ExerciseDetailView: View {
             let c = exercise.exerciseClass
             Section {
                 HStack(spacing: 16) {
-                    Image(systemName: c.symbol(name: exercise.name))
-                        .font(.system(size: 44)).foregroundStyle(c.region.colour)
+                    let colour = exercise.colour
+                    Image(systemName: ExerciseIcon.checked(c.symbol(name: exercise.name)))
+                        .font(.system(size: 40)).foregroundStyle(colour)
                         .frame(width: 64, height: 64)
-                        .background(c.region.colour.opacity(0.12), in: .rect(cornerRadius: 14))
+                        .background(colour.opacity(0.15), in: .rect(cornerRadius: 16))
                     VStack(alignment: .leading, spacing: 4) {
-                        Text(c.label).font(.title3.bold())
-                        Text(Fmt.muscles(exercise.primaryMuscles)).font(.subheadline).foregroundStyle(.secondary)
+                        Text(exercise.muscleGroup.label).font(.title3.bold()).foregroundStyle(colour)
+                        Text(c.label + " · " + Fmt.muscles(exercise.primaryMuscles)).font(.subheadline).foregroundStyle(.secondary)
+                        if !progress.sessions.isEmpty {
+                            Text("Done \(progress.sessions.count) time\(progress.sessions.count == 1 ? "" : "s")").font(.subheadline).foregroundStyle(.secondary)
+                        }
                     }
                 }
                 .padding(.vertical, 4)

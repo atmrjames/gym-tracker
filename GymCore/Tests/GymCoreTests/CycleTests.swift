@@ -13,21 +13,26 @@ import Testing
         return CycleStatus.compute(acts + extra, today: day(pattern.count - 1), calendar: cal)
     }
 
-    @Test func threeOnOneOffBuildsAStreak() {
-        #expect(status("xxx.xxx.x") == CycleStatus(active: 1, restUsed: 0, streak: 2, longest: 2))
-        #expect(status("xxx").restDue)
-        #expect(status("xx.x.x.x") == CycleStatus(active: 2, restUsed: 1, streak: 1, longest: 1))   // flexible spacing
+    @Test func rollingFourDayWindow() {
+        // Days 3 to 7 each have three of their last four active: a five-day streak.
+        #expect(status("xxx.xxx.") == CycleStatus(recent: [true, true, true], today: false, streak: 5, longest: 5))
+        #expect(status("xxx.xxx.").restDue)
+        #expect(status("xxxx").streak == 1 && status("xxxx").lastFour == 4)     // exceeding it is fine
+        #expect(status("xxx.xxxxx").streak == 6)
     }
 
-    @Test func aThirdSpareRestDayBreaksTheStreak() {
-        #expect(status("xxx.x..x.").streak == 1)          // two spare rests: still going
-        #expect(status("xxx.x...x") == CycleStatus(active: 1, restUsed: 0, streak: 0, longest: 1))
-        #expect(status("xxx.....x").streak == 0)          // a long break after a rest day breaks it too
+    @Test func twoRestDaysInFourBreakTheStreak() {
+        #expect(status("xxx.x.x").streak == 0)          // day 5 (x.x.) has only two
+        #expect(status("xxx.x.x").longest == 2)
+        #expect(status("x.x.x.x").streak == 0)
     }
 
-    @Test func todayIsNotARestDayYetAndSkippingTheRestDayStillCounts() {
-        #expect(status("xx.").active == 2 && status("xx.").restUsed == 0)
-        #expect(status("xxxx") == CycleStatus(active: 1, restUsed: 0, streak: 1, longest: 1))
+    @Test func todayIsNotABreakYet() {
+        // Today inactive with only two of the last three: still owed an active day, streak holds from yesterday.
+        let s = status("xxx.xx.")
+        #expect(!s.restDue && s.active == 2 && s.streak == 3)
+        #expect(s.summary == "2 of the last 3 days active, active day today")
+        #expect(status("xxx.xxx").summary == "active today, 3 of the last 4 days")
     }
 
     @Test func whatCountsAsActive() {
@@ -39,7 +44,7 @@ import Testing
         // A FitBod "Walking" session reads as a walk; a gym day with a walk in it is still gym.
         let walk = try! FitBod.parse(FitBod.columns.joined(separator: ",") + "\n2026-11-01 07:00:00 +0000,Walking, 0,0.0,3600.0,4000.0,0.0,0.0,false,, 0.0")
         #expect(Activity(workout: WorkoutRecord.fromFitBod(walk)[0])?.kind == .walk)
-        #expect(status(".x.", extra: [Activity(date: day(0), kind: .walk, name: "Walk", km: 3)]).active == 1)
+        #expect(status(".x..", extra: [Activity(date: day(0), kind: .walk, name: "Walk", km: 3)]).active == 1)
         let marks = ActivityCalendar.marks([gym(0), Activity(date: day(0), kind: .run, name: "Run"), Activity(date: day(1), kind: .walk, name: "W", km: 2)], calendar: cal)
         #expect(marks[cal.startOfDay(for: day(0))] == .gym && marks[cal.startOfDay(for: day(1))] == .notCounted)
     }

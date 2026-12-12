@@ -99,10 +99,12 @@ enum HealthWorkout {
 
     struct BackfillReport: Sendable {
         var checked = 0, noHealthWorkout = 0, rated = 0, estimated = 0, weather = 0, weatherKit = 0, weatherMissing = 0, symbols = 0
+        var heartRate = 0, endTimes = 0
         var text: String {
             "Checked \(checked) workouts. Effort added to \(rated + estimated)"
                 + (estimated > 0 ? " (\(estimated) estimated by Apple)" : "") + "; weather added to \(weather + weatherKit)" + (weatherKit > 0 ? " (\(weatherKit) from Apple Weather's history for where you are now)" : "") + "."
                 + (symbols > 0 ? " Conditions added to \(symbols)." : "")
+                + (heartRate > 0 ? " Average heart rate added to \(heartRate)." : "")
                 + (noHealthWorkout > 0 ? " \(noHealthWorkout) have no matching workout in Health." : "")
                 + (weatherMissing > 0 ? " \(weatherMissing) still have no weather." : "")
         }
@@ -115,7 +117,9 @@ enum HealthWorkout {
     @discardableResult
     static func backfill(_ context: ModelContext, full: Bool = false) async -> BackfillReport? {
         guard UserDefaults.standard.bool(forKey: askedKey) else { return nil }
-        let lastKey = "health.backfill.v2"
+        // v8: heart rate also from the Watch's readings over the session, when Health's copy of the workout has no
+        // average (FitBod's copies, 20 Nov on): one full pass.
+        let lastKey = "health.backfill.v8"
         let last = full ? nil : UserDefaults.standard.object(forKey: lastKey) as? Date
         if let last, last > .now.addingTimeInterval(-20 * 3600) { return nil }
         _ = await authorise()   // asks once more for Apple's estimated effort, added in this version
@@ -124,8 +128,19 @@ enum HealthWorkout {
         guard let all = try? context.fetch(FetchDescriptor<Workout>(predicate: #Predicate {
             $0.statusRaw == "completed" && $0.startedAt != nil
         })) else { return nil }
+        // v5 took end times from Health workouts left running for days: clear any FitBod end it set that gives
+        // a session over 3 hours or under 3 minutes (FitBod's own export has none), so this pass redoes them.
+        if !UserDefaults.standard.bool(forKey: "health.endfix.v6") {
+            for w in all where w.sourceRaw == WorkoutSource.fitbod.rawValue {
+                if let s = w.startedAt, let e = w.endedAt, !(180...3 * 3600).contains(e.timeIntervalSince(s)) { w.endedAt = nil }
+            }
+            try? context.save()
+            UserDefaults.standard.set(true, forKey: "health.endfix.v6")
+        }
         let candidates = all.filter {
-            ($0.sessionRPE == nil || $0.temperatureC == nil || $0.weatherSymbol == nil) && ($0.startedAt ?? .distantPast) >= since
+            ($0.sessionRPE == nil || $0.temperatureC == nil || $0.weatherSymbol == nil || $0.avgHeartRate == nil
+                || $0.activeCalories == nil || $0.endedAt == nil)
+                && ($0.startedAt ?? .distantPast) >= since
         }
         var report = BackfillReport()
         guard !candidates.isEmpty else { UserDefaults.standard.set(Date.now, forKey: lastKey); return report }
@@ -144,6 +159,39 @@ enum HealthWorkout {
             var hk = match(start: start, end: w.endedAt, in: gym)
             if hk == nil, w.exerciseNames.count == 1 { hk = match(start: start, end: w.endedAt, in: usable) }
             if hk == nil { report.noHealthWorkout += 1 }
+            if w.endedAt == nil, let hk, hk.endDate > start, (180...3 * 3600).contains(hk.duration) {
+                // FitBod's export has no end time: Health's copy of the session does (James, 11 Dec: gym rows had
+                // no duration).
+                w.endedAt = start.addingTimeInterval(hk.duration)
+                report.endTimes += 1
+            }
+            if w.avgHeartRate == nil, let hk {
+                (w.avgHeartRate, w.maxHeartRate) = heartRate(of: hk)
+                if w.avgHeartRate != nil { report.heartRate += 1 }
+            }
+            if w.avgHeartRate == nil {
+                // No Health workout, but the sets have the Watch's readings: their average.
+                let hrs = w.executionOrder.compactMap(\.avgHR)
+                if !hrs.isEmpty {
+                    w.avgHeartRate = (hrs.reduce(0, +) / Double(hrs.count)).rounded()
+                    w.maxHeartRate = w.executionOrder.compactMap(\.maxHR).max()
+                    report.heartRate += 1
+                }
+            }
+            if w.avgHeartRate == nil, let end = w.endedAt, end > start, start > .now.addingTimeInterval(-2 * 365 * 86_400) {
+                // Health's workout had no average (FitBod's copies don't carry one), but the Watch was measuring
+                // all along: the readings over the session, as the heart-rate chart shows them (James, 12 Dec:
+                // rows only showed heart rate after the workout had been opened).
+                let readings = await heartRates(from: start, to: end)
+                if !readings.isEmpty {
+                    w.avgHeartRate = (readings.map(\.bpm).reduce(0, +) / Double(readings.count)).rounded()
+                    w.maxHeartRate = readings.map(\.bpm).max()
+                    report.heartRate += 1
+                }
+            }
+            if w.activeCalories == nil, let hk {
+                w.activeCalories = hk.statistics(for: HKQuantityType(.activeEnergyBurned))?.sumQuantity()?.doubleValue(for: .kilocalorie())
+            }
             if w.sessionRPE == nil, let hk, let e = await effort(for: hk) {
                 w.sessionRPE = e.score.rounded()
                 if e.estimated { report.estimated += 1 } else { report.rated += 1 }
@@ -186,6 +234,7 @@ enum HealthWorkout {
         }
         try? context.save()
         if report.rated + report.estimated + report.weather + report.weatherKit + report.symbols > 0 { Exporter.shared.schedule() }
+        if report.heartRate + report.endTimes > 0 { await ActivityLog.shared.refresh(context.container, force: true) }
         UserDefaults.standard.set(Date.now, forKey: lastKey)
         return report
     }
@@ -237,9 +286,21 @@ enum HealthWorkout {
         let readings = await heartRates(from: start, to: end)
         let results = HeartRate.perSet(readings, windows: windows)
         for s in sets { if let r = results[s.uid] { s.avgHR = r.avg; s.maxHR = r.max } }
+        // The whole workout's too, so the recent list shows it straight away (James, 12 Dec).
+        if w.avgHeartRate == nil, !readings.isEmpty {
+            w.avgHeartRate = (readings.map(\.bpm).reduce(0, +) / Double(readings.count)).rounded()
+            w.maxHeartRate = readings.map(\.bpm).max()
+        }
     }
 
-    private static func heartRates(from start: Date, to end: Date) async -> [HeartRate.Reading] {
+    /// Health's average and peak heart rate for a workout, in bpm.
+    nonisolated static func heartRate(of hk: HKWorkout) -> (avg: Double?, max: Double?) {
+        let stats = hk.statistics(for: HKQuantityType(.heartRate))
+        let bpm = HKUnit.count().unitDivided(by: .minute())
+        return (stats?.averageQuantity()?.doubleValue(for: bpm), stats?.maximumQuantity()?.doubleValue(for: bpm))
+    }
+
+    static func heartRates(from start: Date, to end: Date) async -> [HeartRate.Reading] {
         let predicate = HKQuery.predicateForSamples(withStart: start, end: end)
         let bpm = HKUnit.count().unitDivided(by: .minute())
         return await withCheckedContinuation { continuation in
@@ -249,6 +310,14 @@ enum HealthWorkout {
                 if done || error != nil, let all = readings.finish() { continuation.resume(returning: all) }
             }
             store.execute(query)
+            // With no readings (or no permission) the query may never call back: give up after a few seconds with
+            // what it has, so the heart-rate chart doesn't spin for ever.
+            DispatchQueue.global().asyncAfter(deadline: .now() + 6) {
+                if let all = readings.finish() {
+                    store.stop(query)
+                    continuation.resume(returning: all)
+                }
+            }
         }
     }
 

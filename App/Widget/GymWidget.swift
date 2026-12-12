@@ -26,15 +26,17 @@ struct StartWorkoutControl: ControlWidget {
 }
 
 /// Home Screen and Lock Screen: the 3-on/1-off cycle and streak, with Start (or the workout in progress).
+/// In the app's teal, with the last few days as activity icons and, on the day of a workout and the day after,
+/// its summary (James, 12 Dec).
 struct GymCycleWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: WidgetSnapshot.kind, provider: CycleProvider()) { entry in
             CycleWidgetView(s: entry.snapshot)
-                .containerBackground(.fill.tertiary, for: .widget)
+                .containerBackground(for: .widget) { GymBrand.background }
                 .widgetURL(URL(string: "gymtracker://"))
         }
         .configurationDisplayName("Cycle")
-        .description("Your 3-on/1-off cycle and streak, and a button to start your next workout.")
+        .description("Your 3-on/1-off cycle and streak, your latest workout, and a button to start the next one.")
         .supportedFamilies([.systemSmall, .systemMedium, .accessoryRectangular, .accessoryCircular])
     }
 }
@@ -45,7 +47,11 @@ struct CycleEntry: TimelineEntry {
 }
 
 struct CycleProvider: TimelineProvider {
-    func placeholder(in context: Context) -> CycleEntry { CycleEntry(date: .now, snapshot: WidgetSnapshot(active: 2, streak: 4, summary: "2 of 3 active")) }
+    func placeholder(in context: Context) -> CycleEntry {
+        var s = WidgetSnapshot(active: 2, streak: 4, summary: "2 of 3 active")
+        s.daySymbols = ["figure.strengthtraining.traditional", "figure.strengthtraining.traditional", "figure.run", nil]
+        return CycleEntry(date: .now, snapshot: s)
+    }
     func getSnapshot(in context: Context, completion: @escaping (CycleEntry) -> Void) { completion(CycleEntry(date: .now, snapshot: .load())) }
     func getTimeline(in context: Context, completion: @escaping (Timeline<CycleEntry>) -> Void) {
         // The app redraws it on every change; a new day can also move the cycle on, so look again after midnight.
@@ -57,6 +63,7 @@ struct CycleProvider: TimelineProvider {
 struct CycleWidgetView: View {
     let s: WidgetSnapshot
     @Environment(\.widgetFamily) private var family
+    @Environment(\.widgetRenderingMode) private var renderingMode
 
     var body: some View {
         switch family {
@@ -64,72 +71,157 @@ struct CycleWidgetView: View {
             ZStack {
                 AccessoryWidgetBackground()
                 VStack(spacing: 0) {
+                    BarbellLogo(height: 8)
                     Text("\(s.streak)").font(.title3.bold())
-                    dots.font(.system(size: 6))
                 }
             }
         case .accessoryRectangular:
             VStack(alignment: .leading, spacing: 2) {
-                HStack { dots; Text("Streak \(s.streak)").font(.headline) }
-                if let live = s.liveName { Text(live).lineLimit(1) } else { Text(s.summary).lineLimit(2) }
+                HStack(spacing: 4) {
+                    BarbellLogo(height: 11)
+                    Text("\(s.streak)-day streak").font(.headline)
+                }
+                CycleDayIcons(s: s, size: 9)
+                if let live = s.liveName { Text(live).lineLimit(1) }
+                else if let last = s.recentLast { Text(lastLabel(last) + ": " + last.title).lineLimit(1) }
             }
         case .systemMedium:
-            HStack(alignment: .top, spacing: 16) {
-                VStack(alignment: .leading, spacing: 6) {
-                    cycle
-                    Text(s.summary).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+            HStack(alignment: .top, spacing: 14) {
+                VStack(alignment: .leading, spacing: 8) {
+                    header
+                    CycleDayIcons(s: s, size: 12, labels: true)
                     Spacer(minLength: 0)
+                    Text(s.summary).font(.caption2).opacity(0.8).lineLimit(2)
                 }
-                Spacer(minLength: 0)
-                VStack(alignment: .trailing, spacing: 6) {
-                    if let live = s.liveName {
-                        Text(live).font(.headline).lineLimit(2).multilineTextAlignment(.trailing)
-                        if let start = s.liveStarted { Text(start, style: .timer).monospacedDigit().foregroundStyle(.secondary) }
-                    } else if let next = s.nextName {
-                        Text("Next").font(.caption).foregroundStyle(.secondary)
-                        Text(next).font(.headline).lineLimit(2).multilineTextAlignment(.trailing)
-                    }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                VStack(alignment: .leading, spacing: 6) {
+                    status(detailed: true)
                     Spacer(minLength: 0)
                     startButton
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
+            .foregroundStyle(.white)
         default:
             VStack(alignment: .leading, spacing: 6) {
-                cycle
+                header
+                CycleDayIcons(s: s, size: 10)
                 Spacer(minLength: 0)
-                if let live = s.liveName {
-                    Text(live).font(.caption).lineLimit(1)
-                } else if let next = s.nextName {
-                    Text(next).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                }
+                status(detailed: false)
                 startButton
             }
+            .foregroundStyle(.white)
         }
     }
 
-    private var dots: some View {
-        HStack(spacing: 2) {
-            ForEach(0..<3, id: \.self) { i in Image(systemName: i < s.active ? "circle.fill" : "circle") }
-            Image(systemName: s.restDue ? "moon.zzz.fill" : "moon.zzz")
+    /// The dumbbell, then the streak.
+    private var header: some View {
+        HStack(spacing: 6) {
+            BarbellLogo(height: 15)
+            Spacer(minLength: 0)
+            Image(systemName: "flame.fill").font(.caption).foregroundStyle(.white)   // white (James, 12 Dec)
+            Text("\(s.streak)").font(.title3.bold().monospacedDigit())
         }
     }
 
-    private var cycle: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            dots.font(.caption).foregroundStyle(.tint)
-            HStack(alignment: .firstTextBaseline, spacing: 4) {
-                Text("\(s.streak)").font(.title.bold().monospacedDigit())
-                Text(s.streak == 1 ? "cycle" : "cycles").font(.caption).foregroundStyle(.secondary)
+    /// The workout in progress, else the latest one on its day and the next, else the next planned one.
+    @ViewBuilder
+    private func status(detailed: Bool) -> some View {
+        if let live = s.liveName {
+            VStack(alignment: .leading, spacing: 1) {
+                Text("In progress").font(.caption2).opacity(0.8)
+                Text(live).font(.subheadline.bold()).lineLimit(detailed ? 2 : 1)
+                if let start = s.liveStarted { Text(start, style: .timer).font(.caption.monospacedDigit()).opacity(0.8) }
+            }
+        } else if let last = s.recentLast {
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 4) {
+                    Text(lastLabel(last)).font(.caption2).opacity(0.8)
+                    if last.pr { Image(systemName: "trophy.fill").font(.caption2) }
+                }
+                // The type and its effort in a coloured box, then the recents row's figures (James, 12 Dec).
+                HStack(spacing: 5) {
+                    Image(systemName: last.symbol).font(.caption.bold())
+                    Text(last.title).font(.subheadline.bold()).lineLimit(1)
+                    if let e = last.effort { effortBox(e) }
+                }
+                stats(last)
+                if detailed, let detail = last.detail { Text(detail).font(.caption2).opacity(0.75).lineLimit(2) }
+            }
+        } else if let next = s.nextName {
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Next").font(.caption2).opacity(0.8)
+                Text(next).font(.subheadline.bold()).lineLimit(detailed ? 2 : 1)
             }
         }
+    }
+
+    private var fullColour: Bool { renderingMode == .fullColor }
+
+    private func effortBox(_ e: Int) -> some View {
+        Text("\(e)").font(.caption.bold().monospacedDigit())
+            .foregroundStyle(fullColour ? AnyShapeStyle(Color.white) : AnyShapeStyle(.primary))
+            .padding(.horizontal, 5).padding(.vertical, 1)
+            .background(fullColour ? AnyShapeStyle(GymColours.effort(e)) : AnyShapeStyle(.primary.opacity(0.25)), in: .rect(cornerRadius: 5))
+            .accessibilityLabel("Effort \(e)")
+    }
+
+    /// ♥ average and its zone, minutes, 🔥 kcal; what doesn't fit the small widget drops off from the end.
+    @ViewBuilder
+    private func stats(_ last: WidgetSnapshot.LastWorkout) -> some View {
+        if last.minutes == nil && last.avgHR == nil && last.calories == nil {
+            Text(last.line).font(.caption2).opacity(0.9).lineLimit(1)   // a snapshot from before this layout
+        } else {
+            ViewThatFits(in: .horizontal) {
+                statsRow(last, kcal: true, minutes: true)
+                statsRow(last, kcal: false, minutes: true)
+                statsRow(last, kcal: false, minutes: false)
+            }
+        }
+    }
+
+    private func statsRow(_ last: WidgetSnapshot.LastWorkout, kcal: Bool, minutes: Bool) -> some View {
+        HStack(spacing: 6) {
+            if let hr = last.avgHR {
+                // ♥ average, then its zone, as on the recents row (James, 12 Dec).
+                HStack(spacing: 3) {
+                    Image(systemName: "heart.fill").font(.system(size: 9))   // white, like the flames (James, 12 Dec)
+                    Text("\(hr)").font(.caption2.monospacedDigit())
+                    if let z = last.zone {
+                        Text("Z\(z)").font(.caption2.weight(.heavy))
+                            .foregroundStyle(fullColour ? AnyShapeStyle(GymColours.zoneText(z)) : AnyShapeStyle(.primary))
+                            .padding(.horizontal, 3).padding(.vertical, 1)
+                            .background(fullColour ? AnyShapeStyle(GymColours.zone(z)) : AnyShapeStyle(.primary.opacity(0.25)), in: .rect(cornerRadius: 4))
+                    }
+                }
+            }
+            if minutes, let m = last.minutes { Text("\(m) min").font(.caption2.monospacedDigit()) }
+            if kcal, let c = last.calories {
+                HStack(spacing: 2) {
+                    Image(systemName: "flame.fill").font(.system(size: 9))
+                    Text("\(c)").font(.caption2.monospacedDigit())
+                }
+            }
+        }
+        .lineLimit(1)
+        .fixedSize()
+    }
+
+    private func lastLabel(_ last: WidgetSnapshot.LastWorkout) -> String {
+        Calendar.current.isDateInToday(last.date) ? "Today" : "Yesterday"
     }
 
     private var startButton: some View {
         Button(intent: StartWorkoutIntent()) {
-            Label(s.liveName == nil ? "Start" : "Open", systemImage: s.liveName == nil ? "play.fill" : "arrow.up.forward.app")
+            Label(s.liveName == nil ? "Start workout" : "Open workout", systemImage: s.liveName == nil ? "play.fill" : "arrow.up.forward.app")
                 .font(.caption.bold())
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+                .frame(maxWidth: .infinity)
+                .foregroundStyle(renderingMode == .fullColor ? AnyShapeStyle(GymBrand.teal) : AnyShapeStyle(.primary))
         }
         .buttonStyle(.borderedProminent)
+        .tint(.white)
     }
 }
 
@@ -158,7 +250,7 @@ struct GymLiveActivity: Widget {
                     }
                 }
             } compactLeading: {
-                Image(systemName: "dumbbell.fill").foregroundStyle(.tint)
+                BarbellLogo(height: 12).foregroundStyle(.tint)
             } compactTrailing: {
                 if let end = s.restEnds, end > .now {
                     Text(timerInterval: Date.now...end, countsDown: true, showsHours: false).monospacedDigit()
@@ -171,7 +263,7 @@ struct GymLiveActivity: Widget {
                     Text(timerInterval: Date.now...end, countsDown: true, showsHours: false).monospacedDigit()
                         .multilineTextAlignment(.center).frame(width: 40)
                 } else {
-                    Image(systemName: "dumbbell.fill")
+                    BarbellLogo(height: 11)
                 }
             }
         }

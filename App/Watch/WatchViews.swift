@@ -15,7 +15,7 @@ struct WatchRootView: View {
             .tabViewStyle(.page)
         } else {
             VStack(spacing: 8) {
-                Image(systemName: "dumbbell.fill").font(.title)
+                BarbellLogo(height: 24)
                 Text(workout.running ? "Connecting to your iPhone…" : "Start a workout on your iPhone and it opens here.")
                     .multilineTextAlignment(.center).font(.footnote)
                 if let problem = workout.problem { Text(problem).font(.caption2).foregroundStyle(.orange) }
