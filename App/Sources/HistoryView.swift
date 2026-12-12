@@ -247,26 +247,41 @@ struct WorkoutDetailView: View {
                 blocks(lines)
             }
         }
-        .listSectionSpacing(.compact)
+        .listSectionSpacing(10)
     }
 
     @ViewBuilder
     private func blocks(_ lines: [PersistentIdentifier: WorkoutSummary.Exercise]) -> some View {
-        // Single exercises in a row share one section (a section each left big empty gaps); a superset or circuit
-        // gets its own, headed.
-        ForEach(Self.groups(workout.orderedBlocks), id: \.first!.persistentModelID) { group in
+        // Each exercise its own card with a small gap; a superset or circuit shares one card (James, 11 Dec).
+        // A finished workout reads as a summary: no plan cues or "vs last" lines, a time for each card.
+        let finished = workout.status == .completed
+        let blocks = workout.orderedBlocks
+        let times = finished ? Self.durations(blocks, start: workout.startedAt) : [:]
+        ForEach(Array(blocks.enumerated()), id: \.element.persistentModelID) { i, block in
             Section {
-                ForEach(group.flatMap(\.orderedExercises)) { entry in
+                if block.kindRaw != BlockType.single.rawValue {
+                    HStack {
+                        Text("\(block.kindRaw.capitalized) · \(block.rounds) round\(block.rounds == 1 ? "" : "s")")
+                        Spacer()
+                        if let t = times[block.persistentModelID] { Text(Fmt.minutes(t)).monospacedDigit() }
+                    }
+                    .font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+                }
+                ForEach(block.orderedExercises) { entry in
                     VStack(alignment: .leading, spacing: 4) {
                         HStack(spacing: 6) {
                             ExerciseIcon(exercise: entry.exercise, name: entry.exerciseName, size: .body)
                             Text(entry.exerciseName).font(.headline)
+                            if block.kindRaw == BlockType.single.rawValue, let t = times[block.persistentModelID] {
+                                Spacer()
+                                Text(Fmt.minutes(t)).font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
+                            }
                         }
                         ForEach(entry.orderedSets) { set in
                             HStack {
                                 Text(set.marker).font(.caption.bold()).frame(width: 16)
                                 Text(set.summary.isEmpty ? "–" : set.summary)
-                                if let note = set.note { Text(note).font(.caption).foregroundStyle(.secondary) }
+                                if !finished, let note = set.note { Text(note).font(.caption).foregroundStyle(.secondary) }
                                 if let avg = set.avgHR {
                                     Spacer()
                                     Text("♥ \(Int(avg))" + (set.maxHR.map { "/\(Int($0))" } ?? "")).font(.caption.monospacedDigit()).foregroundStyle(.red)
@@ -274,28 +289,28 @@ struct WorkoutDetailView: View {
                             }
                             .foregroundStyle(set.statusRaw == SetStatus.skipped.rawValue ? .secondary : .primary)
                         }
-                        if let e = lines[entry.persistentModelID], let vs = WorkoutSummary.versusLast(e) {
+                        if !finished, let e = lines[entry.persistentModelID], let vs = WorkoutSummary.versusLast(e) {
                             Text(vs).font(.caption).foregroundStyle(.secondary)
                         }
                     }
                 }
             } header: {
-                if let block = group.first, block.kindRaw != BlockType.single.rawValue {
-                    Text("\(block.kindRaw.capitalized) · \(block.rounds) round\(block.rounds == 1 ? "" : "s")")
-                }
+                if i == 0 && finished { Text("Exercises") }
             }
         }
     }
 
-    /// Consecutive single blocks together; every other block on its own.
-    static func groups(_ blocks: [WorkoutBlock]) -> [[WorkoutBlock]] {
-        var out: [[WorkoutBlock]] = []
+    /// Time on each block: from its first set's start (or the previous block's last logged set, or the workout's
+    /// start) to its last logged set. Blocks with nothing logged, such as FitBod imports, get none.
+    static func durations(_ blocks: [WorkoutBlock], start: Date?) -> [PersistentIdentifier: Double] {
+        var out: [PersistentIdentifier: Double] = [:]
+        var previousEnd = start
         for b in blocks {
-            if b.kindRaw == BlockType.single.rawValue, let last = out.last?.last, last.kindRaw == BlockType.single.rawValue {
-                out[out.count - 1].append(b)
-            } else {
-                out.append([b])
-            }
+            let sets = b.orderedExercises.flatMap(\.orderedSets).filter { $0.statusRaw == SetStatus.completed.rawValue }
+            guard let end = sets.compactMap(\.loggedAt).max() else { continue }
+            let first = sets.compactMap(\.startedAt).min()
+            if let from = first ?? previousEnd, end > from { out[b.persistentModelID] = end.timeIntervalSince(from) }
+            previousEnd = end
         }
         return out
     }

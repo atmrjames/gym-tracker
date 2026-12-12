@@ -14,7 +14,7 @@ struct LibraryView: View {
     @State private var activity = ActivityLog.shared
     @Environment(\.modelContext) private var context
 
-    enum Sort: String, CaseIterable { case used = "Most used", recent = "Recently done", name = "Name" }
+    enum Sort: String, CaseIterable { case used = "Most used", recent = "Recently done", name = "Name", muscle = "Muscle" }
 
     private var usage: [PersistentIdentifier: ExerciseUsage] { activity.usage }
 
@@ -23,6 +23,8 @@ struct LibraryView: View {
                      muscle.map(\.displayName)].compactMap { $0 }
         return parts.isEmpty ? "Exercises (\(exercises.count))" : parts.joined(separator: " · ") + " (\(shown.count))"
     }
+
+    private var filtered: Bool { muscle != nil || region != nil || pattern != nil }
 
     private var shown: [Exercise] {
         var list = exercises
@@ -37,6 +39,8 @@ struct LibraryView: View {
         if let muscle { list = list.filter { $0.primaryMuscles.contains(muscle.rawValue) || $0.secondaryMuscles.contains(muscle.rawValue) } }
         switch sort {
         case .name: return list
+        case .muscle:
+            return list.sorted { (Fmt.muscles($0.primaryMuscles), $0.name) < (Fmt.muscles($1.primaryMuscles), $1.name) }
         // Counts and dates come from the background build: walking every exercise's uses here made the tab slow.
         case .used: return list.sorted { (usage[$0.persistentModelID]?.count ?? 0) > (usage[$1.persistentModelID]?.count ?? 0) }
         case .recent:
@@ -46,7 +50,14 @@ struct LibraryView: View {
 
     var body: some View {
         NavigationStack {
-            List(shown) { e in
+            List {
+                if filtered {
+                    // Plain to see and one tap away (James, 11 Dec): the toolbar icon alone was easy to miss.
+                    Button { muscle = nil; region = nil; pattern = nil } label: {
+                        Label("Clear filters", systemImage: "xmark.circle.fill")
+                    }
+                }
+                ForEach(shown) { e in
                 NavigationLink(value: e) {
                     HStack(spacing: 10) {
                     ExerciseIcon(exercise: e, name: e.name)
@@ -64,16 +75,16 @@ struct LibraryView: View {
                     }
                     }
                 }
+                }
             }
             .searchable(text: $search, prompt: "Exercise or muscle")
             .task { await activity.refresh(context.container) }
             .navigationTitle(title)
             .toolbar {
-                if muscle != nil || region != nil || pattern != nil {
-                    Button("Clear filters", systemImage: "xmark.circle") { muscle = nil; region = nil; pattern = nil }
-                }
                 Menu {
-                    Picker("Sort", selection: $sort) { ForEach(Sort.allCases, id: \.self) { Text($0.rawValue) } }
+                    Picker("Sort by", selection: $sort) { ForEach(Sort.allCases, id: \.self) { Text($0.rawValue) } }
+                } label: { Image(systemName: "arrow.up.arrow.down") }
+                Menu {
                     Picker("Push or pull", selection: $pattern) {
                         Text("Push and pull").tag(ExerciseClass.Pattern?.none)
                         Text("Push").tag(ExerciseClass.Pattern?.some(.push))
@@ -88,8 +99,7 @@ struct LibraryView: View {
                         ForEach(Muscle.allCases, id: \.self) { Text($0.displayName).tag(Muscle?.some($0)) }
                     }
                 } label: {
-                    Image(systemName: muscle != nil || region != nil || pattern != nil
-                          ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
+                    Image(systemName: filtered ? "line.3.horizontal.decrease.circle.fill" : "line.3.horizontal.decrease.circle")
                 }
             }
             // A muscle already sits in one type (upper, lower, core), so the two filters replace each other.

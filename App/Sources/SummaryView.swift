@@ -61,26 +61,25 @@ struct SummarySections<Exercises: View>: View {
 
     var body: some View {
         Section {
+            // Sets and volume stay in the AI's copy, not on screen (James, 11 Dec).
             if let s = summary {
-                LabeledContent("Duration", value: s.durationS.map(Fmt.minutes) ?? "–")
-                LabeledContent("Sets", value: "\(s.completedSets)" + (s.skippedSets > 0 ? " (\(s.skippedSets) skipped)" : ""))
-                if s.volumeKg > 0 { LabeledContent("Volume", value: Fmt.kg(s.volumeKg.rounded())) }
+                info("Duration", "clock", s.durationS.map(Fmt.minutes) ?? "–")
             } else {
                 ProgressView().frame(maxWidth: .infinity)
             }
-            if let calories { LabeledContent("Active calories", value: "\(Int(calories.rounded())) kcal") }
+            if let calories { info("Active calories", "flame.fill", "\(Int(calories.rounded())) kcal") }
             if let t = workout.temperatureC {
-                LabeledContent("Weather") {
+                LabeledContent {
                     HStack(spacing: 6) {
                         WeatherIcon(symbol: workout.weatherSymbol)
                         Text(WorkoutSummary.weatherText(temperatureC: t, humidity: workout.humidity, condition: workout.weatherCondition))
                     }
-                }
+                } label: { Label("Weather", systemImage: "thermometer.medium") }
             } else if let weatherProblem {
-                LabeledContent("Weather", value: weatherProblem).foregroundStyle(.secondary)
+                info("Weather", "thermometer.medium", weatherProblem).foregroundStyle(.secondary)
             }
             if let s = summary, !s.musclesWorked.isEmpty {
-                LabeledContent("Muscles", value: s.musclesWorked.map(\.displayName).joined(separator: ", "))
+                info("Muscles", "figure.strengthtraining.traditional", s.musclesWorked.map(\.displayName).joined(separator: ", "))
             }
         }
         .onAppear { notes = workout.notes ?? "" }
@@ -100,13 +99,7 @@ struct SummarySections<Exercises: View>: View {
                 ForEach(records.map(\.text), id: \.self) { Label($0, systemImage: "trophy.fill").foregroundStyle(.orange) }
             }
         }
-        Section {
-            effort
-        } header: {
-            Text("How hard was the workout?")
-        } footer: {
-            Text("1 easy, 10 all out. Saved as the session effort" + (workout.healthKitWorkoutID == nil ? "." : " and as the effort score in Apple Fitness."))
-        }
+        Section("Effort") { effort }
         Section("Notes") {
             TextField("How it went, anything to change", text: $notes, axis: .vertical)
                 .lineLimit(2...6).focused($editingNotes)
@@ -125,7 +118,6 @@ struct SummarySections<Exercises: View>: View {
         }
     }
 
-    /// Apple Fitness's effort scale: four bands, each in its colour, with the chosen score's label.
     /// Apple Fitness's effort scale on one line, each number in its band's colour, with the chosen score's label.
     private var effort: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -148,14 +140,13 @@ struct SummarySections<Exercises: View>: View {
             }
             if let rpe = workout.sessionRPE {
                 Text("\(Int(rpe)) · \(EffortScale.label(Int(rpe)))").font(.headline).foregroundStyle(EffortScale.colour(Int(rpe)))
-            } else {
-                HStack {
-                    Text("Easy"); Spacer(); Text("Moderate"); Spacer(); Text("Hard"); Spacer(); Text("All out")
-                }
-                .font(.caption2).foregroundStyle(.secondary)
             }
         }
         .buttonStyle(.borderless)
+    }
+
+    private func info(_ title: String, _ icon: String, _ value: String) -> some View {
+        LabeledContent { Text(value) } label: { Label(title, systemImage: icon) }
     }
 
     private func saveNotes() {

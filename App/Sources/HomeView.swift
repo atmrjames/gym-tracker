@@ -27,16 +27,15 @@ struct HomeView: View {
                         }
                     }
                 }
-                Section("Planned") {
-                    if planned.isEmpty {
-                        Text("No planned workouts. Copy the CSV from ChatGPT, then tap +.").foregroundStyle(.secondary)
-                    }
-                    ForEach(planned) { w in
-                        NavigationLink(value: w) { WorkoutRow(workout: w) }
-                    }
-                    .onDelete { offsets in
-                        for i in offsets { context.delete(planned[i]) }
-                        try? context.save()
+                if !planned.isEmpty {
+                    Section("Planned") {
+                        ForEach(planned) { w in
+                            NavigationLink(value: w) { WorkoutRow(workout: w) }
+                        }
+                        .onDelete { offsets in
+                            for i in offsets { context.delete(planned[i]) }
+                            try? context.save()
+                        }
                     }
                 }
                 HistorySections()
@@ -108,11 +107,11 @@ struct CycleSection: View {
                 Spacer()
                 VStack(alignment: .trailing) {
                     Text("\(status.streak)").font(.title2.bold().monospacedDigit())
-                    Text(status.streak == 1 ? "cycle" : "cycles").font(.caption).foregroundStyle(.secondary)
+                    Text(status.streak == 1 ? "cycle in a row" : "cycles in a row").font(.caption).foregroundStyle(.secondary)
                 }
             }
             .foregroundStyle(.tint)
-            Text(status.summary.prefix(1).uppercased() + status.summary.dropFirst() + ". Longest streak \(status.longest).")
+            Text("This cycle: " + status.summary.replacingOccurrences(of: " active", with: " active days") + ". Best \(status.longest) in a row.")
                 .font(.subheadline).foregroundStyle(.secondary)
             if !log.healthConnected {
                 Button("Count runs, swims and football from Apple Health", systemImage: "heart.text.square") {
