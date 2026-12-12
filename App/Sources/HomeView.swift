@@ -9,7 +9,8 @@ struct HomeView: View {
     @Environment(AppRouter.self) private var router
     @Environment(\.modelContext) private var context
     @State private var pickingFile = false
-    @State private var path: [Workout] = []
+    // A NavigationPath, not [Workout]: a typed path silently ignores links of any other type, so Health rows (Activity) never opened.
+    @State private var path = NavigationPath()
     @State private var exporter = Exporter.shared
     @State private var activity = ActivityLog.shared
     @Query(filter: #Predicate<Workout> { $0.statusRaw == "planned" }, sort: [SortDescriptor(\Workout.plannedFor)]) private var planned: [Workout]
@@ -103,7 +104,7 @@ struct HomeView: View {
     /// Resume what's under way; else the plan on the clipboard (straight in when nothing needs deciding); else
     /// an empty workout. A plan already done or under way isn't started again.
     private func startTapped() {
-        if let live = inProgress.first { path = [live]; return }
+        if let live = inProgress.first { path = NavigationPath([live]); return }
         // hasStrings doesn't ask for paste permission; reading does, unless Settings › Gym › Paste from Other Apps
         // is set to Allow.
         if UIPasteboard.general.hasStrings, let text = UIPasteboard.general.string, CSVKind.detect(text) == .plan {
@@ -131,7 +132,7 @@ struct HomeView: View {
     private func openRequested() {
         guard let uid = router.openWorkout, let w = try? GymStore(context).workout(uid: uid) else { return }
         router.openWorkout = nil
-        path = [w]
+        path = NavigationPath([w])
     }
 }
 
