@@ -6,7 +6,7 @@ import GymCore
 @MainActor @Observable
 final class PlanStore {
     static let shared = PlanStore()
-    private static let key = "plans.days"
+    nonisolated private static let key = "plans.days"
     nonisolated private static var defaults: UserDefaults? { UserDefaults(suiteName: "group.com.atmrjames.gymtracker") }
 
     private(set) var plans: [String: DayPlan]

@@ -19,6 +19,10 @@ struct WidgetSnapshot: Codable, Equatable {
     var liveStarted: Date?
     /// The three days before today, then today: the SF Symbol of each day's main activity, nil for a rest day.
     var daySymbols: [String?]? = nil
+    /// Each of those days' activity colour as RGB, nil for a rest day, for light tinted tiles (James, 12 Dec).
+    var dayColours: [[Double]?]? = nil
+    /// Today's symbol and colour are a plan from the calendar, not something done yet.
+    var todayPlanned: Bool? = nil
     /// The latest workout or Health activity, shown on the day of it and the day after (James, 12 Dec).
     var last: LastWorkout? = nil
 
@@ -176,6 +180,15 @@ struct CycleDayIcons: View {
     let s: WidgetSnapshot
     var size: CGFloat = 13
     var labels = false
+    @Environment(\.widgetRenderingMode) private var renderingMode
+
+    /// A light tile in the day's activity colour, indigo for rest; plain white when the widget is tinted.
+    private func tile(_ i: Int, _ symbol: String?, planned: Bool) -> AnyShapeStyle {
+        let rgb = s.dayColours.flatMap { $0.indices.contains(i) ? $0[i] : nil }
+        guard renderingMode == .fullColor, s.dayColours != nil else { return AnyShapeStyle(.white.opacity(symbol == nil ? 0.1 : 0.22)) }
+        let colour = rgb.map { Color(red: $0[0], green: $0[1], blue: $0[2]) } ?? .indigo
+        return AnyShapeStyle(colour.opacity(planned ? 0.3 : rgb == nil ? 0.4 : 0.5))
+    }
 
     var body: some View {
         let symbols = s.daySymbols ?? (s.days ?? [false, false, false, false]).map { $0 ? "figure.strengthtraining.traditional" : nil }
@@ -187,13 +200,15 @@ struct CycleDayIcons: View {
                     // Each day in its own tile (James, 12 Dec); today outlined.
                     Image(systemName: isToday && symbol == nil ? (s.restDue ? "moon.zzz.fill" : "plus") : symbol ?? "moon.zzz")
                         .font(.system(size: size, weight: .semibold))
-                        .opacity(symbol == nil && !isToday ? 0.55 : 1)
+                        .opacity(symbol == nil && !isToday ? 0.7 : 1)
                         .frame(maxWidth: .infinity, minHeight: size * 2.2)
-                        .background(.white.opacity(symbol == nil ? 0.1 : 0.22), in: .rect(cornerRadius: size * 0.6))
+                        .background(tile(i, symbol, planned: isToday && s.todayPlanned == true), in: .rect(cornerRadius: size * 0.6))
                         .overlay {
                             if isToday {
+                                // Dashed while still to do, planned or not.
+                                let toDo = (symbol == nil && !s.restDue) || s.todayPlanned == true
                                 RoundedRectangle(cornerRadius: size * 0.6)
-                                    .strokeBorder(.white.opacity(0.85), style: StrokeStyle(lineWidth: 1, dash: symbol == nil && !s.restDue ? [3, 2] : []))
+                                    .strokeBorder(.white.opacity(0.85), style: StrokeStyle(lineWidth: 1, dash: toDo ? [3, 2] : []))
                             }
                         }
                     if labels {

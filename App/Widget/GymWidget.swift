@@ -185,8 +185,7 @@ struct CycleWidgetView: View {
             if let hr = last.avgHR {
                 // ♥ average, then its zone, as on the recents row (James, 12 Dec).
                 HStack(spacing: 3) {
-                    Image(systemName: "heart.fill").font(.system(size: 9))
-                        .foregroundStyle(fullColour ? AnyShapeStyle(Color(red: 1, green: 0.45, blue: 0.5)) : AnyShapeStyle(.primary))
+                    Image(systemName: "heart.fill").font(.system(size: 9))   // white, like the flames (James, 12 Dec)
                     Text("\(hr)").font(.caption2.monospacedDigit())
                     if let z = last.zone {
                         Text("Z\(z)").font(.caption2.weight(.heavy))

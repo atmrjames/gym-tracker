@@ -129,7 +129,19 @@ enum GymActions {
         s.nextName = nextPlanned(context)?.title
         s.liveName = live?.title
         s.liveStarted = live?.startedAt
-        s.daySymbols = daySymbols()
+        // The last four days' activities; today, while nothing is done yet, shows what's planned for it.
+        var styles = dayStyles()
+        if styles[3] == nil, let plan = PlanStore.shared.plan(for: .now) {
+            styles[3] = plan.style
+            s.todayPlanned = true
+        }
+        s.daySymbols = styles.map { $0?.symbol }
+        s.dayColours = styles.map { style in
+            guard let style, style != .rest else { return nil }
+            var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+            UIColor(style.colour).getRed(&r, green: &g, blue: &b, alpha: &a)
+            return [Double(r), Double(g), Double(b)]
+        }
         s.last = lastWorkout(context)
         s.save()
         CycleRelay.shared.send(s)
@@ -137,16 +149,16 @@ enum GymActions {
 }
 
 extension GymActions {
-    /// Each of the last four days' main activity symbol (gym first), nil for a day with nothing that counts.
-    static func daySymbols() -> [String?] {
+    /// Each of the last four days' main activity (gym first), nil for a day with nothing that counts.
+    static func dayStyles() -> [ActivityStyle?] {
         let log = ActivityLog.shared
         let cal = Calendar.current
         let today = cal.startOfDay(for: .now)
         return (0..<4).map { i in
             let day = cal.date(byAdding: .day, value: i - 3, to: today)!
             switch log.marks[day] {
-            case .gym: return ActivityStyle.gym.symbol
-            case .other: return (log.dayStyles[day] ?? .other).symbol
+            case .gym: return ActivityStyle.gym
+            case .other: return log.dayStyles[day] ?? .other
             default: return nil
             }
         }
