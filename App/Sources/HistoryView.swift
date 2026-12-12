@@ -406,7 +406,7 @@ struct MonthCalendar: View {
             // six rows, so the card doesn't change height under the list.
             HStack(alignment: .top, spacing: 0) {
                 ForEach([-1, 0, 1], id: \.self) { i in
-                    grid(cal.date(byAdding: .month, value: i, to: month)!).frame(width: width)
+                    grid(cal.date(byAdding: .month, value: i, to: month)!).frame(width: width).accessibilityHidden(i != 0)
                 }
             }
             .offset(x: -width + dragX)
