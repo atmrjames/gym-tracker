@@ -46,10 +46,10 @@ struct WatchCycleView: View {
             Text("\(s.streak)").font(.title3.bold())
                 .widgetLabel { dots }
         case .accessoryInline:
-            Text(s.restDue ? "Rest day · streak \(s.streak)" : "\(s.active) of 3 · streak \(s.streak)")
+            Text(s.restDue ? "Rest day · \(s.streak)-day streak" : "\(s.streak)-day streak")
         default:
             VStack(alignment: .leading, spacing: 2) {
-                HStack { dots; Text("Streak \(s.streak)").font(.headline) }
+                HStack { dots; Text("\(s.streak)-day streak").font(.headline) }
                 if let live = s.liveName { Text(live).lineLimit(1) }
                 else if let next = s.nextName { Text("Next: " + next).lineLimit(1) }
                 else { Text(s.summary).lineLimit(1) }
@@ -57,10 +57,5 @@ struct WatchCycleView: View {
         }
     }
 
-    private var dots: some View {
-        HStack(spacing: 2) {
-            ForEach(0..<3, id: \.self) { i in Image(systemName: i < s.active ? "circle.fill" : "circle") }
-            Image(systemName: s.restDue ? "moon.zzz.fill" : "moon.zzz")
-        }
-    }
+    private var dots: some View { CycleDots(s) }
 }

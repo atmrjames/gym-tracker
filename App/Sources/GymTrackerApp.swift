@@ -66,11 +66,8 @@ struct RootView: View {
     @Environment(\.scenePhase) private var phase
 
     var body: some View {
-        TabView {
-            Tab("Home", systemImage: "house") { HomeView() }
-            Tab("Exercises", systemImage: "dumbbell") { LibraryView() }
-            Tab("Data", systemImage: "externaldrive") { DataView() }
-        }
+        // One screen (James, 12 Dec): Home, with Settings (and the exercise library in it) opened from its header.
+        HomeView()
         .environment(router)
         .task {
             _ = try? GymStore(context).seedGym()
@@ -83,7 +80,7 @@ struct RootView: View {
         }
         .onOpenURL { router.open($0) }
         .onChange(of: phase) { _, p in if p == .background { GymActions.syncWidget() } }
-        .sheet(item: $router.pendingPlan) { PlanImportView(text: $0.text, appendTo: $0.appendTo).environment(router) }
+        .sheet(item: $router.pendingPlan) { PlanImportView(text: $0.text, appendTo: $0.appendTo, autoStart: $0.autoStart).environment(router) }
         .alert("Can't open that", isPresented: Binding(get: { router.notice != nil }, set: { if !$0 { router.notice = nil } })) {
             Button("OK") { router.notice = nil }
         } message: { Text(router.notice ?? "") }

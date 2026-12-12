@@ -81,7 +81,7 @@ import Testing
         #expect(md.contains("- Barbell Squat (never logged)"))
         #expect(md.contains("**Warning: older than 14 days.**"))
         #expect(md.contains("Cable Row: ramps 85 x 6, 105 x 3 | 125 x 10, 115 x 12, 12 | RPE 8 (RIR 2) | good technique"))
-        #expect(md.contains("- Now: 1 of 3 active."))
+        #expect(md.contains("- Now: active today, 1 of the last 4 days."))
         #expect(md.contains("Apple Health isn't connected"))
 
         var run = Activity(date: w.startedAt!.addingTimeInterval(-86_400), kind: .run, name: "Running", minutes: 31.6, km: 5.12)
@@ -90,7 +90,7 @@ import Testing
         run.humidity = 0.6
         let stroll = Activity(date: w.startedAt!.addingTimeInterval(-2 * 86_400), kind: .walk, name: "Walking", minutes: 40, km: 3)
         let withHealth = ContextPack.markdown(.init(exportedAt: w.endedAt!, equipment: [], library: library, workouts: [w], cardio: [run, stroll]))
-        #expect(withHealth.contains("- Now: 2 of 3 active."))
+        #expect(withHealth.contains("- Now: active today, 2 of the last 4 days."))
         #expect(withHealth.contains("- Latest Apple Health workout: 2025-12-09T"))
         #expect(withHealth.contains("Running, 32 min, 5.1 km, effort 6 (Moderate), 22°C, 60% humidity\n"))
         #expect(withHealth.contains("Walking, 40 min, 3.0 km (light workout: doesn't count towards the cycle)"))

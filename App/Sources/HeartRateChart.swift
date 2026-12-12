@@ -1,0 +1,200 @@
+import SwiftUI
+import Charts
+import GymCore
+import GymStore
+
+/// Heart rate across a finished workout, coloured by James's Fitness zones, with each exercise's stretch shaded
+/// behind it (James, 11 Dec). Drag along it to see which exercise and the bpm at that moment. Needs the Watch's
+/// readings in Apple Health; FitBod-only sessions have none.
+struct HeartRateChart: View {
+    /// A workout from the app: its exercises are shaded and its average is kept. Nil for a Health activity.
+    var workout: Workout?
+    var start: Date?
+    var end: Date?
+    @Environment(\.modelContext) private var context
+    @State private var points: [HeartRate.Reading]?
+    @State private var spans: [BlockTimes.Span] = []
+    @State private var selected: Date?
+
+    private let zones = HeartZones.mine
+
+    var body: some View {
+        Group {
+            if let points, points.count > 2 {
+                chart(points)
+            } else if points == nil {
+                ProgressView().frame(maxWidth: .infinity, minHeight: 160)
+            } else {
+                Label("No heart rate in Apple Health for this workout.", systemImage: "heart.slash")
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .task(id: (workout?.startedAt ?? start).map { $0.timeIntervalSince1970 } ?? 0) { await load() }
+    }
+
+    init(workout: Workout) { self.workout = workout; start = workout.startedAt; end = workout.endedAt }
+    init(start: Date, end: Date) { self.start = start; self.end = end }
+
+    private func load() async {
+        guard let start else { points = []; return }
+        let end = self.end ?? start.addingTimeInterval(3600)
+        if let workout { spans = BlockTimes.spans(workout.orderedBlocks, start: start) }
+        // Each set's average first (at its start and its end), so there's a chart at once; Health's samples
+        // replace it when they arrive.
+        let perSet = (workout?.orderedBlocks ?? []).flatMap(\.orderedExercises).flatMap(\.orderedSets).flatMap { s -> [HeartRate.Reading] in
+            guard let hr = s.avgHR, let logged = s.loggedAt else { return [] }
+            return [s.startedAt.map { HeartRate.Reading(date: $0, bpm: hr) }, HeartRate.Reading(date: logged, bpm: hr)].compactMap { $0 }
+        }
+        .sorted { $0.date < $1.date }
+        if perSet.count > 2 { points = perSet }
+        let readings = await HealthWorkout.heartRates(from: start, to: end).sorted { $0.date < $1.date }
+        points = readings.isEmpty ? perSet : Self.smoothed(readings)
+        // Keep the whole-workout average for the recent list, where Health had none to give.
+        if let workout, workout.avgHeartRate == nil, !readings.isEmpty {
+            workout.avgHeartRate = (readings.map(\.bpm).reduce(0, +) / Double(readings.count)).rounded()
+            workout.maxHeartRate = readings.map(\.bpm).max()
+            try? context.save()
+        }
+    }
+
+    /// Averages readings into 15-second buckets so the line is readable and quick to draw.
+    static func smoothed(_ readings: [HeartRate.Reading]) -> [HeartRate.Reading] {
+        guard let first = readings.first else { return [] }
+        var buckets: [Int: (sum: Double, n: Int)] = [:]
+        for r in readings {
+            let k = Int(r.date.timeIntervalSince(first.date) / 15)
+            buckets[k, default: (0, 0)].sum += r.bpm
+            buckets[k, default: (0, 0)].n += 1
+        }
+        return buckets.keys.sorted().map { k in
+            HeartRate.Reading(date: first.date.addingTimeInterval(Double(k) * 15 + 7.5), bpm: buckets[k]!.sum / Double(buckets[k]!.n))
+        }
+    }
+
+    /// Contiguous runs in one zone, each sharing its first point with the run before so the line has no gaps.
+    private struct Segment: Identifiable { var id: Int; var zone: Int; var points: [HeartRate.Reading] }
+
+    private func segments(_ points: [HeartRate.Reading]) -> [Segment] {
+        var out: [Segment] = []
+        for p in points {
+            let z = zones.zone(for: p.bpm)
+            if let last = out.last, last.zone == z {
+                out[out.count - 1].points.append(p)
+            } else {
+                let joint = out.last?.points.last
+                out.append(Segment(id: out.count, zone: z, points: (joint.map { [$0] } ?? []) + [p]))
+            }
+        }
+        return out
+    }
+
+    @ViewBuilder
+    private func chart(_ points: [HeartRate.Reading]) -> some View {
+        let bpm = points.map(\.bpm)
+        let lo = (bpm.min()! - 8).rounded(.down), hi = (bpm.max()! + 8).rounded(.up)
+        let avg = bpm.reduce(0, +) / Double(bpm.count)
+        let current = selected.flatMap { t in points.min { abs($0.date.timeIntervalSince(t)) < abs($1.date.timeIntervalSince(t)) } }
+        let span = selected.flatMap { t in spans.first { $0.start <= t && t <= $0.end } }
+        // The set logged nearest the finger, within a minute and a half.
+        let mark = selected.flatMap { t in
+            span?.marks.filter { abs($0.time.timeIntervalSince(t)) < 90 }.min { abs($0.time.timeIntervalSince(t)) < abs($1.time.timeIntervalSince(t)) }
+        }
+
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline) {
+                if let current {
+                    VStack(alignment: .leading, spacing: 0) {
+                        Text("\(Int(current.bpm.rounded())) bpm").font(.title3.bold().monospacedDigit())
+                            .foregroundStyle(HeartZones.colour(zones.zone(for: current.bpm)))
+                        Text((span?.name ?? "Between exercises") + (mark.map { " · " + $0.label } ?? "") + " · "
+                             + current.date.formatted(date: .omitted, time: .shortened))
+                            .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                } else {
+                    stat("Average", avg)
+                    Spacer()
+                    stat("Peak", bpm.max()!)
+                }
+            }
+            .frame(minHeight: 40, alignment: .leading)
+
+            Chart {
+                ForEach(spans) { s in
+                    RectangleMark(xStart: .value("Start", s.start), xEnd: .value("End", s.end),
+                                  yStart: .value("Low", lo), yEnd: .value("High", hi))
+                        .foregroundStyle(s.colour.opacity(span?.id == s.id ? 0.28 : 0.12))
+                }
+                ForEach(segments(points)) { seg in
+                    ForEach(seg.points, id: \.date) { p in
+                        LineMark(x: .value("Time", p.date), y: .value("bpm", p.bpm), series: .value("Segment", seg.id))
+                            .foregroundStyle(HeartZones.colour(seg.zone))
+                            .lineStyle(StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round))
+                            .interpolationMethod(.catmullRom)
+                    }
+                }
+                // Each set where it was logged, along the foot of the chart: ramps hollow, working sets filled.
+                ForEach(spans) { s in
+                    ForEach(s.marks) { m in
+                        PointMark(x: .value("Logged", m.time), y: .value("bpm", lo + 3))
+                            .symbol(m.ramp ? .circle : .circle)
+                            .symbolSize(m.ramp ? 18 : 30)
+                            .foregroundStyle(s.colour.opacity(m.ramp ? 0.55 : 1))
+                    }
+                }
+                if let current {
+                    RuleMark(x: .value("Selected", current.date)).foregroundStyle(.secondary.opacity(0.6))
+                    PointMark(x: .value("Time", current.date), y: .value("bpm", current.bpm))
+                        .foregroundStyle(HeartZones.colour(zones.zone(for: current.bpm)))
+                        .symbolSize(60)
+                }
+            }
+            .chartYScale(domain: lo...hi)
+            .chartXSelection(value: $selected)
+            .chartXAxis { AxisMarks(values: .stride(by: .minute, count: 10)) { _ in AxisGridLine(); AxisValueLabel(format: .dateTime.hour().minute()) } }
+            .frame(height: 180)
+            .sensoryFeedback(.selection, trigger: span?.id)
+
+            zoneBar(points)
+        }
+        .padding(.vertical, 4)
+    }
+
+    private func stat(_ title: String, _ value: Double) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(title).font(.caption).foregroundStyle(.secondary)
+            Text("\(Int(value.rounded())) bpm").font(.title3.bold().monospacedDigit())
+                .foregroundStyle(HeartZones.colour(zones.zone(for: value)))
+        }
+    }
+
+    /// Time in each zone as one bar, as Fitness shows it after a workout.
+    private func zoneBar(_ points: [HeartRate.Reading]) -> some View {
+        var seconds = [Int: Double]()
+        for (a, b) in zip(points, points.dropFirst()) {
+            seconds[zones.zone(for: a.bpm), default: 0] += min(60, b.date.timeIntervalSince(a.date))
+        }
+        let total = max(1, seconds.values.reduce(0, +))
+        return VStack(alignment: .leading, spacing: 6) {
+            GeometryReader { geo in
+                HStack(spacing: 2) {
+                    ForEach(1...5, id: \.self) { z in
+                        if let s = seconds[z], s > 0 {
+                            HeartZones.colour(z).frame(width: max(2, geo.size.width * s / total - 2))
+                        }
+                    }
+                }
+                .clipShape(.capsule)
+            }
+            .frame(height: 8)
+            HStack {
+                ForEach(1...5, id: \.self) { z in
+                    VStack(spacing: 0) {
+                        Text("Z\(z)").font(.caption2.bold()).foregroundStyle(HeartZones.colour(z))
+                        Text(Fmt.minutes(seconds[z] ?? 0)).font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+            }
+        }
+    }
+}

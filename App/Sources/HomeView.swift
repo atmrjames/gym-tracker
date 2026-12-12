@@ -1,4 +1,5 @@
 import SwiftUI
+import Charts
 import SwiftData
 import GymCore
 import GymStore
@@ -8,17 +9,20 @@ struct HomeView: View {
     @Environment(AppRouter.self) private var router
     @Environment(\.modelContext) private var context
     @State private var pickingFile = false
-    @State private var path: [Workout] = []
+    // A NavigationPath, not [Workout]: a typed path silently ignores links of any other type, so Health rows (Activity) never opened.
+    @State private var path = NavigationPath()
     @State private var exporter = Exporter.shared
     @State private var activity = ActivityLog.shared
     @Query(filter: #Predicate<Workout> { $0.statusRaw == "planned" }, sort: [SortDescriptor(\Workout.plannedFor)]) private var planned: [Workout]
     @Query(filter: #Predicate<Workout> { $0.statusRaw == "active" }) private var inProgress: [Workout]
 
     @State private var added: UUID?
+    @State private var showingSettings = false
 
     var body: some View {
         NavigationStack(path: $path) {
             List {
+                StartSection(live: inProgress.first, start: startTapped)
                 CycleSection(log: activity)
                 if !inProgress.isEmpty {
                     Section("In progress") {
@@ -40,10 +44,26 @@ struct HomeView: View {
                 }
                 HistorySections()
             }
-            .navigationTitle("Gym")
+            // The app's icon by the title, Settings beside the + menu (James, 12 Dec).
+            .navigationTitle("")
+            .navigationBarTitleDisplayMode(.inline)
             .task { await activity.refresh(context.container) }
             .refreshable { await activity.loadHealth() }
             .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    HStack(spacing: 10) {
+                        Image("AppIconImage").resizable().frame(width: 34, height: 34)
+                            .clipShape(.rect(cornerRadius: 8))
+                        Text("Gym").font(.title.bold())
+                    }
+                    .fixedSize()
+                    .accessibilityElement(children: .combine)
+                }
+                .sharedBackgroundVisibility(.hidden)
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Settings", systemImage: "gearshape") { showingSettings = true }
+                }
+                ToolbarItem(placement: .topBarTrailing) {
                 Menu {
                     Button("Paste plan", systemImage: "doc.on.clipboard") {
                         if let text = UIPasteboard.general.string { router.pendingPlan = PendingPlan(text: text) }
@@ -56,20 +76,15 @@ struct HomeView: View {
                         added = w.uid
                         path.append(w)
                     }
-                    Button("Start empty workout", systemImage: "play") {
-                        // Paste a plan or add exercises once it's going.
-                        let w = Workout(uid: UUID(), name: "Workout")
-                        w.sourceRaw = WorkoutSource.app.rawValue
-                        context.insert(w)
-                        Session.start(w, context)
-                        path.append(w)
-                    }
+                    Button("Start empty workout", systemImage: "play", action: startEmpty)
                 } label: { Image(systemName: "plus") }
+                }
             }
             .fileImporter(isPresented: $pickingFile, allowedContentTypes: [.commaSeparatedText, .plainText, .text]) { result in
                 if case .success(let url) = result { router.open(url) }
             }
             .navigationDestination(for: Workout.self) { WorkoutPage(workout: $0, startEditing: $0.uid == added) }
+            .navigationDestination(for: Activity.self) { HealthActivityView(activity: $0) }
             .onChange(of: path.count) { _, count in
                 // A past workout added and left without any exercises isn't kept.
                 guard count == 0, let uid = added else { return }
@@ -83,36 +98,103 @@ struct HomeView: View {
             .onChange(of: router.openWorkout) { openRequested() }
             .onAppear(perform: openRequested)
         }
+        // Outside the stack: presented from inside it, Settings' own stack pushed its pages twice (James, 12 Dec).
+        .sheet(isPresented: $showingSettings) { DataView() }
+    }
+
+    /// Resume what's under way; else the plan on the clipboard (straight in when nothing needs deciding); else
+    /// an empty workout. A plan already done or under way isn't started again.
+    private func startTapped() {
+        if let live = inProgress.first { path = NavigationPath([live]); return }
+        // hasStrings doesn't ask for paste permission; reading does, unless Settings › Gym › Paste from Other Apps
+        // is set to Allow.
+        if UIPasteboard.general.hasStrings, let text = UIPasteboard.general.string, CSVKind.detect(text) == .plan {
+            let store = GymStore(context)
+            let plan = PlanParser.parse(text, library: (try? store.library()) ?? ExerciseLibrary()).plan
+            let done = plan.flatMap { try? store.workout(uid: WorkoutRecord(plan: $0).id) }
+                .map { $0.statusRaw != WorkoutStatus.planned.rawValue } ?? false
+            if !done {
+                router.pendingPlan = PendingPlan(text: text, autoStart: true)
+                return
+            }
+        }
+        startEmpty()
+    }
+
+    /// Paste a plan or add exercises once it's going.
+    private func startEmpty() {
+        let w = Workout(uid: UUID(), name: "Workout")
+        w.sourceRaw = WorkoutSource.app.rawValue
+        context.insert(w)
+        Session.start(w, context)
+        path.append(w)
     }
 
     private func openRequested() {
         guard let uid = router.openWorkout, let w = try? GymStore(context).workout(uid: uid) else { return }
         router.openWorkout = nil
-        path = [w]
+        path = NavigationPath([w])
     }
 }
 
-/// Where the 3-on/1-off cycle is, and the streak of complete cycles.
+/// The main thing the app is for, on its own at the top of Home (James, 12 Dec): resume a workout under way,
+/// else start the plan on the clipboard, else an empty workout.
+struct StartSection: View {
+    var live: Workout?
+    var start: () -> Void
+
+    var body: some View {
+        Section {
+            Button(action: start) {
+                HStack(spacing: 14) {
+                    Image(systemName: live == nil ? "play.fill" : "arrow.uturn.forward")
+                        .font(.title2.bold())
+                        .frame(width: 52, height: 52)
+                        .background(.white.opacity(0.22), in: .circle)
+                    Text(live == nil ? "Start workout" : "Resume workout").font(.title3.bold())
+                    Spacer(minLength: 0)
+                }
+                .padding(.vertical, 6)
+                .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.glassProminent)
+            .controlSize(.extraLarge)
+            .listRowInsets(EdgeInsets())
+            .listRowBackground(Color.clear)
+        }
+    }
+}
+
+/// Today at a glance (James, 11 Dec): the last four days against 3-on/1-off, whether today is a rest day or an
+/// active day, the streak, and the last eight weeks.
 struct CycleSection: View {
     let log: ActivityLog
 
     var body: some View {
         let status = log.status
         Section {
-            HStack(spacing: 6) {
-                ForEach(0..<3, id: \.self) { i in
-                    Image(systemName: i < status.active ? "circle.fill" : "circle")
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(alignment: .top) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(status.restDue ? "Rest day" : status.today ? "Done for today" : "Active day")
+                            .font(.title2.bold())
+                            .foregroundStyle(status.restDue ? Color.indigo : Color.accentColor)
+                            .contentTransition(.interpolate)
+                        Text(status.restDue ? "Three days on. Recover today." : status.today ? "\(status.lastFour) of the last 4 days active." : "\(status.active) of the last 3 days active.")
+                            .font(.subheadline).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    VStack(alignment: .trailing, spacing: 0) {
+                        HStack(spacing: 4) {
+                            Image(systemName: "flame.fill").foregroundStyle(.orange).symbolEffect(.bounce, value: status.streak)
+                            Text("\(status.streak)").font(.title.bold().monospacedDigit()).contentTransition(.numericText())
+                        }
+                    }
                 }
-                Image(systemName: status.restDue ? "moon.zzz.fill" : "moon.zzz").foregroundStyle(status.restDue ? .indigo : .secondary)
-                Spacer()
-                VStack(alignment: .trailing) {
-                    Text("\(status.streak)").font(.title2.bold().monospacedDigit())
-                    Text(status.streak == 1 ? "cycle in a row" : "cycles in a row").font(.caption).foregroundStyle(.secondary)
-                }
+                lastFourDays(status)
             }
-            .foregroundStyle(.tint)
-            Text("This cycle: " + status.summary.replacingOccurrences(of: " active", with: " active days") + ". Best \(status.longest) in a row.")
-                .font(.subheadline).foregroundStyle(.secondary)
+            .padding(.vertical, 6)
+            WeeksChart(activities: log.all)
             if !log.healthConnected {
                 Button("Count runs, swims and football from Apple Health", systemImage: "heart.text.square") {
                     Task { await log.connectHealth() }
@@ -120,34 +202,126 @@ struct CycleSection: View {
             }
             if let problem = log.healthProblem { Text(problem).font(.caption).foregroundStyle(.orange) }
         } header: {
-            Text("3-on/1-off cycle")
+            Text("Today")
         }
+    }
+
+    /// Four columns: the three days before today, then today.
+    private func lastFourDays(_ status: CycleStatus) -> some View {
+        let cal = Calendar.current
+        let today = cal.startOfDay(for: .now)
+        let days = status.recent + [status.today]
+        return HStack(spacing: 0) {
+            ForEach(0..<4, id: \.self) { i in
+                let date = cal.date(byAdding: .day, value: i - 3, to: today)!
+                VStack(spacing: 6) {
+                    Group {
+                        if i == 3 && status.restDue {
+                            Image(systemName: "moon.zzz.fill").foregroundStyle(.indigo)
+                        } else if days[i] {
+                            Image(systemName: i == 3 ? "checkmark.circle.fill" : "circle.fill").foregroundStyle(.tint)
+                        } else {
+                            Image(systemName: i == 3 ? "circle.dashed" : "circle").foregroundStyle(i == 3 ? AnyShapeStyle(.tint) : AnyShapeStyle(.tertiary))
+                        }
+                    }
+                    .font(.title)
+                    .symbolEffect(.pulse, isActive: i == 3 && !days[3] && !status.restDue)
+                    Text(i == 3 ? "Today" : date.formatted(.dateTime.weekday(.abbreviated)))
+                        .font(.caption.weight(i == 3 ? .semibold : .regular)).foregroundStyle(i == 3 ? .primary : .secondary)
+                }
+                .frame(maxWidth: .infinity)
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(status.summary)
+    }
+}
+
+/// Active days per week for the last eight weeks, each day in its type's colour (gym first), against the
+/// 3-on/1-off pace (about five days a week).
+struct WeeksChart: View {
+    let activities: [Activity]
+
+    private struct Bar: Identifiable { var week: Date; var style: ActivityStyle; var days: Int; var id: String { "\(week)\(style.tag)" } }
+
+    private var bars: [Bar] {
+        let cal = Calendar.current
+        guard let thisWeek = cal.dateInterval(of: .weekOfYear, for: .now)?.start,
+              let first = cal.date(byAdding: .weekOfYear, value: -7, to: thisWeek) else { return [] }
+        // Each active day once, as its main type: gym if there was a gym session, else the longest activity.
+        var days: [Date: Activity] = [:]
+        for a in activities where a.counts && a.date >= first {
+            let day = cal.startOfDay(for: a.date)
+            if let have = days[day], have.kind == .gym || (a.kind != .gym && have.minutes >= a.minutes) { continue }
+            days[day] = a
+        }
+        var counts: [Date: [ActivityStyle: Int]] = [:]
+        for (day, a) in days {
+            guard let week = cal.dateInterval(of: .weekOfYear, for: day)?.start else { continue }
+            counts[week, default: [:]][ActivityStyle(kind: a.kind, name: a.name), default: 0] += 1
+        }
+        return counts.flatMap { week, styles in
+            styles.sorted { ($0.key == .gym ? 0 : 1, $0.key.tag) < ($1.key == .gym ? 0 : 1, $1.key.tag) }
+                .map { Bar(week: week, style: $0.key, days: $0.value) }
+        }
+    }
+
+    /// The types in the chart, gym first, then by name.
+    private var legend: [ActivityStyle] {
+        let styles: [ActivityStyle] = Array(Set(bars.map(\.style)))
+        func key(_ st: ActivityStyle) -> String { st == .gym ? "" : st.tag }
+        return styles.sorted { key($0) < key($1) }
+    }
+
+    var body: some View {
+        let bars = self.bars
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Active days, last 8 weeks").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            Chart {
+                ForEach(bars) { b in
+                    BarMark(x: .value("Week", b.week, unit: .weekOfYear), y: .value("Days", b.days))
+                        .foregroundStyle(b.style.colour)
+                        .cornerRadius(3)
+                }
+                RuleMark(y: .value("Pace", 5.25))
+                    .foregroundStyle(.secondary.opacity(0.6))
+                    .lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 3]))
+            }
+            .chartYScale(domain: 0...7)
+            .chartYAxis { AxisMarks(values: [0, 3, 5, 7]) }
+            .chartXAxis { AxisMarks(values: .stride(by: .weekOfYear, count: 2)) { _ in AxisValueLabel(format: .dateTime.day().month(.abbreviated)) } }
+            .frame(height: 120)
+            HStack(spacing: 10) {
+                ForEach(legend, id: \.self) { st in
+                    HStack(spacing: 3) { Circle().fill(st.colour).frame(width: 7, height: 7); Text(st.tag) }
+                }
+            }
+            .font(.caption2).foregroundStyle(.secondary)
+        }
+        .padding(.vertical, 4)
     }
 }
 
 struct WorkoutRow: View {
     let workout: Workout
+    /// The same session from Apple Health, folded in: its time, distance, heart rate and calories fill the gaps.
+    var health: Activity?
 
     var body: some View {
         // Finished workouts come from the background build; planned and active ones are few and change as you go.
         let info = workout.statusRaw == WorkoutStatus.completed.rawValue ? ActivityLog.shared.rows[workout.persistentModelID] : nil
-        VStack(alignment: .leading, spacing: 2) {
-            Text(info?.title ?? workout.title).lineLimit(2)
-            HStack {
-                if let date = workout.displayDate {
-                    Text(date, format: .dateTime.weekday(.abbreviated).day().month().year())
-                } else if let planned = workout.plannedFor {
-                    Text(planned)
-                }
-                Text("· \(info?.sets ?? workout.completedSets.count) sets")
-                if workout.weatherSymbol != nil || workout.temperatureC != nil {
-                    Text("·")
-                    WeatherIcon(symbol: workout.weatherSymbol)
-                    if let t = workout.temperatureC { Text("\(Int(t.rounded()))°") }
-                }
-            }
-            .font(.caption).foregroundStyle(.secondary)
-        }
+        let kind = info?.kind ?? .gym
+        let name = info?.title ?? workout.title
+        let km = health?.km ?? 0
+        let minutes = info?.minutes ?? health?.minutes
+        let calories = workout.activeCalories ?? health?.calories
+        // A run or walk reads by its distance, as in Health; a gym session by its name.
+        let title = kind != .gym && km > 0 ? String(format: "%.1f km", km) : name
+        ActivityRowLayout(style: ActivityStyle(kind: kind, name: name), title: title, date: workout.displayDate,
+                          plannedFor: workout.plannedFor, detail: minutes.map { "\(Int($0.rounded())) min" } ?? "",
+                          effort: workout.sessionRPE ?? health?.effort,
+                          avgHR: workout.avgHeartRate ?? info?.avgHR ?? health?.avgHR, calories: calories,
+                          temperatureC: workout.temperatureC ?? health?.temperatureC, weatherSymbol: workout.weatherSymbol, pr: info?.pr ?? false)
     }
 }
 

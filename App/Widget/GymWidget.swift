@@ -70,7 +70,7 @@ struct CycleWidgetView: View {
             }
         case .accessoryRectangular:
             VStack(alignment: .leading, spacing: 2) {
-                HStack { dots; Text("Streak \(s.streak)").font(.headline) }
+                HStack { dots; Text("\(s.streak)-day streak").font(.headline) }
                 if let live = s.liveName { Text(live).lineLimit(1) } else { Text(s.summary).lineLimit(2) }
             }
         case .systemMedium:
@@ -107,19 +107,14 @@ struct CycleWidgetView: View {
         }
     }
 
-    private var dots: some View {
-        HStack(spacing: 2) {
-            ForEach(0..<3, id: \.self) { i in Image(systemName: i < s.active ? "circle.fill" : "circle") }
-            Image(systemName: s.restDue ? "moon.zzz.fill" : "moon.zzz")
-        }
-    }
+    private var dots: some View { CycleDots(s) }
 
     private var cycle: some View {
         VStack(alignment: .leading, spacing: 4) {
             dots.font(.caption).foregroundStyle(.tint)
             HStack(alignment: .firstTextBaseline, spacing: 4) {
                 Text("\(s.streak)").font(.title.bold().monospacedDigit())
-                Text(s.streak == 1 ? "cycle" : "cycles").font(.caption).foregroundStyle(.secondary)
+                Text("day streak").font(.caption).foregroundStyle(.secondary)
             }
         }
     }
