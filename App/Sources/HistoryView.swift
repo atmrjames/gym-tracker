@@ -23,12 +23,14 @@ struct HistorySections: View {
             Text("History")
         }
         let total = activity.rows.count
+        // A month that hasn't started yet has nothing to list, so no header or filter either (James, 12 Dec).
+        let futureMonth = selectedDay == nil && month > Calendar.current.startOfDay(for: .now)
         Section {
             // Today or a later day: what's planned for it (James, 12 Dec).
             if let day = selectedDay, day >= Calendar.current.startOfDay(for: .now) {
                 DayPlanRow(day: day)
             }
-            if !(selectedDay.map { $0 > Calendar.current.startOfDay(for: .now) } ?? false) {
+            if !futureMonth && !(selectedDay.map { $0 > Calendar.current.startOfDay(for: .now) } ?? false) {
                 WorkoutListRows(range: range, health: activity.health, kind: kind, deleting: $deleting)
             }
             if selectedDay == nil && showingThisMonth && !reachedStart {
@@ -44,7 +46,7 @@ struct HistorySections: View {
                     }
             }
         } header: {
-            HStack {
+            if !futureMonth { HStack {
                 Text(selectedDay.map { $0.formatted(Date.FormatStyle.dateTime.weekday(.wide).day().month().withYear(unlessThisYear: $0)) }
                      ?? (showingThisMonth ? "Recent" : month.formatted(.dateTime.month(.wide).year())))
                 Spacer()
@@ -63,7 +65,7 @@ struct HistorySections: View {
                         .font(.subheadline.weight(.semibold)).foregroundStyle(style?.colour ?? .accentColor)
                         .textCase(nil)
                 }
-            }
+            } }
         } footer: {
             VStack(alignment: .leading, spacing: 6) {
                 if selectedDay != nil || !showingThisMonth {
