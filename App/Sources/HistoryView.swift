@@ -292,7 +292,8 @@ struct ActivityRowLayout: View {
                     let zone = HeartZones.mine.zone(for: hr)
                     HStack(spacing: 4) {
                         Text("Z\(zone)").font(.caption2.weight(.heavy))
-                            .foregroundStyle(.white)
+                            // Dark text on the light cyan and lime of zones 2 and 3, white on the rest.
+                            .foregroundStyle(zone == 2 || zone == 3 ? Color.black.opacity(0.75) : .white)
                             .padding(.horizontal, 4).padding(.vertical, 1)
                             .background(HeartZones.colour(zone), in: .rect(cornerRadius: 4))
                         HStack(spacing: 2) {

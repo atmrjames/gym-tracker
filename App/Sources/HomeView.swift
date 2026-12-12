@@ -56,7 +56,7 @@ struct HomeView: View {
                     HStack(spacing: 10) {
                         // The dumbbell symbol rather than the app icon (James, 12 Dec).
                         // The app icon's barbell, in the icon's gradient (James, 12 Dec: one logo everywhere).
-                        BarbellLogo(height: 22).foregroundStyle(GymBrand.background)
+                        HeaderLogo()
                         Text("Gym").font(.title.bold())
                     }
                     .fixedSize()
@@ -351,5 +351,15 @@ struct WorkoutPage: View {
 
     var body: some View {
         if live { WorkoutSessionView(workout: workout) } else { WorkoutDetailView(workout: workout, startEditing: startEditing) }
+    }
+}
+
+/// The icon's barbell by the Gym title: the icon's gradient in light mode, the brighter teal accent in dark mode,
+/// where the gradient's navy end disappears into black.
+struct HeaderLogo: View {
+    @Environment(\.colorScheme) private var scheme
+    var body: some View {
+        if scheme == .dark { BarbellLogo(height: 22).foregroundStyle(Color.accentColor) }
+        else { BarbellLogo(height: 22).foregroundStyle(GymBrand.background) }
     }
 }
