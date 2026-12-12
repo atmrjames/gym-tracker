@@ -18,6 +18,8 @@ final class ActivityLog {
     }
 
     var all: [Activity] { gym + health }
+    /// The earliest workout or Health activity, where the recent list stops loading.
+    var firstDate: Date? { [gym.map(\.date).min(), health.map(\.date).min()].compactMap { $0 }.min() }
     /// Worked out once per change, not on every redraw of Home and History.
     private(set) var status = CycleStatus.compute([])
     private(set) var marks: [Date: ActivityCalendar.Mark] = [:]
@@ -149,6 +151,7 @@ final class ActivityLog {
             healthProblem = nil
             // Then each one's effort (as Fitness shows it) and weather, which take a query each.
             var enriched: [Activity] = []
+            var hrCache = UserDefaults.standard.dictionary(forKey: "health.hrCache") as? [String: [Double]] ?? [:]
             for w in list {
                 var a = Activity(health: w)
                 if let e = await HealthWorkout.effort(for: w) { a.effort = e.score; a.effortEstimated = e.estimated }
@@ -157,9 +160,25 @@ final class ActivityLog {
                     a.humidity = weather.humidity
                     a.weatherCondition = weather.condition
                 }
+                if a.avgHR == nil, w.duration < 8 * 3600 {
+                    // No average on the workout itself (golf, some walks): the Watch's readings over it, worked
+                    // out once and kept.
+                    let key = w.uuid.uuidString
+                    if let cached = hrCache[key] {
+                        if cached.count == 2 { a.avgHR = cached[0]; a.maxHR = cached[1] }
+                    } else {
+                        let readings = await HealthWorkout.heartRates(from: w.startDate, to: w.endDate)
+                        if !readings.isEmpty {
+                            a.avgHR = (readings.map(\.bpm).reduce(0, +) / Double(readings.count)).rounded()
+                            a.maxHR = readings.map(\.bpm).max()
+                        }
+                        hrCache[key] = a.avgHR.map { [$0, a.maxHR ?? $0] } ?? []
+                    }
+                }
                 enriched.append(a)
             }
             health = enriched
+            UserDefaults.standard.set(hrCache, forKey: "health.hrCache")
         } catch {
             healthProblem = "Couldn't read Apple Health: \(error.localizedDescription)"
         }

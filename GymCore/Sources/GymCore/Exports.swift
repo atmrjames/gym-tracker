@@ -193,11 +193,13 @@ public enum ContextPack {
         public var contextLog: (name: String, modified: Date?)?
         /// Workouts from Apple Health other than the app's own; nil when Health isn't connected.
         public var cardio: [Activity]?
+        /// Days James has planned on the calendar, by day key ("2026-12-14").
+        public var planned: [String: DayPlan]
 
         public init(exportedAt: Date, equipment: [Equipment], library: ExerciseLibrary, workouts: [WorkoutRecord],
-                    contextLog: (name: String, modified: Date?)? = nil, cardio: [Activity]? = nil) {
+                    contextLog: (name: String, modified: Date?)? = nil, cardio: [Activity]? = nil, planned: [String: DayPlan] = [:]) {
             self.exportedAt = exportedAt; self.equipment = equipment; self.library = library; self.workouts = workouts
-            self.contextLog = contextLog; self.cardio = cardio
+            self.contextLog = contextLog; self.cardio = cardio; self.planned = planned
         }
     }
 
@@ -291,6 +293,18 @@ public enum ContextPack {
                 + "Active = a gym workout, any run, swim or football, a walk over 10 km, or other exercise from 20 minutes.", "",
                 "- Now: \(cycle.summary).",
                 "- Streak: \(cycle.streak) \(cycle.streak == 1 ? "day" : "days") in a row meeting it (longest \(cycle.longest))."]
+        let upcoming = (0..<14).compactMap { i -> String? in
+            let d = c.date(byAdding: .day, value: i, to: c.startOfDay(for: now))!
+            return input.planned[DayPlan.key(d, calendar: c)].map { "- \(HistoryCSV.day(d)): \($0.label)" }
+        }
+        if !upcoming.isEmpty {
+            out += ["", "## Planned days", "", "What James has planned on the app's calendar for the next two weeks. Plan workouts to fit.", ""]
+            out += upcoming
+            var done: [Date: Bool] = [:]
+            for a in activities where a.counts { done[c.startOfDay(for: a.date)] = true }
+            out += DayPlan.warnings(plans: input.planned, done: done, from: now, calendar: c).map { "- Note: " + $0 }
+        }
+
         out += ["", "## Muscle recovery", "",
                 "Estimated from the last 7 days of working sets (primary muscles count 1, secondary 0.5; easy sets and cardio "
                 + "machines less), fading over about 2 days for large muscles and 1.5 for small ones. Least recovered first.", ""]

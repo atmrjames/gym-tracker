@@ -72,7 +72,7 @@ struct LibraryView: View {
                         }
                         let muscles = Fmt.muscles(e.primaryMuscles)
                         Text([muscles == e.muscleGroup.label ? "" : e.muscleGroup.label, muscles,
-                              usage[e.persistentModelID]?.last.map { "last " + $0.formatted(.dateTime.day().month().year()) } ?? ""]
+                              usage[e.persistentModelID]?.last.map { "last " + $0.formatted(Date.FormatStyle.dateTime.day().month().withYear(unlessThisYear: $0)) } ?? ""]
                                 .filter { !$0.isEmpty }.joined(separator: " · "))
                             .font(.caption).foregroundStyle(.secondary)
                     }

@@ -45,6 +45,8 @@ struct HomeView: View {
                 }
                 HistorySections()
             }
+            // Start floats at the bottom of Home, over the list (James, 12 Dec).
+            .safeAreaBar(edge: .bottom) { StartBar(live: inProgress.first, start: startTapped) }
             // The app's icon by the title, Settings beside the + menu (James, 12 Dec).
             .navigationTitle("")
             .navigationBarTitleDisplayMode(.inline)
@@ -53,8 +55,9 @@ struct HomeView: View {
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     HStack(spacing: 10) {
-                        Image("AppIconImage").resizable().frame(width: 34, height: 34)
-                            .clipShape(.rect(cornerRadius: 8))
+                        // The dumbbell symbol rather than the app icon (James, 12 Dec).
+                        // The app icon's barbell, in the icon's gradient (James, 12 Dec: one logo everywhere).
+                        HeaderLogo()
                         Text("Gym").font(.title.bold())
                     }
                     .fixedSize()
@@ -141,29 +144,23 @@ struct HomeView: View {
 
 /// The main thing the app is for, on its own at the top of Home (James, 12 Dec): resume a workout under way,
 /// else start the plan on the clipboard, else an empty workout.
-struct StartSection: View {
+/// The floating Start (or Resume) button at the bottom of Home.
+struct StartBar: View {
     var live: Workout?
     var start: () -> Void
 
     var body: some View {
-        Section {
-            Button(action: start) {
-                HStack(spacing: 14) {
-                    Image(systemName: live == nil ? "play.fill" : "arrow.uturn.forward")
-                        .font(.title2.bold())
-                        .frame(width: 52, height: 52)
-                        .background(.white.opacity(0.22), in: .circle)
-                    Text(live == nil ? "Start workout" : "Resume workout").font(.title3.bold())
-                    Spacer(minLength: 0)
-                }
-                .padding(.vertical, 6)
+        Button(action: start) {
+            Label(live == nil ? "Start workout" : "Resume workout", systemImage: live == nil ? "play.fill" : "arrow.uturn.forward")
+                .font(.headline)
                 .frame(maxWidth: .infinity)
-            }
-            .buttonStyle(.glassProminent)
-            .controlSize(.extraLarge)
-            .listRowInsets(EdgeInsets())
-            .listRowBackground(Color.clear)
         }
+        .buttonStyle(.glassProminent)
+        .controlSize(.extraLarge)
+        .buttonBorderShape(.capsule)
+        .padding(.horizontal, 20)
+        .padding(.bottom, 4)
+        .sensoryFeedback(.impact, trigger: live == nil)
     }
 }
 
@@ -178,11 +175,12 @@ struct CycleSection: View {
             VStack(alignment: .leading, spacing: 14) {
                 HStack(alignment: .top) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(status.restDue ? "Rest day" : status.today ? "Done for today" : "Active day")
+                        let resting = status.restDue || (!status.today && PlanStore.shared.plan(for: .now) == .rest)
+                        Text(resting ? "Rest day" : status.today ? "Done for today" : "Active day")
                             .font(.title2.bold())
-                            .foregroundStyle(status.restDue ? Color.indigo : Color.accentColor)
+                            .foregroundStyle(resting ? Color.indigo : Color.accentColor)
                             .contentTransition(.interpolate)
-                        Text(status.restDue ? "Three days on. Recover today." : status.today ? "\(status.lastFour) of the last 4 days active." : "\(status.active) of the last 3 days active.")
+                        Text(status.restDue ? "Three days on. Recover today." : resting ? "Resting today." : status.today ? "\(status.lastFour) of the last 4 days active." : "\(status.active) of the last 3 days active.")
                             .font(.subheadline).foregroundStyle(.secondary)
                     }
                     Spacer()
@@ -209,27 +207,52 @@ struct CycleSection: View {
     }
 
     /// Four columns: the three days before today, then today.
+    /// The last four days as tiles with each day's activity (James, 12 Dec: like the widget), a rest tile for a
+    /// day off, and today dashed until it's done (or the rest day after three on).
     private func lastFourDays(_ status: CycleStatus) -> some View {
         let cal = Calendar.current
         let today = cal.startOfDay(for: .now)
-        let days = status.recent + [status.today]
-        return HStack(spacing: 0) {
+        return HStack(spacing: 8) {
             ForEach(0..<4, id: \.self) { i in
                 let date = cal.date(byAdding: .day, value: i - 3, to: today)!
+                let style: ActivityStyle? = switch log.marks[date] {
+                case .gym: .gym
+                case .other: log.dayStyles[date] ?? .other
+                default: nil
+                }
+                let isToday = i == 3
                 VStack(spacing: 6) {
                     Group {
-                        if i == 3 && status.restDue {
+                        if let style {
+                            Image(systemName: style.symbol).foregroundStyle(style.colour)
+                                .frame(maxWidth: .infinity, minHeight: 52)
+                                .background(style.colour.opacity(0.16), in: .rect(cornerRadius: 12))
+                        } else if isToday, PlanStore.shared.plan(for: date) == .rest {
+                            // Rest planned for today is confirmed straight away: nothing to do for it.
                             Image(systemName: "moon.zzz.fill").foregroundStyle(.indigo)
-                        } else if days[i] {
-                            Image(systemName: i == 3 ? "checkmark.circle.fill" : "circle.fill").foregroundStyle(.tint)
+                                .frame(maxWidth: .infinity, minHeight: 52)
+                                .background(Color.indigo.opacity(0.16), in: .rect(cornerRadius: 12))
+                        } else if isToday, let plan = PlanStore.shared.plan(for: date) {
+                            // Anything else stays planned (dashed) until it's been done.
+                            // Today's plan from the calendar, dashed until it's done.
+                            Image(systemName: plan.style.symbol).foregroundStyle(plan.style.colour)
+                                .frame(maxWidth: .infinity, minHeight: 52)
+                                .background(plan.style.colour.opacity(0.08), in: .rect(cornerRadius: 12))
+                                .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(plan.style.colour, style: StrokeStyle(lineWidth: 1.5, dash: [4, 3])))
+                        } else if isToday && !status.restDue {
+                            Image(systemName: "plus").foregroundStyle(.tint)
+                                .symbolEffect(.pulse)
+                                .frame(maxWidth: .infinity, minHeight: 52)
+                                .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.tint, style: StrokeStyle(lineWidth: 1.5, dash: [4, 3])))
                         } else {
-                            Image(systemName: i == 3 ? "circle.dashed" : "circle").foregroundStyle(i == 3 ? AnyShapeStyle(.tint) : AnyShapeStyle(.tertiary))
+                            Image(systemName: "moon.zzz.fill").foregroundStyle(isToday ? AnyShapeStyle(.indigo) : AnyShapeStyle(.tertiary))
+                                .frame(maxWidth: .infinity, minHeight: 52)
+                                .background(isToday ? AnyShapeStyle(Color.indigo.opacity(0.16)) : AnyShapeStyle(.quaternary.opacity(0.5)), in: .rect(cornerRadius: 12))
                         }
                     }
-                    .font(.title)
-                    .symbolEffect(.pulse, isActive: i == 3 && !days[3] && !status.restDue)
-                    Text(i == 3 ? "Today" : date.formatted(.dateTime.weekday(.abbreviated)))
-                        .font(.caption.weight(i == 3 ? .semibold : .regular)).foregroundStyle(i == 3 ? .primary : .secondary)
+                    .font(.title2)
+                    Text(isToday ? "Today" : date.formatted(.dateTime.weekday(.abbreviated)))
+                        .font(.caption.weight(isToday ? .semibold : .regular)).foregroundStyle(isToday ? .primary : .secondary)
                 }
                 .frame(maxWidth: .infinity)
             }
@@ -342,5 +365,15 @@ struct WorkoutPage: View {
 
     var body: some View {
         if live { WorkoutSessionView(workout: workout) } else { WorkoutDetailView(workout: workout, startEditing: startEditing) }
+    }
+}
+
+/// The icon's barbell by the Gym title: the icon's gradient in light mode, the brighter teal accent in dark mode,
+/// where the gradient's navy end disappears into black.
+struct HeaderLogo: View {
+    @Environment(\.colorScheme) private var scheme
+    var body: some View {
+        if scheme == .dark { BarbellLogo(height: 22).foregroundStyle(Color.accentColor) }
+        else { BarbellLogo(height: 22).foregroundStyle(GymBrand.background) }
     }
 }

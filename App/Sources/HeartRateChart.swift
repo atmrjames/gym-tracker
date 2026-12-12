@@ -32,6 +32,15 @@ struct HeartRateChart: View {
         .task(id: (workout?.startedAt ?? start).map { $0.timeIntervalSince1970 } ?? 0) { await load() }
     }
 
+    /// Minutes between time labels: about five across, whatever the length (James, 12 Dec: a round of golf's
+    /// labels overlapped at every 10 minutes).
+    private var axisStep: Int {
+        let span: Double
+        if let first = points?.first?.date, let last = points?.last?.date { span = last.timeIntervalSince(first) / 60 }
+        else if let start, let end { span = end.timeIntervalSince(start) / 60 } else { span = 60 }
+        return [5, 10, 15, 30, 60, 90, 120].first { span / Double($0) <= 5 } ?? 180
+    }
+
     init(workout: Workout) { self.workout = workout; start = workout.startedAt; end = workout.endedAt }
     init(start: Date, end: Date) { self.start = start; self.end = end }
 
@@ -150,7 +159,7 @@ struct HeartRateChart: View {
             }
             .chartYScale(domain: lo...hi)
             .chartXSelection(value: $selected)
-            .chartXAxis { AxisMarks(values: .stride(by: .minute, count: 10)) { _ in AxisGridLine(); AxisValueLabel(format: .dateTime.hour().minute()) } }
+            .chartXAxis { AxisMarks(values: .stride(by: .minute, count: axisStep)) { _ in AxisGridLine(); AxisValueLabel(format: .dateTime.hour().minute()) } }
             .frame(height: 180)
             .sensoryFeedback(.selection, trigger: span?.id)
 

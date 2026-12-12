@@ -13,26 +13,41 @@ struct HistorySections: View {
     @State private var recentDays = 14
     @State private var kind: Activity.Kind?
     @State private var exporter = Exporter.shared
+    @State private var plans = PlanStore.shared
 
     var body: some View {
         Section {
             MonthCalendar(month: $month, selected: $selectedDay, marks: activity.marks, light: activity.lightDays, styles: activity.dayStyles,
-                          lightStyles: activity.lightStyles)
+                          lightStyles: activity.lightStyles, planned: plans.plans)
         } header: {
             Text("History")
         }
         let total = activity.rows.count
+        // A month that hasn't started yet has nothing to list, so no header or filter either (James, 12 Dec).
+        let futureMonth = selectedDay == nil && month > Calendar.current.startOfDay(for: .now)
         Section {
-            WorkoutListRows(range: range, health: activity.health, kind: kind, deleting: $deleting)
-            if selectedDay == nil && showingThisMonth {
-                // The last two weeks; more a fortnight at a time (James, 11 Dec).
-                Button { withAnimation { recentDays += 14 } } label: {
-                    Label("Show more", systemImage: "chevron.down").frame(maxWidth: .infinity)
-                }
+            // Today or a later day: what's planned for it (James, 12 Dec).
+            if let day = selectedDay, day >= Calendar.current.startOfDay(for: .now) {
+                DayPlanRow(day: day)
+            }
+            if !futureMonth && !(selectedDay.map { $0 > Calendar.current.startOfDay(for: .now) } ?? false) {
+                WorkoutListRows(range: range, health: activity.health, kind: kind, deleting: $deleting)
+            }
+            if selectedDay == nil && showingThisMonth && !reachedStart {
+                // More loads as the end of the list comes into view (James, 12 Dec: no Show more button). The task
+                // runs again each time the window grows, so while this row is still on screen (a filter that
+                // leaves few rows) it keeps going until the screen is full or history runs out.
+                HStack { Spacer(); ProgressView(); Spacer() }
+                    .listRowSeparator(.hidden)
+                    .task(id: "\(recentDays)|\(kind?.rawValue ?? "")") {
+                        try? await Task.sleep(for: .milliseconds(120))
+                        guard !Task.isCancelled, !reachedStart else { return }
+                        recentDays += kind == nil ? 14 : max(28, recentDays / 2)
+                    }
             }
         } header: {
-            HStack {
-                Text(selectedDay.map { $0.formatted(.dateTime.weekday(.wide).day().month()) }
+            if !futureMonth { HStack {
+                Text(selectedDay.map { $0.formatted(Date.FormatStyle.dateTime.weekday(.wide).day().month().withYear(unlessThisYear: $0)) }
                      ?? (showingThisMonth ? "Recent" : month.formatted(.dateTime.month(.wide).year())))
                 Spacer()
                 // Filter by type (James, 11 Dec).
@@ -50,7 +65,7 @@ struct HistorySections: View {
                         .font(.subheadline.weight(.semibold)).foregroundStyle(style?.colour ?? .accentColor)
                         .textCase(nil)
                 }
-            }
+            } }
         } footer: {
             VStack(alignment: .leading, spacing: 6) {
                 if selectedDay != nil || !showingThisMonth {
@@ -65,6 +80,13 @@ struct HistorySections: View {
             }
         }
         .task { await activity.refresh(context.container) }
+        .onChange(of: kind) { recentDays = 14 }
+    }
+
+    /// The window already goes back past the first workout, so there's nothing more to load.
+    private var reachedStart: Bool {
+        guard let first = activity.firstDate else { return true }
+        return range.start <= first
     }
 
     static var thisMonth: Date { Calendar.current.dateInterval(of: .month, for: .now)!.start }
@@ -175,9 +197,8 @@ private struct WorkoutListRows: View {
 
     var body: some View {
         let items = self.items
-        if items.isEmpty {
-            Text(ActivityLog.shared.rows.isEmpty ? "Import your FitBod history in Settings." : "Nothing in these days.")
-                .foregroundStyle(.secondary)
+        if items.isEmpty && ActivityLog.shared.rows.isEmpty {
+            Text("Import your FitBod history in Settings.").foregroundStyle(.secondary)
         }
         ForEach(items) { item in
             switch item {
@@ -196,6 +217,165 @@ private struct WorkoutListRows: View {
                 NavigationLink(value: a) { HealthActivityRow(activity: a) }
             }
         }
+    }
+}
+
+/// A run, walk or swim from Apple Health.
+struct HealthActivityRow: View {
+    let activity: Activity
+    var body: some View {
+        ActivityRowLayout(style: ActivityStyle(kind: activity.kind, name: activity.name), title: activity.title, date: activity.date,
+                          detail: activity.metrics, effort: activity.effort, effortEstimated: activity.effortEstimated,
+                          avgHR: activity.avgHR, calories: activity.calories, temperatureC: activity.temperatureC, weatherSymbol: nil)
+    }
+}
+
+extension Activity {
+    /// "9.9 km" for a run, walk or swim, else the activity's name.
+    var title: String { km > 0 ? String(format: "%.1f km", km) : name }
+
+    /// "65 min · light"
+    var metrics: String {
+        ([minutes > 0 ? "\(Int(minutes.rounded())) min" : nil, counts ? nil : "light"].compactMap { $0 }).joined(separator: " · ")
+    }
+}
+
+/// One row of the recent list: type badge and tag, title, then date, time, calories and weather; effort and
+/// average heart rate on the right, in a fixed-width column so rows line up.
+struct ActivityRowLayout: View {
+    let style: ActivityStyle
+    let title: String
+    let date: Date?
+    var plannedFor: String? = nil
+    var detail: String = ""
+    let effort: Double?
+    var effortEstimated = false
+    let avgHR: Double?
+    var calories: Double? = nil
+    let temperatureC: Double?
+    let weatherSymbol: String?
+    var pr = false
+
+    var body: some View {
+        HStack(spacing: 10) {
+            ActivityBadge(style: style)
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(style.tag.uppercased()).font(.caption2.weight(.heavy)).foregroundStyle(style.colour).fixedSize()
+                    Text(title).font(.body.weight(.semibold)).lineLimit(1)
+                    if pr {
+                        Image(systemName: "trophy.fill").font(.caption).foregroundStyle(.yellow)
+                            .accessibilityLabel("Personal record")
+                    }
+                }
+                HStack(spacing: 6) {
+                    if let date {
+                        Text(date, format: Date.FormatStyle.dateTime.weekday(.abbreviated).day().month().withYear(unlessThisYear: date))
+                    } else if let plannedFor {
+                        Text(plannedFor)
+                    }
+                    if !detail.isEmpty { Text("· " + detail) }
+                    if let t = temperatureC {
+                        HStack(spacing: 2) {
+                            if let weatherSymbol { WeatherIcon(symbol: weatherSymbol) }
+                            Text("\(Int(t.rounded()))°")
+                        }
+                        .fixedSize()
+                    }
+                }
+                .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            }
+            Spacer(minLength: 0)
+            VStack(alignment: .trailing, spacing: 4) {
+                if let e = effort {
+                    let n = Int(e.rounded())
+                    Text("\(n)").font(.subheadline.weight(.bold).monospacedDigit())
+                        .foregroundStyle(EffortScale.colour(n))
+                        .frame(minWidth: 26, minHeight: 22)
+                        .background(EffortScale.colour(n).opacity(effortEstimated ? 0.1 : 0.2), in: .rect(cornerRadius: 6))
+                        .accessibilityLabel("Effort \(n), \(EffortScale.label(n))")
+                }
+                if let hr = avgHR {
+                    // The average, then its zone in the zone colour (James, 12 Dec).
+                    let zone = HeartZones.mine.zone(for: hr)
+                    HStack(spacing: 4) {
+                        HStack(spacing: 2) {
+                            Image(systemName: "heart.fill").font(.caption2)
+                            Text("\(Int(hr.rounded()))").font(.caption.monospacedDigit())
+                        }
+                        .foregroundStyle(.red)
+                        Text("Z\(zone)").font(.caption2.weight(.heavy))
+                            // Dark text on the light cyan and lime of zones 2 and 3, white on the rest.
+                            .foregroundStyle(zone == 2 || zone == 3 ? Color.black.opacity(0.75) : .white)
+                            .padding(.horizontal, 4).padding(.vertical, 1)
+                            .background(HeartZones.colour(zone), in: .rect(cornerRadius: 4))
+                    }
+                    .fixedSize()
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("Average heart rate \(Int(hr.rounded())), zone \(zone)")
+                }
+                if let kcal = calories {
+                    HStack(spacing: 2) {
+                        Image(systemName: "flame.fill").font(.caption2)
+                        Text("\(Int(kcal.rounded()))").font(.caption.monospacedDigit())
+                    }
+                    .foregroundStyle(.orange)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("\(Int(kcal.rounded())) active calories")
+                }
+            }
+            // As wide as its contents, right-aligned, so the title runs up to it (James, 12 Dec).
+            .fixedSize()
+            .layoutPriority(1)
+        }
+        .padding(.vertical, 2)
+    }
+}
+
+/// A Health workout's page: its numbers and heart rate.
+struct HealthActivityView: View {
+    let activity: Activity
+
+    var body: some View {
+        let style = ActivityStyle(kind: activity.kind, name: activity.name)
+        List {
+            Section {
+                HStack(spacing: 14) {
+                    ActivityBadge(style: style, size: 56)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(style.tag.uppercased()).font(.caption.weight(.heavy)).foregroundStyle(style.colour)
+                        Text(activity.name).font(.title3.bold())
+                        Text(activity.date.formatted(date: .abbreviated, time: .shortened)).font(.subheadline).foregroundStyle(.secondary)
+                    }
+                }
+                .padding(.vertical, 4)
+            }
+            Section {
+                stat("Duration", "clock", Fmt.minutes(activity.minutes * 60))
+                if activity.km > 0 {
+                    stat("Distance", "point.topleft.down.to.point.bottomright.curvepath", String(format: "%.2f km", activity.km))
+                    if activity.kind == .run || activity.kind == .walk {
+                        let pace = activity.minutes / activity.km
+                        stat("Pace", "speedometer", String(format: "%d:%02d /km", Int(pace), Int((pace - pace.rounded(.down)) * 60)))
+                    }
+                }
+                if let c = activity.calories { stat("Active calories", "flame.fill", "\(Int(c.rounded())) kcal") }
+                if let e = activity.effort {
+                    let n = Int(e.rounded())
+                    stat("Effort", "gauge.with.dots.needle.67percent", "\(n) · \(EffortScale.label(n))" + (activity.effortEstimated ? " (estimated)" : ""))
+                }
+                if let t = activity.temperatureC {
+                    stat("Weather", "thermometer.medium", WorkoutSummary.weatherText(temperatureC: t, humidity: activity.humidity, condition: activity.weatherCondition))
+                }
+            }
+            Section("Heart rate") { HeartRateChart(start: activity.date, end: activity.end) }
+        }
+        .navigationTitle(activity.date.formatted(.dateTime.day().month().year()))
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func stat(_ title: String, _ icon: String, _ value: String) -> some View {
+        LabeledContent { Text(value) } label: { Label(title, systemImage: icon) }
     }
 }
 
@@ -360,7 +540,11 @@ struct MonthCalendar: View {
     var styles: [Date: ActivityStyle] = [:]
     /// A light workout's type: its ring in that colour (James, 12 Dec: a walk's ring is yellow, golf's mint).
     var lightStyles: [Date: ActivityStyle] = [:]
+    /// Planned days by day key: a dashed ring in the plan's colour on today and later days.
+    var planned: [String: DayPlan] = [:]
     private let cal = Calendar.current
+    /// The month the pager shows: follows swipes, and is moved by the chevrons.
+    @State private var visible: Date?
 
     var body: some View {
         VStack(spacing: 8) {
@@ -372,23 +556,32 @@ struct MonthCalendar: View {
                 Button { shift(1) } label: { Image(systemName: "chevron.right") }
             }
             .buttonStyle(.borderless)
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 7), spacing: 6) {
-                ForEach(weekdays.indices, id: \.self) { i in
-                    Text(weekdays[i]).font(.caption2).foregroundStyle(.secondary)
+            // The system's paging scroll view (James, 12 Dec: the hand-made drag sometimes grabbed a day instead
+            // of swiping). It tells a tap on a day from a swipe, and slides the next month in with the finger.
+            // Every month takes six rows, so the card doesn't change height under the list.
+            ScrollView(.horizontal) {
+                LazyHStack(alignment: .top, spacing: 0) {
+                    ForEach(months, id: \.self) { m in
+                        grid(m).containerRelativeFrame(.horizontal)
+                    }
                 }
-                ForEach(cells.indices, id: \.self) { i in
-                    if let day = cells[i] { dayCell(day) } else { Color.clear.frame(height: 32) }
-                }
+                .scrollTargetLayout()
+            }
+            .scrollTargetBehavior(.paging)
+            .scrollPosition(id: $visible)
+            .scrollIndicators(.hidden)
+            .onAppear { visible = month }
+            .onChange(of: visible) { _, v in
+                guard let v, v != month else { return }
+                month = v
+                selected = nil
+            }
+            .onChange(of: month) { _, m in
+                if visible != m { withAnimation(.smooth(duration: 0.3)) { visible = m } }
             }
             legendRow
         }
         .padding(.vertical, 4)
-        .contentShape(.rect)
-        // Swipe sideways for the next or previous month (James, 12 Dec).
-        .gesture(DragGesture(minimumDistance: 24).onEnded { g in
-            guard abs(g.translation.width) > abs(g.translation.height) * 1.5, abs(g.translation.width) > 50 else { return }
-            withAnimation(.snappy) { shift(g.translation.width < 0 ? 1 : -1) }
-        })
         .sensoryFeedback(.selection, trigger: month)
     }
 
@@ -397,21 +590,26 @@ struct MonthCalendar: View {
         let days = cells.compactMap { $0 }
         let active = Array(Set(days.compactMap { marks[$0] == .other ? styles[$0] ?? .other : nil })).sorted { $0.tag < $1.tag }
         let lights = Array(Set(days.compactMap { light.contains($0) ? lightStyles[$0] : nil })).sorted { $0.tag < $1.tag }
+        let gym = days.contains { marks[$0] == .gym }
+        // Nothing marked this month: the legend hides (James, 12 Dec), keeping its space so the card doesn't
+        // change height as months slide past.
         return ViewThatFits {
-            HStack(spacing: 10) { legendItems(active: active, lights: lights) }
+            HStack(spacing: 10) { legendItems(gym: gym, active: active, lights: lights) }
             VStack(spacing: 4) {
-                HStack(spacing: 10) { legend(Circle().fill(ActivityStyle.gym.colour), "Gym"); ForEach(active, id: \.self) { legend(Circle().fill($0.colour), $0.tag) } }
-                HStack(spacing: 10) { ForEach(lights, id: \.self) { legend(Circle().stroke($0.colour, lineWidth: 1.5), $0.tag + " (light)") } }
+                HStack(spacing: 10) { if gym { legend(Circle().fill(ActivityStyle.gym.colour), "Gym") }; ForEach(active, id: \.self) { legend(Circle().fill($0.colour), $0.tag) } }
+                HStack(spacing: 10) { ForEach(lights, id: \.self) { legend(Circle().stroke($0.colour, lineWidth: 1.5), $0.tag) } }
             }
         }
         .font(.caption2).foregroundStyle(.secondary)
+        .frame(minHeight: 14)
+        .opacity(gym || !active.isEmpty || !lights.isEmpty ? 1 : 0)
     }
 
     @ViewBuilder
-    private func legendItems(active: [ActivityStyle], lights: [ActivityStyle]) -> some View {
-        legend(Circle().fill(ActivityStyle.gym.colour), "Gym")
+    private func legendItems(gym: Bool, active: [ActivityStyle], lights: [ActivityStyle]) -> some View {
+        if gym { legend(Circle().fill(ActivityStyle.gym.colour), "Gym") }
         ForEach(active, id: \.self) { legend(Circle().fill($0.colour), $0.tag) }
-        ForEach(lights, id: \.self) { legend(Circle().stroke($0.colour, lineWidth: 1.5), $0.tag + " (light)") }
+        ForEach(lights, id: \.self) { legend(Circle().stroke($0.colour, lineWidth: 1.5), $0.tag) }
     }
 
     private func dayCell(_ day: Date) -> some View {
@@ -421,7 +619,7 @@ struct MonthCalendar: View {
             selected = isSelected ? nil : day
         } label: {
             Text("\(cal.component(.day, from: day))")
-                .font(.callout.monospacedDigit())
+                .font(cal.isDateInToday(day) ? .callout.monospacedDigit().weight(.heavy) : .callout.monospacedDigit())
                 .frame(maxWidth: .infinity, minHeight: 32)
                 .foregroundStyle(mark == .gym || mark == .other ? Color.white : cal.isDateInToday(day) ? Color.accentColor : Color.primary)
                 .background {
@@ -429,7 +627,16 @@ struct MonthCalendar: View {
                     case .gym: Circle().fill(ActivityStyle.gym.colour)
                     case .other: Circle().fill((styles[day] ?? .other).colour)
                     case .notCounted: Circle().stroke(lightStyles[day]?.colour ?? Color.primary, lineWidth: 2)
-                    case nil: EmptyView()
+                    case nil:
+                        if let plan = planned[DayPlan.key(day)], day >= cal.startOfDay(for: .now) {
+                            if plan == .rest && cal.isDateInToday(day) {
+                                // Today's rest is confirmed, not just planned: solid.
+                                Circle().fill(plan.style.colour.opacity(0.35))
+                            } else {
+                                Circle().fill(plan.style.colour.opacity(0.15))
+                                    .overlay(Circle().strokeBorder(plan.style.colour, style: StrokeStyle(lineWidth: 1.5, dash: [3, 2])))
+                            }
+                        }
                     }
                 }
                 .overlay {
@@ -438,11 +645,21 @@ struct MonthCalendar: View {
                         Circle().stroke(lightStyles[day]?.colour ?? Color.primary, lineWidth: 2).padding(-3)
                     }
                 }
-                // Selection: a soft rounded square behind the day, so it never reads as the light-workout ring.
-                .background { if isSelected { RoundedRectangle(cornerRadius: 10).fill(Color.secondary.opacity(0.35)).padding(.horizontal, 2).padding(.vertical, -3) } }
+                // Selection: a soft grey rounded square behind the day, so it never reads as the light-workout ring.
+                // Today: the same square in the accent teal, stronger (James, 12 Dec: no outline), and stronger
+                // still when it's also the selected day.
+                .background {
+                    if cal.isDateInToday(day) {
+                        RoundedRectangle(cornerRadius: 10).fill(Color.accentColor.opacity(isSelected ? 0.55 : 0.32))
+                            .padding(.horizontal, 2).padding(.vertical, -3)
+                    } else if isSelected {
+                        RoundedRectangle(cornerRadius: 10).fill(Color.secondary.opacity(0.35)).padding(.horizontal, 2).padding(.vertical, -3)
+                    }
+                }
         }
         .buttonStyle(.plain)
-        .disabled(mark == nil)
+        // Today and later days can be picked to plan them.
+        .disabled(mark == nil && day < cal.startOfDay(for: .now))
     }
 
     private func legend(_ dot: some View, _ text: String) -> some View {
@@ -455,15 +672,46 @@ struct MonthCalendar: View {
     }
 
     /// Leading blanks, then each day of the month at the start of the day.
-    private var cells: [Date?] {
+    private var cells: [Date?] { cells(month) }
+
+    private func cells(_ month: Date) -> [Date?] {
         let range = cal.range(of: .day, in: .month, for: month)!
         let lead = (cal.component(.weekday, from: month) - cal.firstWeekday + 7) % 7
-        return Array(repeating: nil, count: lead) + range.map { cal.date(byAdding: .day, value: $0 - 1, to: month)! }
+        let days: [Date?] = Array(repeating: nil, count: lead) + range.map { cal.date(byAdding: .day, value: $0 - 1, to: month)! }
+        return days + Array(repeating: nil, count: max(0, 42 - days.count))   // six rows, every month
     }
 
+    /// One month's days, for its own month so the one sliding out keeps its days.
+    private func grid(_ month: Date) -> some View {
+        let cells = cells(month)
+        return LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 7), spacing: 6) {
+            ForEach(weekdays.indices, id: \.self) { i in
+                Text(weekdays[i]).font(.caption2).foregroundStyle(.secondary)
+            }
+            ForEach(cells.indices, id: \.self) { i in
+                if let day = cells[i] { dayCell(day) } else { Color.clear.frame(height: 32) }
+            }
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    /// Slides the strip one month over, then makes that month the middle one without moving anything on screen.
     private func shift(_ months: Int) {
         month = cal.date(byAdding: .month, value: months, to: month)!
         selected = nil
+    }
+
+    /// Every month from the first with a workout (or two years back) to a year ahead, for the pager.
+    private var months: [Date] {
+        let thisMonth = cal.dateInterval(of: .month, for: .now)!.start
+        let first = marks.keys.min().flatMap { cal.dateInterval(of: .month, for: $0)?.start }
+            ?? cal.date(byAdding: .year, value: -2, to: thisMonth)!
+        let start = min(first, cal.dateInterval(of: .month, for: month)?.start ?? month)
+        var out: [Date] = []
+        var m = start
+        let end = cal.date(byAdding: .month, value: 12, to: thisMonth)!
+        while m <= end { out.append(m); m = cal.date(byAdding: .month, value: 1, to: m)! }
+        return out
     }
 }
 

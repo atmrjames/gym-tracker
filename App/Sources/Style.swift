@@ -7,13 +7,7 @@ import GymStore
 /// Colours shared across the app, matched to Apple Fitness where it has them.
 extension HeartZones {
     static func colour(_ zone: Int) -> Color {
-        switch zone {
-        case 1: Color(red: 0.35, green: 0.60, blue: 0.98)   // blue
-        case 2: Color(red: 0.42, green: 0.90, blue: 0.86)   // cyan
-        case 3: Color(red: 0.80, green: 0.97, blue: 0.30)   // lime
-        case 4: Color(red: 0.97, green: 0.58, blue: 0.20)   // orange
-        default: Color(red: 0.95, green: 0.25, blue: 0.47)  // pink
-        }
+        GymColours.zone(zone)
     }
 }
 
@@ -24,12 +18,7 @@ enum EffortScale {
     }
 
     static func colour(_ n: Int) -> Color {
-        switch n {
-        case ...3: Color(red: 0.30, green: 0.78, blue: 0.47)  // green
-        case 4...6: Color(red: 0.35, green: 0.38, blue: 0.95) // indigo, as Fitness shows Moderate
-        case 7...8: Color(red: 0.97, green: 0.58, blue: 0.20) // orange
-        default: Color(red: 0.95, green: 0.25, blue: 0.40)    // red
-        }
+        GymColours.effort(n)
     }
 }
 
@@ -90,6 +79,8 @@ struct ActivityStyle: Hashable {
     static let hiit = ActivityStyle("figure.highintensity.intervaltraining", .pink, "HIIT")
     static let tennis = ActivityStyle("figure.tennis", .green, "Tennis")
     static let other = ActivityStyle("figure.mixed.cardio", .purple, "Other")
+    /// A planned rest day (as the rest moon on Home).
+    static let rest = ActivityStyle("moon.zzz.fill", .indigo, "Rest")
 
     init(kind: Activity.Kind, name: String) {
         switch kind {

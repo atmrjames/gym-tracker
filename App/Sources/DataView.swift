@@ -46,7 +46,7 @@ struct DataView: View {
                 Section {
                     // Value links, like the rows inside these pages: a view-destination link here left the
                     // exercise rows' value links with nowhere to go.
-                    pageLink(.exercises, "Exercises", "dumbbell.fill")
+                    pageLink(.exercises, "Exercises", "figure.strengthtraining.traditional")
                     pageLink(.equipment, "Gym equipment", "square.stack.3d.up.fill")
                 }
                 Section {
@@ -94,6 +94,7 @@ struct DataView: View {
                 } footer: {
                     Text("Gym workouts are saved to Health with their effort score, and finished workouts without an effort or weather take them from the matching workout in Apple Health (as Fitness shows them). Runs, swims, football, long walks and other workouts count towards the 3-on/1-off cycle and go in the context pack. If something is missing, check Settings > Health > Data Access > Gym.")
                 }
+                AirPodsSection()
                 Section {
                     TextField("Shortcut to run at the start", text: $startShortcut)
                     TextField("Shortcut to run at the end", text: $endShortcut)
@@ -263,5 +264,28 @@ struct EquipmentListView: View {
         let kg = item.availableKg
         let range = kg.isEmpty ? "" : "\(Fmt.kg(kg.first!)) to \(Fmt.kg(kg.last!))\(item.perSide ? " each" : "") · "
         return range + "\(exercises) exercise\(exercises == 1 ? "" : "s")"
+    }
+}
+
+/// AirPods head gestures (see HeadGestures).
+struct AirPodsSection: View {
+    @State private var gestures = HeadGestures.shared
+
+    var body: some View {
+        Section {
+            Toggle(isOn: $gestures.enabled) { Label("Nod to log a set", systemImage: "airpods.pro") }
+            if gestures.enabled {
+                if gestures.listening {
+                    LabeledContent("AirPods", value: gestures.connected ? "Listening" : "Not connected")
+                } else {
+                    Text("Starts listening when a workout starts.").font(.caption).foregroundStyle(.secondary)
+                }
+                if let last = gestures.lastEvent { Text(last).font(.caption).foregroundStyle(.secondary) }
+            }
+        } header: {
+            Text("AirPods")
+        } footer: {
+            Text("During a workout, nod twice to log the next set at its target, and shake your head within 10 seconds to undo it. You'll hear what was logged. Needs AirPods Pro, AirPods Max or AirPods 3 or later.")
+        }
     }
 }

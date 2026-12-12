@@ -129,8 +129,77 @@ enum GymActions {
         s.nextName = nextPlanned(context)?.title
         s.liveName = live?.title
         s.liveStarted = live?.startedAt
+        // The last four days' activities; today, while nothing is done yet, shows what's planned for it.
+        var styles = dayStyles()
+        if styles[3] == nil, let plan = PlanStore.shared.plan(for: .now) {
+            styles[3] = plan.style
+            // A rest day needs nothing doing, so it's confirmed rather than planned (James, 12 Dec): a solid tile.
+            s.todayPlanned = plan != .rest
+        }
+        s.daySymbols = styles.map { $0?.symbol }
+        s.dayColours = styles.map { style in
+            guard let style, style != .rest else { return nil }
+            var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+            UIColor(style.colour).getRed(&r, green: &g, blue: &b, alpha: &a)
+            return [Double(r), Double(g), Double(b)]
+        }
+        s.last = lastWorkout(context)
         s.save()
         CycleRelay.shared.send(s)
+    }
+}
+
+extension GymActions {
+    /// Each of the last four days' main activity (gym first), nil for a day with nothing that counts.
+    static func dayStyles() -> [ActivityStyle?] {
+        let log = ActivityLog.shared
+        let cal = Calendar.current
+        let today = cal.startOfDay(for: .now)
+        return (0..<4).map { i in
+            let day = cal.date(byAdding: .day, value: i - 3, to: today)!
+            switch log.marks[day] {
+            case .gym: return ActivityStyle.gym
+            case .other: return log.dayStyles[day] ?? .other
+            default: return nil
+            }
+        }
+    }
+
+    /// The latest finished workout, or a later Health activity (a run after the gym).
+    static func lastWorkout(_ context: ModelContext) -> WidgetSnapshot.LastWorkout? {
+        let log = ActivityLog.shared
+        var d = FetchDescriptor<Workout>(predicate: #Predicate { $0.statusRaw == "completed" && $0.startedAt != nil },
+                                         sortBy: [SortDescriptor(\.startedAt, order: .reverse)])
+        d.fetchLimit = 1
+        let w = try? context.fetch(d).first
+        let health = log.health.filter(\.counts).max { $0.date < $1.date }
+        if let h = health, h.date > (w?.startedAt ?? .distantPast) {
+            let style = ActivityStyle(kind: h.kind, name: h.name)
+            let parts = [h.km > 0 ? String(format: "%.1f km", h.km) : nil, h.minutes > 0 ? "\(Int(h.minutes.rounded())) min" : nil,
+                         h.calories.map { "\(Int($0.rounded())) kcal" }].compactMap { $0 }
+            return .init(symbol: style.symbol, title: style.tag, date: h.date, line: parts.joined(separator: " · "),
+                         effort: h.effort.map { Int($0.rounded()) },
+                         minutes: h.minutes > 0 ? Int(h.minutes.rounded()) : nil, km: h.km > 0 ? h.km : nil,
+                         calories: h.calories.map { Int($0.rounded()) }, avgHR: h.avgHR.map { Int($0.rounded()) },
+                         zone: h.avgHR.map { HeartZones.mine.zone(for: $0) })
+        }
+        guard let w, let start = w.startedAt else { return nil }
+        let info = log.rows[w.persistentModelID]
+        let done = w.orderedBlocks.flatMap(\.orderedExercises).filter { $0.orderedSets.contains { $0.status == .completed } }
+        var names: [String] = []
+        for e in done where !names.contains(e.exerciseName) { names.append(e.exerciseName) }
+        let minutes = info?.minutes ?? w.endedAt.map { $0.timeIntervalSince(start) / 60 }
+        // No sets (James, 12 Dec): minutes and kcal, with heart rate and effort shown as on the recents row.
+        let parts = [minutes.map { "\(Int($0.rounded())) min" }, w.activeCalories.map { "\(Int($0.rounded())) kcal" }].compactMap { $0 }
+        let hr = w.avgHeartRate ?? info?.avgHR
+        // The type ("Gym", "Run") rather than the workout's name, which for FitBod is a list of exercises (James, 12 Dec).
+        let style = ActivityStyle(kind: info?.kind ?? .gym, name: w.title)
+        return .init(symbol: style.symbol, title: style.tag, date: start,
+                     line: parts.joined(separator: " · "),
+                     detail: names.isEmpty ? nil : names.prefix(3).joined(separator: ", ") + (names.count > 3 ? " +\(names.count - 3)" : ""),
+                     effort: w.sessionRPE.map { Int($0.rounded()) }, pr: info?.pr ?? false,
+                     minutes: minutes.map { Int($0.rounded()) }, calories: w.activeCalories.map { Int($0.rounded()) },
+                     avgHR: hr.map { Int($0.rounded()) }, zone: hr.map { HeartZones.mine.zone(for: $0) })
     }
 }
 
