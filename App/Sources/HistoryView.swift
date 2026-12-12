@@ -374,9 +374,10 @@ struct MonthCalendar: View {
     /// A light workout's type: its ring in that colour (James, 12 Dec: a walk's ring is yellow, golf's mint).
     var lightStyles: [Date: ActivityStyle] = [:]
     private let cal = Calendar.current
-    /// 1 when moving to a later month, -1 to an earlier one: which way the months slide.
-    @State private var direction = 1
     @State private var dragX: CGFloat = 0
+    @State private var width: CGFloat = 0
+    /// True while a month slides into place, so a second swipe waits for it.
+    @State private var paging = false
 
     var body: some View {
         VStack(spacing: 8) {
@@ -388,28 +389,32 @@ struct MonthCalendar: View {
                 Button { shift(1) } label: { Image(systemName: "chevron.right") }
             }
             .buttonStyle(.borderless)
-            // The month slides with the finger, then the next one slides in from the side it was pushed
-            // towards (James, 12 Dec: it used to fade).
-            ZStack(alignment: .top) {
-                grid(month)
-                    .id(month)
-                    .transition(.asymmetric(insertion: .move(edge: direction > 0 ? .trailing : .leading),
-                                            removal: .move(edge: direction > 0 ? .leading : .trailing)))
+            // A paged strip of last, this and next month that follows the finger and settles on a neighbour, so
+            // the next month slides in as this one slides out (James, 12 Dec: it used to fade). Every month takes
+            // six rows, so the card doesn't change height under the list.
+            HStack(alignment: .top, spacing: 0) {
+                ForEach([-1, 0, 1], id: \.self) { i in
+                    grid(cal.date(byAdding: .month, value: i, to: month)!).frame(width: width)
+                }
             }
-            .offset(x: dragX)
+            .offset(x: -width + dragX)
+            .frame(width: width, alignment: .leading)
             .clipped()
+            .frame(maxWidth: .infinity)
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
             legendRow
         }
         .padding(.vertical, 4)
         .contentShape(.rect)
         .gesture(DragGesture(minimumDistance: 16)
             .onChanged { g in
-                guard abs(g.translation.width) > abs(g.translation.height) else { return }
+                guard !paging, abs(g.translation.width) > abs(g.translation.height) else { return }
                 dragX = g.translation.width
             }
             .onEnded { g in
+                guard !paging else { return }
                 let x = g.predictedEndTranslation.width
-                if abs(g.translation.width) > abs(g.translation.height), abs(x) > 80 {
+                if abs(g.translation.width) > abs(g.translation.height), abs(x) > width * 0.3 {
                     shift(x < 0 ? 1 : -1)
                 } else {
                     withAnimation(.snappy) { dragX = 0 }
@@ -486,7 +491,8 @@ struct MonthCalendar: View {
     private func cells(_ month: Date) -> [Date?] {
         let range = cal.range(of: .day, in: .month, for: month)!
         let lead = (cal.component(.weekday, from: month) - cal.firstWeekday + 7) % 7
-        return Array(repeating: nil, count: lead) + range.map { cal.date(byAdding: .day, value: $0 - 1, to: month)! }
+        let days: [Date?] = Array(repeating: nil, count: lead) + range.map { cal.date(byAdding: .day, value: $0 - 1, to: month)! }
+        return days + Array(repeating: nil, count: max(0, 42 - days.count))   // six rows, every month
     }
 
     /// One month's days, for its own month so the one sliding out keeps its days.
@@ -503,12 +509,21 @@ struct MonthCalendar: View {
         .frame(maxWidth: .infinity)
     }
 
+    /// Slides the strip one month over, then makes that month the middle one without moving anything on screen.
     private func shift(_ months: Int) {
-        direction = months
-        withAnimation(.smooth(duration: 0.32)) {
-            month = cal.date(byAdding: .month, value: months, to: month)!
-            selected = nil
-            dragX = 0
+        guard !paging else { return }
+        paging = true
+        withAnimation(.smooth(duration: 0.3)) {
+            dragX = months > 0 ? -width : width
+        } completion: {
+            var t = Transaction()
+            t.disablesAnimations = true
+            withTransaction(t) {
+                month = cal.date(byAdding: .month, value: months, to: month)!
+                selected = nil
+                dragX = 0
+            }
+            paging = false
         }
     }
 }
