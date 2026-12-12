@@ -119,7 +119,7 @@ struct CycleWidgetView: View {
         HStack(spacing: 6) {
             BarbellLogo(height: 15)
             Spacer(minLength: 0)
-            Image(systemName: "flame.fill").font(.caption).foregroundStyle(renderingMode == .fullColor ? AnyShapeStyle(Color.orange) : AnyShapeStyle(.white))
+            Image(systemName: "flame.fill").font(.caption).foregroundStyle(.white)   // white (James, 12 Dec)
             Text("\(s.streak)").font(.title3.bold().monospacedDigit())
         }
     }
@@ -134,17 +134,18 @@ struct CycleWidgetView: View {
                 if let start = s.liveStarted { Text(start, style: .timer).font(.caption.monospacedDigit()).opacity(0.8) }
             }
         } else if let last = s.recentLast {
-            VStack(alignment: .leading, spacing: 1) {
+            VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 4) {
                     Text(lastLabel(last)).font(.caption2).opacity(0.8)
                     if last.pr { Image(systemName: "trophy.fill").font(.caption2) }
-                    if let e = last.effort { Text("· effort \(e)").font(.caption2).opacity(0.8) }
                 }
-                HStack(spacing: 4) {
+                // The type and its effort in a coloured box, then the recents row's figures (James, 12 Dec).
+                HStack(spacing: 5) {
                     Image(systemName: last.symbol).font(.caption.bold())
                     Text(last.title).font(.subheadline.bold()).lineLimit(1)
+                    if let e = last.effort { effortBox(e) }
                 }
-                Text(last.line).font(.caption2).opacity(0.9).lineLimit(1)
+                stats(last)
                 if detailed, let detail = last.detail { Text(detail).font(.caption2).opacity(0.75).lineLimit(2) }
             }
         } else if let next = s.nextName {
@@ -153,6 +154,58 @@ struct CycleWidgetView: View {
                 Text(next).font(.subheadline.bold()).lineLimit(detailed ? 2 : 1)
             }
         }
+    }
+
+    private var fullColour: Bool { renderingMode == .fullColor }
+
+    private func effortBox(_ e: Int) -> some View {
+        Text("\(e)").font(.caption.bold().monospacedDigit())
+            .foregroundStyle(fullColour ? AnyShapeStyle(Color.white) : AnyShapeStyle(.primary))
+            .padding(.horizontal, 5).padding(.vertical, 1)
+            .background(fullColour ? AnyShapeStyle(GymColours.effort(e)) : AnyShapeStyle(.primary.opacity(0.25)), in: .rect(cornerRadius: 5))
+            .accessibilityLabel("Effort \(e)")
+    }
+
+    /// ♥ average and its zone, minutes, 🔥 kcal; what doesn't fit the small widget drops off from the end.
+    @ViewBuilder
+    private func stats(_ last: WidgetSnapshot.LastWorkout) -> some View {
+        if last.minutes == nil && last.avgHR == nil && last.calories == nil {
+            Text(last.line).font(.caption2).opacity(0.9).lineLimit(1)   // a snapshot from before this layout
+        } else {
+            ViewThatFits(in: .horizontal) {
+                statsRow(last, kcal: true, minutes: true)
+                statsRow(last, kcal: false, minutes: true)
+                statsRow(last, kcal: false, minutes: false)
+            }
+        }
+    }
+
+    private func statsRow(_ last: WidgetSnapshot.LastWorkout, kcal: Bool, minutes: Bool) -> some View {
+        HStack(spacing: 6) {
+            if let hr = last.avgHR {
+                // ♥ average, then its zone, as on the recents row (James, 12 Dec).
+                HStack(spacing: 3) {
+                    Image(systemName: "heart.fill").font(.system(size: 9))
+                        .foregroundStyle(fullColour ? AnyShapeStyle(Color(red: 1, green: 0.45, blue: 0.5)) : AnyShapeStyle(.primary))
+                    Text("\(hr)").font(.caption2.monospacedDigit())
+                    if let z = last.zone {
+                        Text("Z\(z)").font(.caption2.weight(.heavy))
+                            .foregroundStyle(fullColour ? AnyShapeStyle(GymColours.zoneText(z)) : AnyShapeStyle(.primary))
+                            .padding(.horizontal, 3).padding(.vertical, 1)
+                            .background(fullColour ? AnyShapeStyle(GymColours.zone(z)) : AnyShapeStyle(.primary.opacity(0.25)), in: .rect(cornerRadius: 4))
+                    }
+                }
+            }
+            if minutes, let m = last.minutes { Text("\(m) min").font(.caption2.monospacedDigit()) }
+            if kcal, let c = last.calories {
+                HStack(spacing: 2) {
+                    Image(systemName: "flame.fill").font(.system(size: 9))
+                    Text("\(c)").font(.caption2.monospacedDigit())
+                }
+            }
+        }
+        .lineLimit(1)
+        .fixedSize()
     }
 
     private func lastLabel(_ last: WidgetSnapshot.LastWorkout) -> String {

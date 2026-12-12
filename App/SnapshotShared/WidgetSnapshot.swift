@@ -26,12 +26,18 @@ struct WidgetSnapshot: Codable, Equatable {
         var symbol: String
         var title: String
         var date: Date
-        /// "52 min · 18 sets · 410 kcal"
+        /// "52 min · 410 kcal" (older snapshots also had the sets)
         var line: String
         /// "Chest Press, Cable Row, Leg Press +2"
         var detail: String?
         var effort: Int?
         var pr = false
+        /// As the recents row shows them (James, 12 Dec): minutes, active kcal, average heart rate and its zone.
+        var minutes: Int? = nil
+        var km: Double? = nil
+        var calories: Int? = nil
+        var avgHR: Int? = nil
+        var zone: Int? = nil
     }
 
     /// The latest workout when it was today or yesterday.
@@ -92,6 +98,33 @@ struct CycleDots: View {
 
 
 /// The app's colours: the icon's navy-to-teal gradient, and the teal accent.
+/// The effort and heart-zone colours, shared by the app and the widgets so they match.
+enum GymColours {
+    /// Apple Fitness's effort scale: 1-3 Easy (green), 4-6 Moderate (indigo), 7-8 Hard (orange), 9-10 All out (red).
+    static func effort(_ n: Int) -> Color {
+        switch n {
+        case ...3: Color(red: 0.30, green: 0.78, blue: 0.47)
+        case 4...6: Color(red: 0.35, green: 0.38, blue: 0.95)
+        case 7...8: Color(red: 0.97, green: 0.58, blue: 0.20)
+        default: Color(red: 0.95, green: 0.25, blue: 0.40)
+        }
+    }
+
+    /// Heart-rate zones 1-5, as Apple Fitness colours them.
+    static func zone(_ z: Int) -> Color {
+        switch z {
+        case 1: Color(red: 0.35, green: 0.60, blue: 0.98)   // blue
+        case 2: Color(red: 0.42, green: 0.90, blue: 0.86)   // cyan
+        case 3: Color(red: 0.80, green: 0.97, blue: 0.30)   // lime
+        case 4: Color(red: 0.97, green: 0.58, blue: 0.20)   // orange
+        default: Color(red: 0.95, green: 0.25, blue: 0.47)  // pink
+        }
+    }
+
+    /// Dark text on the light cyan and lime of zones 2 and 3, white on the rest.
+    static func zoneText(_ z: Int) -> Color { z == 2 || z == 3 ? Color.black.opacity(0.75) : .white }
+}
+
 enum GymBrand {
     static let teal = Color(red: 0.0, green: 0.51, blue: 0.545)
     static let navy = Color(red: 0.11, green: 0.13, blue: 0.32)

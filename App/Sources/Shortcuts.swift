@@ -165,23 +165,28 @@ extension GymActions {
             let parts = [h.km > 0 ? String(format: "%.1f km", h.km) : nil, h.minutes > 0 ? "\(Int(h.minutes.rounded())) min" : nil,
                          h.calories.map { "\(Int($0.rounded())) kcal" }].compactMap { $0 }
             return .init(symbol: style.symbol, title: style.tag, date: h.date, line: parts.joined(separator: " · "),
-                         effort: h.effort.map { Int($0.rounded()) })
+                         effort: h.effort.map { Int($0.rounded()) },
+                         minutes: h.minutes > 0 ? Int(h.minutes.rounded()) : nil, km: h.km > 0 ? h.km : nil,
+                         calories: h.calories.map { Int($0.rounded()) }, avgHR: h.avgHR.map { Int($0.rounded()) },
+                         zone: h.avgHR.map { HeartZones.mine.zone(for: $0) })
         }
         guard let w, let start = w.startedAt else { return nil }
         let info = log.rows[w.persistentModelID]
         let done = w.orderedBlocks.flatMap(\.orderedExercises).filter { $0.orderedSets.contains { $0.status == .completed } }
         var names: [String] = []
         for e in done where !names.contains(e.exerciseName) { names.append(e.exerciseName) }
-        let sets = info?.sets ?? done.flatMap(\.orderedSets).filter { $0.status == .completed }.count
         let minutes = info?.minutes ?? w.endedAt.map { $0.timeIntervalSince(start) / 60 }
-        let parts = [minutes.map { "\(Int($0.rounded())) min" }, "\(sets) sets",
-                     w.activeCalories.map { "\(Int($0.rounded())) kcal" }].compactMap { $0 }
+        // No sets (James, 12 Dec): minutes and kcal, with heart rate and effort shown as on the recents row.
+        let parts = [minutes.map { "\(Int($0.rounded())) min" }, w.activeCalories.map { "\(Int($0.rounded())) kcal" }].compactMap { $0 }
+        let hr = w.avgHeartRate ?? info?.avgHR
         // The type ("Gym", "Run") rather than the workout's name, which for FitBod is a list of exercises (James, 12 Dec).
         let style = ActivityStyle(kind: info?.kind ?? .gym, name: w.title)
         return .init(symbol: style.symbol, title: style.tag, date: start,
                      line: parts.joined(separator: " · "),
                      detail: names.isEmpty ? nil : names.prefix(3).joined(separator: ", ") + (names.count > 3 ? " +\(names.count - 3)" : ""),
-                     effort: w.sessionRPE.map { Int($0.rounded()) }, pr: info?.pr ?? false)
+                     effort: w.sessionRPE.map { Int($0.rounded()) }, pr: info?.pr ?? false,
+                     minutes: minutes.map { Int($0.rounded()) }, calories: w.activeCalories.map { Int($0.rounded()) },
+                     avgHR: hr.map { Int($0.rounded()) }, zone: hr.map { HeartZones.mine.zone(for: $0) })
     }
 }
 
