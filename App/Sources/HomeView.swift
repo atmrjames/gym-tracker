@@ -55,8 +55,8 @@ struct HomeView: View {
                 ToolbarItem(placement: .topBarLeading) {
                     HStack(spacing: 10) {
                         // The dumbbell symbol rather than the app icon (James, 12 Dec).
-                        Image(systemName: "dumbbell.fill").font(.title2.weight(.semibold))
-                            .foregroundStyle(ActivityStyle.gym.colour)
+                        // The app icon's barbell, in the icon's gradient (James, 12 Dec: one logo everywhere).
+                        BarbellLogo(height: 22).foregroundStyle(GymBrand.background)
                         Text("Gym").font(.title.bold())
                     }
                     .fixedSize()

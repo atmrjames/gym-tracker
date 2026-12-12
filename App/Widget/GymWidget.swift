@@ -71,14 +71,14 @@ struct CycleWidgetView: View {
             ZStack {
                 AccessoryWidgetBackground()
                 VStack(spacing: 0) {
-                    Image(systemName: "dumbbell.fill").font(.system(size: 9))
+                    BarbellLogo(height: 8)
                     Text("\(s.streak)").font(.title3.bold())
                 }
             }
         case .accessoryRectangular:
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 4) {
-                    Image(systemName: "dumbbell.fill")
+                    BarbellLogo(height: 11)
                     Text("\(s.streak)-day streak").font(.headline)
                 }
                 CycleDayIcons(s: s, size: 9)
@@ -117,7 +117,7 @@ struct CycleWidgetView: View {
     /// The dumbbell, then the streak.
     private var header: some View {
         HStack(spacing: 6) {
-            Image(systemName: "dumbbell.fill").font(.subheadline.weight(.bold))
+            BarbellLogo(height: 15)
             Spacer(minLength: 0)
             Image(systemName: "flame.fill").font(.caption).foregroundStyle(renderingMode == .fullColor ? AnyShapeStyle(Color.orange) : AnyShapeStyle(.white))
             Text("\(s.streak)").font(.title3.bold().monospacedDigit())
@@ -198,7 +198,7 @@ struct GymLiveActivity: Widget {
                     }
                 }
             } compactLeading: {
-                Image(systemName: "dumbbell.fill").foregroundStyle(.tint)
+                BarbellLogo(height: 12).foregroundStyle(.tint)
             } compactTrailing: {
                 if let end = s.restEnds, end > .now {
                     Text(timerInterval: Date.now...end, countsDown: true, showsHours: false).monospacedDigit()
@@ -211,7 +211,7 @@ struct GymLiveActivity: Widget {
                     Text(timerInterval: Date.now...end, countsDown: true, showsHours: false).monospacedDigit()
                         .multilineTextAlignment(.center).frame(width: 40)
                 } else {
-                    Image(systemName: "dumbbell.fill")
+                    BarbellLogo(height: 11)
                 }
             }
         }

@@ -46,7 +46,7 @@ struct DataView: View {
                 Section {
                     // Value links, like the rows inside these pages: a view-destination link here left the
                     // exercise rows' value links with nowhere to go.
-                    pageLink(.exercises, "Exercises", "dumbbell.fill")
+                    pageLink(.exercises, "Exercises", "figure.strengthtraining.traditional")
                     pageLink(.equipment, "Gym equipment", "square.stack.3d.up.fill")
                 }
                 Section {

@@ -91,12 +91,49 @@ struct CycleDots: View {
 }
 
 
-/// The app's teal (its accent colour and icon), for the widgets' background.
+/// The app's colours: the icon's navy-to-teal gradient, and the teal accent.
 enum GymBrand {
     static let teal = Color(red: 0.0, green: 0.51, blue: 0.545)
-    static let deep = Color(red: 0.0, green: 0.36, blue: 0.42)
+    static let navy = Color(red: 0.11, green: 0.13, blue: 0.32)
+    static let iconTeal = Color(red: 0.0, green: 0.57, blue: 0.56)
+    /// As the app icon: navy at the top left to teal at the bottom right.
     static var background: LinearGradient {
-        LinearGradient(colors: [teal, deep], startPoint: .topLeading, endPoint: .bottomTrailing)
+        LinearGradient(colors: [navy, iconTeal], startPoint: .topLeading, endPoint: .bottomTrailing)
+    }
+}
+
+/// The barbell from the app icon, as a shape, so the logo in the app, widgets and Watch matches the icon
+/// (James, 12 Dec: SF Symbols' dumbbell is a different drawing). Drawn from the icon's 1024-point artwork; fills
+/// its frame at the icon's proportions (about 1.85 wide to 1 tall), centred.
+struct BarbellMark: Shape {
+    func path(in rect: CGRect) -> Path {
+        // The artwork spans x 160-864, y 322-702 in the 1024 icon.
+        let w = 704.0, h = 380.0
+        let k = min(rect.width / w, rect.height / h)
+        let ox = rect.midX - w * k / 2, oy = rect.midY - h * k / 2
+        func r(_ x: Double, _ y: Double, _ width: Double, _ height: Double, _ radius: Double) -> CGRect {
+            CGRect(x: ox + (x - 160) * k, y: oy + (y - 322) * k, width: width * k, height: height * k)
+        }
+        var p = Path()
+        p.addRect(r(190, 486, 644, 52, 0))                                         // bar
+        for (x, y, width, height, radius) in [(160.0, 476.0, 30.0, 72.0, 15.0),     // collars
+                                              (834, 476, 30, 72, 15),
+                                              (202, 382, 54, 260, 27),              // small plates
+                                              (768, 382, 54, 260, 27),
+                                              (274, 322, 68, 380, 30),              // big plates
+                                              (682, 322, 68, 380, 30)] {
+            p.addRoundedRect(in: r(x, y, width, height, radius), cornerSize: CGSize(width: radius * k, height: radius * k))
+        }
+        return p
+    }
+}
+
+/// The barbell logo sized like a symbol: `height` is the plates' height; the width follows.
+struct BarbellLogo: View {
+    var height: CGFloat = 14
+    var body: some View {
+        BarbellMark().frame(width: height * 704 / 380, height: height)
+            .accessibilityLabel("Gym")
     }
 }
 
