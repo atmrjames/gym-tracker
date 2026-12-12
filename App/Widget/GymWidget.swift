@@ -26,15 +26,17 @@ struct StartWorkoutControl: ControlWidget {
 }
 
 /// Home Screen and Lock Screen: the 3-on/1-off cycle and streak, with Start (or the workout in progress).
+/// In the app's teal, with the last few days as activity icons and, on the day of a workout and the day after,
+/// its summary (James, 12 Dec).
 struct GymCycleWidget: Widget {
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: WidgetSnapshot.kind, provider: CycleProvider()) { entry in
             CycleWidgetView(s: entry.snapshot)
-                .containerBackground(.fill.tertiary, for: .widget)
+                .containerBackground(for: .widget) { GymBrand.background }
                 .widgetURL(URL(string: "gymtracker://"))
         }
         .configurationDisplayName("Cycle")
-        .description("Your 3-on/1-off cycle and streak, and a button to start your next workout.")
+        .description("Your 3-on/1-off cycle and streak, your latest workout, and a button to start the next one.")
         .supportedFamilies([.systemSmall, .systemMedium, .accessoryRectangular, .accessoryCircular])
     }
 }
@@ -45,7 +47,11 @@ struct CycleEntry: TimelineEntry {
 }
 
 struct CycleProvider: TimelineProvider {
-    func placeholder(in context: Context) -> CycleEntry { CycleEntry(date: .now, snapshot: WidgetSnapshot(active: 2, streak: 4, summary: "2 of 3 active")) }
+    func placeholder(in context: Context) -> CycleEntry {
+        var s = WidgetSnapshot(active: 2, streak: 4, summary: "2 of 3 active")
+        s.daySymbols = ["figure.strengthtraining.traditional", "figure.strengthtraining.traditional", "figure.run", nil]
+        return CycleEntry(date: .now, snapshot: s)
+    }
     func getSnapshot(in context: Context, completion: @escaping (CycleEntry) -> Void) { completion(CycleEntry(date: .now, snapshot: .load())) }
     func getTimeline(in context: Context, completion: @escaping (Timeline<CycleEntry>) -> Void) {
         // The app redraws it on every change; a new day can also move the cycle on, so look again after midnight.
@@ -57,6 +63,7 @@ struct CycleProvider: TimelineProvider {
 struct CycleWidgetView: View {
     let s: WidgetSnapshot
     @Environment(\.widgetFamily) private var family
+    @Environment(\.widgetRenderingMode) private var renderingMode
 
     var body: some View {
         switch family {
@@ -64,67 +71,105 @@ struct CycleWidgetView: View {
             ZStack {
                 AccessoryWidgetBackground()
                 VStack(spacing: 0) {
+                    Image(systemName: "dumbbell.fill").font(.system(size: 9))
                     Text("\(s.streak)").font(.title3.bold())
-                    dots.font(.system(size: 6))
                 }
             }
         case .accessoryRectangular:
             VStack(alignment: .leading, spacing: 2) {
-                HStack { dots; Text("\(s.streak)-day streak").font(.headline) }
-                if let live = s.liveName { Text(live).lineLimit(1) } else { Text(s.summary).lineLimit(2) }
+                HStack(spacing: 4) {
+                    Image(systemName: "dumbbell.fill")
+                    Text("\(s.streak)-day streak").font(.headline)
+                }
+                CycleDayIcons(s: s, size: 9)
+                if let live = s.liveName { Text(live).lineLimit(1) }
+                else if let last = s.recentLast { Text(lastLabel(last) + ": " + last.title).lineLimit(1) }
             }
         case .systemMedium:
-            HStack(alignment: .top, spacing: 16) {
-                VStack(alignment: .leading, spacing: 6) {
-                    cycle
-                    Text(s.summary).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+            HStack(alignment: .top, spacing: 14) {
+                VStack(alignment: .leading, spacing: 8) {
+                    header
+                    CycleDayIcons(s: s, size: 12, labels: true)
                     Spacer(minLength: 0)
+                    Text(s.summary).font(.caption2).opacity(0.8).lineLimit(2)
                 }
-                Spacer(minLength: 0)
-                VStack(alignment: .trailing, spacing: 6) {
-                    if let live = s.liveName {
-                        Text(live).font(.headline).lineLimit(2).multilineTextAlignment(.trailing)
-                        if let start = s.liveStarted { Text(start, style: .timer).monospacedDigit().foregroundStyle(.secondary) }
-                    } else if let next = s.nextName {
-                        Text("Next").font(.caption).foregroundStyle(.secondary)
-                        Text(next).font(.headline).lineLimit(2).multilineTextAlignment(.trailing)
-                    }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                VStack(alignment: .leading, spacing: 6) {
+                    status(detailed: true)
                     Spacer(minLength: 0)
                     startButton
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
+            .foregroundStyle(.white)
         default:
             VStack(alignment: .leading, spacing: 6) {
-                cycle
+                header
+                CycleDayIcons(s: s, size: 10)
                 Spacer(minLength: 0)
-                if let live = s.liveName {
-                    Text(live).font(.caption).lineLimit(1)
-                } else if let next = s.nextName {
-                    Text(next).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                }
+                status(detailed: false)
                 startButton
+            }
+            .foregroundStyle(.white)
+        }
+    }
+
+    /// The dumbbell, then the streak.
+    private var header: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "dumbbell.fill").font(.subheadline.weight(.bold))
+            Spacer(minLength: 0)
+            Image(systemName: "flame.fill").font(.caption).foregroundStyle(renderingMode == .fullColor ? AnyShapeStyle(Color.orange) : AnyShapeStyle(.white))
+            Text("\(s.streak)").font(.title3.bold().monospacedDigit())
+        }
+    }
+
+    /// The workout in progress, else the latest one on its day and the next, else the next planned one.
+    @ViewBuilder
+    private func status(detailed: Bool) -> some View {
+        if let live = s.liveName {
+            VStack(alignment: .leading, spacing: 1) {
+                Text("In progress").font(.caption2).opacity(0.8)
+                Text(live).font(.subheadline.bold()).lineLimit(detailed ? 2 : 1)
+                if let start = s.liveStarted { Text(start, style: .timer).font(.caption.monospacedDigit()).opacity(0.8) }
+            }
+        } else if let last = s.recentLast {
+            VStack(alignment: .leading, spacing: 1) {
+                HStack(spacing: 4) {
+                    Text(lastLabel(last)).font(.caption2).opacity(0.8)
+                    if last.pr { Image(systemName: "trophy.fill").font(.caption2) }
+                    if let e = last.effort { Text("· effort \(e)").font(.caption2).opacity(0.8) }
+                }
+                HStack(spacing: 4) {
+                    Image(systemName: last.symbol).font(.caption.bold())
+                    Text(last.title).font(.subheadline.bold()).lineLimit(1)
+                }
+                Text(last.line).font(.caption2).opacity(0.9).lineLimit(1)
+                if detailed, let detail = last.detail { Text(detail).font(.caption2).opacity(0.75).lineLimit(2) }
+            }
+        } else if let next = s.nextName {
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Next").font(.caption2).opacity(0.8)
+                Text(next).font(.subheadline.bold()).lineLimit(detailed ? 2 : 1)
             }
         }
     }
 
-    private var dots: some View { CycleDots(s) }
-
-    private var cycle: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            dots.font(.caption).foregroundStyle(.tint)
-            HStack(alignment: .firstTextBaseline, spacing: 4) {
-                Text("\(s.streak)").font(.title.bold().monospacedDigit())
-                Text("day streak").font(.caption).foregroundStyle(.secondary)
-            }
-        }
+    private func lastLabel(_ last: WidgetSnapshot.LastWorkout) -> String {
+        Calendar.current.isDateInToday(last.date) ? "Today" : "Yesterday"
     }
 
     private var startButton: some View {
         Button(intent: StartWorkoutIntent()) {
-            Label(s.liveName == nil ? "Start" : "Open", systemImage: s.liveName == nil ? "play.fill" : "arrow.up.forward.app")
+            Label(s.liveName == nil ? "Start workout" : "Open workout", systemImage: s.liveName == nil ? "play.fill" : "arrow.up.forward.app")
                 .font(.caption.bold())
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+                .frame(maxWidth: .infinity)
+                .foregroundStyle(renderingMode == .fullColor ? AnyShapeStyle(GymBrand.teal) : AnyShapeStyle(.primary))
         }
         .buttonStyle(.borderedProminent)
+        .tint(.white)
     }
 }
 

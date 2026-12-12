@@ -129,8 +129,57 @@ enum GymActions {
         s.nextName = nextPlanned(context)?.title
         s.liveName = live?.title
         s.liveStarted = live?.startedAt
+        s.daySymbols = daySymbols()
+        s.last = lastWorkout(context)
         s.save()
         CycleRelay.shared.send(s)
+    }
+}
+
+extension GymActions {
+    /// Each of the last four days' main activity symbol (gym first), nil for a day with nothing that counts.
+    static func daySymbols() -> [String?] {
+        let log = ActivityLog.shared
+        let cal = Calendar.current
+        let today = cal.startOfDay(for: .now)
+        return (0..<4).map { i in
+            let day = cal.date(byAdding: .day, value: i - 3, to: today)!
+            switch log.marks[day] {
+            case .gym: return ActivityStyle.gym.symbol
+            case .other: return (log.dayStyles[day] ?? .other).symbol
+            default: return nil
+            }
+        }
+    }
+
+    /// The latest finished workout, or a later Health activity (a run after the gym).
+    static func lastWorkout(_ context: ModelContext) -> WidgetSnapshot.LastWorkout? {
+        let log = ActivityLog.shared
+        var d = FetchDescriptor<Workout>(predicate: #Predicate { $0.statusRaw == "completed" && $0.startedAt != nil },
+                                         sortBy: [SortDescriptor(\.startedAt, order: .reverse)])
+        d.fetchLimit = 1
+        let w = try? context.fetch(d).first
+        let health = log.health.filter(\.counts).max { $0.date < $1.date }
+        if let h = health, h.date > (w?.startedAt ?? .distantPast) {
+            let style = ActivityStyle(kind: h.kind, name: h.name)
+            let parts = [h.km > 0 ? String(format: "%.1f km", h.km) : nil, h.minutes > 0 ? "\(Int(h.minutes.rounded())) min" : nil,
+                         h.calories.map { "\(Int($0.rounded())) kcal" }].compactMap { $0 }
+            return .init(symbol: style.symbol, title: h.name, date: h.date, line: parts.joined(separator: " · "),
+                         effort: h.effort.map { Int($0.rounded()) })
+        }
+        guard let w, let start = w.startedAt else { return nil }
+        let info = log.rows[w.persistentModelID]
+        let done = w.orderedBlocks.flatMap(\.orderedExercises).filter { $0.orderedSets.contains { $0.status == .completed } }
+        var names: [String] = []
+        for e in done where !names.contains(e.exerciseName) { names.append(e.exerciseName) }
+        let sets = info?.sets ?? done.flatMap(\.orderedSets).filter { $0.status == .completed }.count
+        let minutes = info?.minutes ?? w.endedAt.map { $0.timeIntervalSince(start) / 60 }
+        let parts = [minutes.map { "\(Int($0.rounded())) min" }, "\(sets) sets",
+                     w.activeCalories.map { "\(Int($0.rounded())) kcal" }].compactMap { $0 }
+        return .init(symbol: ActivityStyle(kind: info?.kind ?? .gym, name: w.title).symbol, title: w.title, date: start,
+                     line: parts.joined(separator: " · "),
+                     detail: names.isEmpty ? nil : names.prefix(3).joined(separator: ", ") + (names.count > 3 ? " +\(names.count - 3)" : ""),
+                     effort: w.sessionRPE.map { Int($0.rounded()) }, pr: info?.pr ?? false)
     }
 }
 

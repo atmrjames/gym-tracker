@@ -17,6 +17,29 @@ struct WidgetSnapshot: Codable, Equatable {
     /// The workout in progress, if any.
     var liveName: String?
     var liveStarted: Date?
+    /// The three days before today, then today: the SF Symbol of each day's main activity, nil for a rest day.
+    var daySymbols: [String?]? = nil
+    /// The latest workout or Health activity, shown on the day of it and the day after (James, 12 Dec).
+    var last: LastWorkout? = nil
+
+    struct LastWorkout: Codable, Equatable {
+        var symbol: String
+        var title: String
+        var date: Date
+        /// "52 min · 18 sets · 410 kcal"
+        var line: String
+        /// "Chest Press, Cable Row, Leg Press +2"
+        var detail: String?
+        var effort: Int?
+        var pr = false
+    }
+
+    /// The latest workout when it was today or yesterday.
+    var recentLast: LastWorkout? {
+        guard let last else { return nil }
+        let cal = Calendar.current
+        return cal.isDateInToday(last.date) || cal.isDateInYesterday(last.date) ? last : nil
+    }
 
     static let kind = "GymCycleWidget"
     private static let key = "widget.snapshot"
@@ -62,6 +85,47 @@ struct CycleDots: View {
                 Image(systemName: "moon.zzz.fill")
             } else {
                 Image(systemName: days.last == true ? "checkmark.circle.fill" : "circle.dashed")
+            }
+        }
+    }
+}
+
+
+/// The app's teal (its accent colour and icon), for the widgets' background.
+enum GymBrand {
+    static let teal = Color(red: 0.0, green: 0.51, blue: 0.545)
+    static let deep = Color(red: 0.0, green: 0.36, blue: 0.42)
+    static var background: LinearGradient {
+        LinearGradient(colors: [teal, deep], startPoint: .topLeading, endPoint: .bottomTrailing)
+    }
+}
+
+/// The last four days as activity icons (James, 12 Dec: "gym, gym, run, rest"): the three days before today, then
+/// today, which is its activity once done, the rest day after three on, else a dashed circle still to do.
+struct CycleDayIcons: View {
+    let s: WidgetSnapshot
+    var size: CGFloat = 13
+    var labels = false
+
+    var body: some View {
+        let symbols = s.daySymbols ?? (s.days ?? [false, false, false, false]).map { $0 ? "figure.strengthtraining.traditional" : nil }
+        HStack(spacing: 0) {
+            ForEach(0..<4, id: \.self) { i in
+                let isToday = i == 3
+                let symbol = symbols.indices.contains(i) ? symbols[i] : nil
+                VStack(spacing: 2) {
+                    Image(systemName: isToday && symbol == nil ? (s.restDue ? "moon.zzz.fill" : "circle.dashed") : symbol ?? "moon.zzz")
+                        .font(.system(size: size, weight: .semibold))
+                        .frame(width: size * 2, height: size * 2)
+                        .background { if isToday { Circle().fill(.white.opacity(0.22)) } }
+                        .opacity(symbol == nil && !isToday ? 0.55 : 1)
+                    if labels {
+                        Text(isToday ? "Today" : Calendar.current.date(byAdding: .day, value: i - 3, to: .now)!
+                                .formatted(.dateTime.weekday(.abbreviated)))
+                            .font(.system(size: 9, weight: isToday ? .bold : .regular)).opacity(0.8)
+                    }
+                }
+                .frame(maxWidth: .infinity)
             }
         }
     }
