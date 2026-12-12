@@ -22,7 +22,6 @@ struct HomeView: View {
     var body: some View {
         NavigationStack(path: $path) {
             List {
-                StartSection(live: inProgress.first, start: startTapped)
                 CycleSection(log: activity)
                 RecoverySection(log: activity)
                 if !inProgress.isEmpty {
@@ -45,6 +44,8 @@ struct HomeView: View {
                 }
                 HistorySections()
             }
+            // Start floats at the bottom of Home, over the list (James, 12 Dec).
+            .safeAreaBar(edge: .bottom) { StartBar(live: inProgress.first, start: startTapped) }
             // The app's icon by the title, Settings beside the + menu (James, 12 Dec).
             .navigationTitle("")
             .navigationBarTitleDisplayMode(.inline)
@@ -142,29 +143,23 @@ struct HomeView: View {
 
 /// The main thing the app is for, on its own at the top of Home (James, 12 Dec): resume a workout under way,
 /// else start the plan on the clipboard, else an empty workout.
-struct StartSection: View {
+/// The floating Start (or Resume) button at the bottom of Home.
+struct StartBar: View {
     var live: Workout?
     var start: () -> Void
 
     var body: some View {
-        Section {
-            Button(action: start) {
-                HStack(spacing: 14) {
-                    Image(systemName: live == nil ? "play.fill" : "arrow.uturn.forward")
-                        .font(.title2.bold())
-                        .frame(width: 52, height: 52)
-                        .background(.white.opacity(0.22), in: .circle)
-                    Text(live == nil ? "Start workout" : "Resume workout").font(.title3.bold())
-                    Spacer(minLength: 0)
-                }
-                .padding(.vertical, 6)
+        Button(action: start) {
+            Label(live == nil ? "Start workout" : "Resume workout", systemImage: live == nil ? "play.fill" : "arrow.uturn.forward")
+                .font(.headline)
                 .frame(maxWidth: .infinity)
-            }
-            .buttonStyle(.glassProminent)
-            .controlSize(.extraLarge)
-            .listRowInsets(EdgeInsets())
-            .listRowBackground(Color.clear)
         }
+        .buttonStyle(.glassProminent)
+        .controlSize(.extraLarge)
+        .buttonBorderShape(.capsule)
+        .padding(.horizontal, 20)
+        .padding(.bottom, 4)
+        .sensoryFeedback(.impact, trigger: live == nil)
     }
 }
 
