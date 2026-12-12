@@ -445,7 +445,7 @@ struct MonthCalendar: View {
             HStack(spacing: 10) { legendItems(active: active, lights: lights) }
             VStack(spacing: 4) {
                 HStack(spacing: 10) { legend(Circle().fill(ActivityStyle.gym.colour), "Gym"); ForEach(active, id: \.self) { legend(Circle().fill($0.colour), $0.tag) } }
-                HStack(spacing: 10) { ForEach(lights, id: \.self) { legend(Circle().stroke($0.colour, lineWidth: 1.5), $0.tag + " (light)") } }
+                HStack(spacing: 10) { ForEach(lights, id: \.self) { legend(Circle().stroke($0.colour, lineWidth: 1.5), $0.tag) } }
             }
         }
         .font(.caption2).foregroundStyle(.secondary)
@@ -455,7 +455,7 @@ struct MonthCalendar: View {
     private func legendItems(active: [ActivityStyle], lights: [ActivityStyle]) -> some View {
         legend(Circle().fill(ActivityStyle.gym.colour), "Gym")
         ForEach(active, id: \.self) { legend(Circle().fill($0.colour), $0.tag) }
-        ForEach(lights, id: \.self) { legend(Circle().stroke($0.colour, lineWidth: 1.5), $0.tag + " (light)") }
+        ForEach(lights, id: \.self) { legend(Circle().stroke($0.colour, lineWidth: 1.5), $0.tag) }
     }
 
     private func dayCell(_ day: Date) -> some View {
