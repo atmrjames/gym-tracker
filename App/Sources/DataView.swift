@@ -20,20 +20,34 @@ struct DataView: View {
     enum Page: Hashable { case exercises, equipment }
     enum Picking: Hashable { case fitbod, library, restore, export(ExportFile), contextLog }
     @State private var pendingRestore: Backup?
+    /// Settings' own stack. A page is pushed only from the top: taps that queued up while the sheet was busy
+    /// opened Exercises twice (James, 12 Dec).
+    @State private var path = NavigationPath()
     @State private var activity = ActivityLog.shared
     @AppStorage("shortcut.start") private var startShortcut = ""
     @State private var backfilling = false
     @State private var backfillReport: String?
     @AppStorage("shortcut.end") private var endShortcut = ""
 
+    private func pageLink(_ page: Page, _ title: String, _ icon: String) -> some View {
+        Button { if path.isEmpty { path.append(page) } } label: {
+            HStack {
+                Label(title, systemImage: icon).foregroundStyle(.primary)
+                Spacer()
+                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+            }
+            .contentShape(.rect)
+        }
+    }
+
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             List {
                 Section {
                     // Value links, like the rows inside these pages: a view-destination link here left the
                     // exercise rows' value links with nowhere to go.
-                    NavigationLink(value: Page.exercises) { Label("Exercises", systemImage: "dumbbell.fill") }
-                    NavigationLink(value: Page.equipment) { Label("Gym equipment", systemImage: "square.stack.3d.up.fill") }
+                    pageLink(.exercises, "Exercises", "dumbbell.fill")
+                    pageLink(.equipment, "Gym equipment", "square.stack.3d.up.fill")
                 }
                 Section {
                     LabeledContent("Workouts", value: "\(counts.workouts)")

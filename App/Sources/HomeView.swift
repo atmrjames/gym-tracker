@@ -48,7 +48,6 @@ struct HomeView: View {
             // The app's icon by the title, Settings beside the + menu (James, 12 Dec).
             .navigationTitle("")
             .navigationBarTitleDisplayMode(.inline)
-            .sheet(isPresented: $showingSettings) { DataView() }
             .task { await activity.refresh(context.container) }
             .refreshable { await activity.loadHealth() }
             .toolbar {
@@ -101,6 +100,8 @@ struct HomeView: View {
             .onChange(of: router.openWorkout) { openRequested() }
             .onAppear(perform: openRequested)
         }
+        // Outside the stack: presented from inside it, Settings' own stack pushed its pages twice (James, 12 Dec).
+        .sheet(isPresented: $showingSettings) { DataView() }
     }
 
     /// Resume what's under way; else the plan on the clipboard (straight in when nothing needs deciding); else
