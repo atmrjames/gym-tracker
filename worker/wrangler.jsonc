@@ -1,0 +1,13 @@
+{
+  // Personal MCP server for the gym app. Free tier: Workers Free + D1 Free.
+  "name": "gym-mcp",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  "observability": { "enabled": true },
+  "d1_databases": [
+    // database_id is filled in by `wrangler d1 create gym` during setup (see README).
+    { "binding": "DB", "database_name": "gym", "database_id": "00000000-0000-0000-0000-000000000000", "migrations_dir": "migrations" }
+  ]
+  // Secrets (never in this file): CLAUDE_KEY for the Claude connector, APP_KEY for the iPhone app.
+}

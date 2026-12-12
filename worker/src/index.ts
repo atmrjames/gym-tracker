@@ -1,0 +1,154 @@
+// Gym MCP: a personal Cloudflare Worker between the iPhone gym app and Claude.
+//   POST /mcp      MCP (streamable HTTP, JSON responses, stateless) for the Claude custom connector. Key: CLAUDE_KEY.
+//   /api/...       sync for the app. Key: APP_KEY.
+// Each key only opens its own side, and both are compared in constant time.
+import { checkActivity, checkWorkout, InputError } from "./model";
+import * as store from "./store";
+import type { Env } from "./store";
+import { TOOLS } from "./tools";
+
+const VERSIONS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
+const SERVER = { name: "gym-tracker", title: "Gym tracker", version: "1.0.0" };
+const INSTRUCTIONS =
+  "James's personal gym log from his iPhone app (and his FitBod history), plus runs and walks from Apple Health. " +
+  "Call get_context first: it has his exercise names, gym loads and the plan CSV rules. Plans go to the app with save_plan. " +
+  "Log edits are recorded and undoable; say what you changed and why.";
+
+const json = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+
+async function digest(s: string): Promise<ArrayBuffer> {
+  return crypto.subtle.digest("SHA-256", new TextEncoder().encode(s));
+}
+
+async function authorised(request: Request, key: string | undefined): Promise<boolean> {
+  if (!key || key.length < 32) return false; // a missing or weak secret never opens anything
+  const header = request.headers.get("authorization") ?? "";
+  const given = header.replace(/^Bearer\s+/i, "");
+  if (!given) return false;
+  const [a, b] = await Promise.all([digest(given), digest(key)]);
+  return crypto.subtle.timingSafeEqual(a, b);
+}
+
+interface RpcRequest { jsonrpc: "2.0"; id?: string | number | null; method: string; params?: Record<string, unknown> }
+
+async function rpc(env: Env, req: RpcRequest): Promise<unknown | undefined> {
+  const reply = (result: unknown) => ({ jsonrpc: "2.0", id: req.id ?? null, result });
+  const fail = (code: number, message: string) => ({ jsonrpc: "2.0", id: req.id ?? null, error: { code, message } });
+  if (!req || req.jsonrpc !== "2.0" || typeof req.method !== "string") return fail(-32600, "Invalid request");
+  if (req.id === undefined) return undefined; // a notification, such as notifications/initialized
+  switch (req.method) {
+    case "initialize": {
+      const asked = req.params?.protocolVersion as string | undefined;
+      return reply({
+        protocolVersion: asked && VERSIONS.includes(asked) ? asked : VERSIONS[0],
+        capabilities: { tools: { listChanged: false } },
+        serverInfo: SERVER,
+        instructions: INSTRUCTIONS,
+      });
+    }
+    case "ping":
+      return reply({});
+    case "tools/list":
+      return reply({ tools: TOOLS.map(({ run: _run, ...t }) => t) });
+    case "tools/call": {
+      const name = req.params?.name as string;
+      const tool = TOOLS.find((t) => t.name === name);
+      if (!tool) return fail(-32602, `Unknown tool: ${name}`);
+      try {
+        const out = await tool.run(env, (req.params?.arguments as Record<string, unknown>) ?? {});
+        return reply({ content: [{ type: "text", text: typeof out === "string" ? out : JSON.stringify(out) }] });
+      } catch (e) {
+        const message = e instanceof InputError ? e.message : "The gym server hit an error. Try again, or tell James.";
+        if (!(e instanceof InputError)) console.error(name, e);
+        return reply({ content: [{ type: "text", text: message }], isError: true });
+      }
+    }
+    default:
+      return fail(-32601, `Method not found: ${req.method}`);
+  }
+}
+
+async function mcp(request: Request, env: Env): Promise<Response> {
+  if (request.method !== "POST") return new Response(null, { status: 405, headers: { allow: "POST" } });
+  let body: unknown;
+  try { body = await request.json(); } catch { return json({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } }, 400); }
+  if (Array.isArray(body)) {
+    const out = (await Promise.all(body.map((r) => rpc(env, r)))).filter((r) => r !== undefined);
+    return out.length ? json(out) : new Response(null, { status: 202 });
+  }
+  const out = await rpc(env, body as RpcRequest);
+  return out === undefined ? new Response(null, { status: 202 }) : json(out);
+}
+
+async function api(request: Request, env: Env, path: string): Promise<Response> {
+  const body = async () => { try { return (await request.json()) as Record<string, unknown>; } catch { throw new InputError("Body must be JSON"); } };
+  const m = request.method;
+  if (path === "/api/status" && m === "GET") {
+    const row = await env.DB.prepare(
+      `SELECT (SELECT COUNT(*) FROM workouts) AS workouts, (SELECT COUNT(*) FROM activities) AS activities,
+              (SELECT updated_at FROM context WHERE id = 1) AS contextUpdatedAt,
+              (SELECT COUNT(*) FROM changes WHERE acked = 0) AS pendingChanges,
+              (SELECT COUNT(*) FROM plans WHERE status = 'pending') AS pendingPlans`,
+    ).first();
+    return json(row);
+  }
+  if (path === "/api/workouts" && m === "PUT") {
+    const list = (await body()).workouts;
+    if (!Array.isArray(list) || list.length > 100) throw new InputError("workouts must be an array of up to 100");
+    return json(await store.putWorkouts(env, list.map(checkWorkout)));
+  }
+  if (path === "/api/activities" && m === "PUT") {
+    const list = (await body()).activities;
+    if (!Array.isArray(list) || list.length > 500) throw new InputError("activities must be an array of up to 500");
+    return json({ saved: await store.putActivities(env, list.map(checkActivity)) });
+  }
+  if (path === "/api/context" && m === "PUT") {
+    const markdown = (await body()).markdown;
+    if (typeof markdown !== "string" || !markdown.trim()) throw new InputError("markdown is required");
+    await store.putContext(env, markdown);
+    return json({ saved: true });
+  }
+  if (path === "/api/changes" && m === "GET") {
+    const after = Number(new URL(request.url).searchParams.get("after") ?? 0) || 0;
+    return json({ changes: await store.listChanges(env, { afterSeq: after, unackedOnly: true, limit: 500 }) });
+  }
+  if (path === "/api/changes/ack" && m === "POST") {
+    const upTo = (await body()).upTo;
+    if (!Number.isInteger(upTo)) throw new InputError("upTo must be a change number");
+    return json({ acked: await store.ackChanges(env, upTo as number) });
+  }
+  if (path === "/api/plans" && m === "GET") {
+    return json({ plans: await store.listPlans(env, "pending") });
+  }
+  const plan = /^\/api\/plans\/([^/]+)$/.exec(path);
+  if (plan && m === "POST") {
+    const status = (await body()).status;
+    if (status !== "imported" && status !== "dismissed") throw new InputError("status must be imported or dismissed");
+    const id = decodeURIComponent(plan[1]);
+    if (!(await store.setPlanStatus(env, id, status))) return json({ error: `No plan ${id}` }, 404);
+    return json({ planId: id, status });
+  }
+  return json({ error: "Not found" }, 404);
+}
+
+export default {
+  async fetch(request: Request, env: Env): Promise<Response> {
+    const path = new URL(request.url).pathname.replace(/\/+$/, "") || "/";
+    try {
+      if (path === "/mcp") {
+        if (!(await authorised(request, env.CLAUDE_KEY))) return json({ error: "Unauthorised" }, 401);
+        return await mcp(request, env);
+      }
+      if (path.startsWith("/api/")) {
+        if (!(await authorised(request, env.APP_KEY))) return json({ error: "Unauthorised" }, 401);
+        return await api(request, env, path);
+      }
+      return json({ error: "Not found" }, 404);
+    } catch (e) {
+      if (e instanceof InputError) return json({ error: e.message }, 400);
+      console.error(e);
+      return json({ error: "Server error" }, 500);
+    }
+  },
+} satisfies ExportedHandler<Env>;
