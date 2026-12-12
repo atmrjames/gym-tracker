@@ -288,19 +288,19 @@ struct ActivityRowLayout: View {
                         .accessibilityLabel("Effort \(n), \(EffortScale.label(n))")
                 }
                 if let hr = avgHR {
-                    // The average's zone beside it, in its zone colour (James, 12 Dec).
+                    // The average, then its zone in the zone colour (James, 12 Dec).
                     let zone = HeartZones.mine.zone(for: hr)
                     HStack(spacing: 4) {
-                        Text("Z\(zone)").font(.caption2.weight(.heavy))
-                            // Dark text on the light cyan and lime of zones 2 and 3, white on the rest.
-                            .foregroundStyle(zone == 2 || zone == 3 ? Color.black.opacity(0.75) : .white)
-                            .padding(.horizontal, 4).padding(.vertical, 1)
-                            .background(HeartZones.colour(zone), in: .rect(cornerRadius: 4))
                         HStack(spacing: 2) {
                             Image(systemName: "heart.fill").font(.caption2)
                             Text("\(Int(hr.rounded()))").font(.caption.monospacedDigit())
                         }
                         .foregroundStyle(.red)
+                        Text("Z\(zone)").font(.caption2.weight(.heavy))
+                            // Dark text on the light cyan and lime of zones 2 and 3, white on the rest.
+                            .foregroundStyle(zone == 2 || zone == 3 ? Color.black.opacity(0.75) : .white)
+                            .padding(.horizontal, 4).padding(.vertical, 1)
+                            .background(HeartZones.colour(zone), in: .rect(cornerRadius: 4))
                     }
                     .fixedSize()
                     .accessibilityElement(children: .ignore)

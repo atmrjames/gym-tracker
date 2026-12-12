@@ -117,7 +117,9 @@ enum HealthWorkout {
     @discardableResult
     static func backfill(_ context: ModelContext, full: Bool = false) async -> BackfillReport? {
         guard UserDefaults.standard.bool(forKey: askedKey) else { return nil }
-        let lastKey = "health.backfill.v7"   // v7: heart rate (also from sets), calories, FitBod end times: one full pass
+        // v8: heart rate also from the Watch's readings over the session, when Health's copy of the workout has no
+        // average (FitBod's copies, 20 Nov on): one full pass.
+        let lastKey = "health.backfill.v8"
         let last = full ? nil : UserDefaults.standard.object(forKey: lastKey) as? Date
         if let last, last > .now.addingTimeInterval(-20 * 3600) { return nil }
         _ = await authorise()   // asks once more for Apple's estimated effort, added in this version
@@ -157,6 +159,12 @@ enum HealthWorkout {
             var hk = match(start: start, end: w.endedAt, in: gym)
             if hk == nil, w.exerciseNames.count == 1 { hk = match(start: start, end: w.endedAt, in: usable) }
             if hk == nil { report.noHealthWorkout += 1 }
+            if w.endedAt == nil, let hk, hk.endDate > start, (180...3 * 3600).contains(hk.duration) {
+                // FitBod's export has no end time: Health's copy of the session does (James, 11 Dec: gym rows had
+                // no duration).
+                w.endedAt = start.addingTimeInterval(hk.duration)
+                report.endTimes += 1
+            }
             if w.avgHeartRate == nil, let hk {
                 (w.avgHeartRate, w.maxHeartRate) = heartRate(of: hk)
                 if w.avgHeartRate != nil { report.heartRate += 1 }
@@ -170,11 +178,16 @@ enum HealthWorkout {
                     report.heartRate += 1
                 }
             }
-            if w.endedAt == nil, let hk, hk.endDate > start, (180...3 * 3600).contains(hk.duration) {
-                // FitBod's export has no end time: Health's copy of the session does (James, 11 Dec: gym rows had
-                // no duration).
-                w.endedAt = start.addingTimeInterval(hk.duration)
-                report.endTimes += 1
+            if w.avgHeartRate == nil, let end = w.endedAt, end > start, start > .now.addingTimeInterval(-2 * 365 * 86_400) {
+                // Health's workout had no average (FitBod's copies don't carry one), but the Watch was measuring
+                // all along: the readings over the session, as the heart-rate chart shows them (James, 12 Dec:
+                // rows only showed heart rate after the workout had been opened).
+                let readings = await heartRates(from: start, to: end)
+                if !readings.isEmpty {
+                    w.avgHeartRate = (readings.map(\.bpm).reduce(0, +) / Double(readings.count)).rounded()
+                    w.maxHeartRate = readings.map(\.bpm).max()
+                    report.heartRate += 1
+                }
             }
             if w.activeCalories == nil, let hk {
                 w.activeCalories = hk.statistics(for: HKQuantityType(.activeEnergyBurned))?.sumQuantity()?.doubleValue(for: .kilocalorie())
