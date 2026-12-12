@@ -79,7 +79,8 @@ struct RootView: View {
             Exporter.shared.catchUp()   // anything changed since the last export
         }
         .onOpenURL { router.open($0) }
-        .onChange(of: phase) { _, p in if p == .background { GymActions.syncWidget() } }
+        // On opening too, so an update's new widget layout shows without waiting for a change (James, 12 Dec).
+        .onChange(of: phase) { _, p in if p == .background || p == .active { GymActions.syncWidget() } }
         .sheet(item: $router.pendingPlan) { PlanImportView(text: $0.text, appendTo: $0.appendTo, autoStart: $0.autoStart).environment(router) }
         .alert("Can't open that", isPresented: Binding(get: { router.notice != nil }, set: { if !$0 { router.notice = nil } })) {
             Button("OK") { router.notice = nil }
