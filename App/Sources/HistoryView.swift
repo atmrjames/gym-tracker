@@ -394,12 +394,8 @@ struct MonthCalendar: View {
     /// Planned days by day key: a dashed ring in the plan's colour on today and later days.
     var planned: [String: DayPlan] = [:]
     private let cal = Calendar.current
-    @State private var dragX: CGFloat = 0
-    @State private var width: CGFloat = 0
-    /// True while a month slides into place, so a second swipe waits for it. Kept out of SwiftUI's state: changing
-    /// a @State here as the slide starts re-renders the card and drops the slide's animation, so the month popped in.
-    @State private var pager = Pager()
-    private final class Pager { var busy = false }
+    /// The month the pager shows: follows swipes, and is moved by the chevrons.
+    @State private var visible: Date?
 
     var body: some View {
         VStack(spacing: 8) {
@@ -411,37 +407,32 @@ struct MonthCalendar: View {
                 Button { shift(1) } label: { Image(systemName: "chevron.right") }
             }
             .buttonStyle(.borderless)
-            // A paged strip of last, this and next month that follows the finger and settles on a neighbour, so
-            // the next month slides in as this one slides out (James, 12 Dec: it used to fade). Every month takes
-            // six rows, so the card doesn't change height under the list.
-            HStack(alignment: .top, spacing: 0) {
-                ForEach([-1, 0, 1], id: \.self) { i in
-                    grid(cal.date(byAdding: .month, value: i, to: month)!).frame(width: width).accessibilityHidden(i != 0)
+            // The system's paging scroll view (James, 12 Dec: the hand-made drag sometimes grabbed a day instead
+            // of swiping). It tells a tap on a day from a swipe, and slides the next month in with the finger.
+            // Every month takes six rows, so the card doesn't change height under the list.
+            ScrollView(.horizontal) {
+                LazyHStack(alignment: .top, spacing: 0) {
+                    ForEach(months, id: \.self) { m in
+                        grid(m).containerRelativeFrame(.horizontal)
+                    }
                 }
+                .scrollTargetLayout()
             }
-            .offset(x: -width + dragX)
-            .frame(width: width, alignment: .leading)
-            .clipped()
-            .frame(maxWidth: .infinity)
-            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+            .scrollTargetBehavior(.paging)
+            .scrollPosition(id: $visible)
+            .scrollIndicators(.hidden)
+            .onAppear { visible = month }
+            .onChange(of: visible) { _, v in
+                guard let v, v != month else { return }
+                month = v
+                selected = nil
+            }
+            .onChange(of: month) { _, m in
+                if visible != m { withAnimation(.smooth(duration: 0.3)) { visible = m } }
+            }
             legendRow
         }
         .padding(.vertical, 4)
-        .contentShape(.rect)
-        .gesture(DragGesture(minimumDistance: 16)
-            .onChanged { g in
-                guard !pager.busy, abs(g.translation.width) > abs(g.translation.height) else { return }
-                dragX = g.translation.width
-            }
-            .onEnded { g in
-                guard !pager.busy else { return }
-                let x = g.predictedEndTranslation.width
-                if abs(g.translation.width) > abs(g.translation.height), abs(x) > width * 0.3 {
-                    shift(x < 0 ? 1 : -1)
-                } else {
-                    withAnimation(.snappy) { dragX = 0 }
-                }
-            })
         .sensoryFeedback(.selection, trigger: month)
     }
 
@@ -538,20 +529,21 @@ struct MonthCalendar: View {
 
     /// Slides the strip one month over, then makes that month the middle one without moving anything on screen.
     private func shift(_ months: Int) {
-        guard !pager.busy else { return }
-        pager.busy = true
-        withAnimation(.smooth(duration: 0.3)) {
-            dragX = months > 0 ? -width : width
-        } completion: {
-            var t = Transaction()
-            t.disablesAnimations = true
-            withTransaction(t) {
-                month = cal.date(byAdding: .month, value: months, to: month)!
-                selected = nil
-                dragX = 0
-            }
-            pager.busy = false
-        }
+        month = cal.date(byAdding: .month, value: months, to: month)!
+        selected = nil
+    }
+
+    /// Every month from the first with a workout (or two years back) to a year ahead, for the pager.
+    private var months: [Date] {
+        let thisMonth = cal.dateInterval(of: .month, for: .now)!.start
+        let first = marks.keys.min().flatMap { cal.dateInterval(of: .month, for: $0)?.start }
+            ?? cal.date(byAdding: .year, value: -2, to: thisMonth)!
+        let start = min(first, cal.dateInterval(of: .month, for: month)?.start ?? month)
+        var out: [Date] = []
+        var m = start
+        let end = cal.date(byAdding: .month, value: 12, to: thisMonth)!
+        while m <= end { out.append(m); m = cal.date(byAdding: .month, value: 1, to: m)! }
+        return out
     }
 }
 
