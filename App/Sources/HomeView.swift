@@ -53,8 +53,9 @@ struct HomeView: View {
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     HStack(spacing: 10) {
-                        Image("AppIconImage").resizable().frame(width: 34, height: 34)
-                            .clipShape(.rect(cornerRadius: 8))
+                        // The dumbbell symbol rather than the app icon (James, 12 Dec).
+                        Image(systemName: "dumbbell.fill").font(.title2.weight(.semibold))
+                            .foregroundStyle(ActivityStyle.gym.colour)
                         Text("Gym").font(.title.bold())
                     }
                     .fixedSize()

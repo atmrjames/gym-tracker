@@ -18,6 +18,8 @@ final class ActivityLog {
     }
 
     var all: [Activity] { gym + health }
+    /// The earliest workout or Health activity, where the recent list stops loading.
+    var firstDate: Date? { [gym.map(\.date).min(), health.map(\.date).min()].compactMap { $0 }.min() }
     /// Worked out once per change, not on every redraw of Home and History.
     private(set) var status = CycleStatus.compute([])
     private(set) var marks: [Date: ActivityCalendar.Mark] = [:]

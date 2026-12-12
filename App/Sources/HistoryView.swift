@@ -24,11 +24,17 @@ struct HistorySections: View {
         let total = activity.rows.count
         Section {
             WorkoutListRows(range: range, health: activity.health, kind: kind, deleting: $deleting)
-            if selectedDay == nil && showingThisMonth {
-                // The last two weeks; more a fortnight at a time (James, 11 Dec).
-                Button { withAnimation { recentDays += 14 } } label: {
-                    Label("Show more", systemImage: "chevron.down").frame(maxWidth: .infinity)
-                }
+            if selectedDay == nil && showingThisMonth && !reachedStart {
+                // More loads as the end of the list comes into view (James, 12 Dec: no Show more button). The task
+                // runs again each time the window grows, so while this row is still on screen (a filter that
+                // leaves few rows) it keeps going until the screen is full or history runs out.
+                HStack { Spacer(); ProgressView(); Spacer() }
+                    .listRowSeparator(.hidden)
+                    .task(id: "\(recentDays)|\(kind?.rawValue ?? "")") {
+                        try? await Task.sleep(for: .milliseconds(120))
+                        guard !Task.isCancelled, !reachedStart else { return }
+                        recentDays += kind == nil ? 14 : max(28, recentDays / 2)
+                    }
             }
         } header: {
             HStack {
@@ -65,6 +71,13 @@ struct HistorySections: View {
             }
         }
         .task { await activity.refresh(context.container) }
+        .onChange(of: kind) { recentDays = 14 }
+    }
+
+    /// The window already goes back past the first workout, so there's nothing more to load.
+    private var reachedStart: Bool {
+        guard let first = activity.firstDate else { return true }
+        return range.start <= first
     }
 
     static var thisMonth: Date { Calendar.current.dateInterval(of: .month, for: .now)!.start }
@@ -361,6 +374,9 @@ struct MonthCalendar: View {
     /// A light workout's type: its ring in that colour (James, 12 Dec: a walk's ring is yellow, golf's mint).
     var lightStyles: [Date: ActivityStyle] = [:]
     private let cal = Calendar.current
+    /// 1 when moving to a later month, -1 to an earlier one: which way the months slide.
+    @State private var direction = 1
+    @State private var dragX: CGFloat = 0
 
     var body: some View {
         VStack(spacing: 8) {
@@ -372,23 +388,33 @@ struct MonthCalendar: View {
                 Button { shift(1) } label: { Image(systemName: "chevron.right") }
             }
             .buttonStyle(.borderless)
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 7), spacing: 6) {
-                ForEach(weekdays.indices, id: \.self) { i in
-                    Text(weekdays[i]).font(.caption2).foregroundStyle(.secondary)
-                }
-                ForEach(cells.indices, id: \.self) { i in
-                    if let day = cells[i] { dayCell(day) } else { Color.clear.frame(height: 32) }
-                }
+            // The month slides with the finger, then the next one slides in from the side it was pushed
+            // towards (James, 12 Dec: it used to fade).
+            ZStack(alignment: .top) {
+                grid(month)
+                    .id(month)
+                    .transition(.asymmetric(insertion: .move(edge: direction > 0 ? .trailing : .leading),
+                                            removal: .move(edge: direction > 0 ? .leading : .trailing)))
             }
+            .offset(x: dragX)
+            .clipped()
             legendRow
         }
         .padding(.vertical, 4)
         .contentShape(.rect)
-        // Swipe sideways for the next or previous month (James, 12 Dec).
-        .gesture(DragGesture(minimumDistance: 24).onEnded { g in
-            guard abs(g.translation.width) > abs(g.translation.height) * 1.5, abs(g.translation.width) > 50 else { return }
-            withAnimation(.snappy) { shift(g.translation.width < 0 ? 1 : -1) }
-        })
+        .gesture(DragGesture(minimumDistance: 16)
+            .onChanged { g in
+                guard abs(g.translation.width) > abs(g.translation.height) else { return }
+                dragX = g.translation.width
+            }
+            .onEnded { g in
+                let x = g.predictedEndTranslation.width
+                if abs(g.translation.width) > abs(g.translation.height), abs(x) > 80 {
+                    shift(x < 0 ? 1 : -1)
+                } else {
+                    withAnimation(.snappy) { dragX = 0 }
+                }
+            })
         .sensoryFeedback(.selection, trigger: month)
     }
 
@@ -455,15 +481,35 @@ struct MonthCalendar: View {
     }
 
     /// Leading blanks, then each day of the month at the start of the day.
-    private var cells: [Date?] {
+    private var cells: [Date?] { cells(month) }
+
+    private func cells(_ month: Date) -> [Date?] {
         let range = cal.range(of: .day, in: .month, for: month)!
         let lead = (cal.component(.weekday, from: month) - cal.firstWeekday + 7) % 7
         return Array(repeating: nil, count: lead) + range.map { cal.date(byAdding: .day, value: $0 - 1, to: month)! }
     }
 
+    /// One month's days, for its own month so the one sliding out keeps its days.
+    private func grid(_ month: Date) -> some View {
+        let cells = cells(month)
+        return LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 7), spacing: 6) {
+            ForEach(weekdays.indices, id: \.self) { i in
+                Text(weekdays[i]).font(.caption2).foregroundStyle(.secondary)
+            }
+            ForEach(cells.indices, id: \.self) { i in
+                if let day = cells[i] { dayCell(day) } else { Color.clear.frame(height: 32) }
+            }
+        }
+        .frame(maxWidth: .infinity)
+    }
+
     private func shift(_ months: Int) {
-        month = cal.date(byAdding: .month, value: months, to: month)!
-        selected = nil
+        direction = months
+        withAnimation(.smooth(duration: 0.32)) {
+            month = cal.date(byAdding: .month, value: months, to: month)!
+            selected = nil
+            dragX = 0
+        }
     }
 }
 
