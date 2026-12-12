@@ -22,6 +22,7 @@ struct HomeView: View {
     var body: some View {
         NavigationStack(path: $path) {
             List {
+                StartSection(live: inProgress.first, start: startTapped)
                 CycleSection(log: activity)
                 RecoverySection(log: activity)
                 if !inProgress.isEmpty {
