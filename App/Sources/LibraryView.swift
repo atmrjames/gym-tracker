@@ -84,6 +84,7 @@ struct LibraryView: View {
                     }
                 }
                 }
+                }
             }
             .searchable(text: $search, prompt: "Exercise or muscle")
             .task { await activity.refresh(context.container) }
