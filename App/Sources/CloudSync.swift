@@ -1,0 +1,403 @@
+import Foundation
+import Security
+import SwiftData
+import SwiftUI
+import GymCore
+import GymStore
+
+/// The app's side of the Claude connector (worker/README.md). After each change (with the exports), and on
+/// opening: pull Claude's edits and apply them, upload what changed, then fetch plans waiting for Start.
+/// The app's store stays the record; the Worker holds a copy for Claude.
+@MainActor @Observable
+final class CloudSync {
+    static let shared = CloudSync()
+
+    private(set) var serverURL: URL?
+    private(set) var running = false
+    private(set) var lastSync: Date?
+    private(set) var problem: String?
+    private(set) var progress: String?
+    /// Plans Claude saved that the app hasn't imported or dismissed.
+    private(set) var plans: [SyncPlanOffer] = []
+    /// Claude's edits applied here, newest first (kept for Undo).
+    private(set) var edits: [AppliedEdit] = []
+
+    var isSetUp: Bool { serverURL != nil && Keychain.read(Self.keyAccount) != nil }
+
+    struct AppliedEdit: Codable, Identifiable, Equatable {
+        var change: SyncChange
+        var workoutName: String
+        var appliedAt: Date
+        var undone = false
+        /// The workout as it was, when the edit deleted it, so Undo can put it back.
+        var deletedCopy: SyncWorkout?
+        var id: Int { change.seq }
+    }
+
+    private struct State: Codable {
+        var workouts: [String: String] = [:]
+        var activities: [String: String] = [:]
+        var context: String?
+    }
+
+    private static let keyAccount = "cloud.appKey"
+    private var container: ModelContainer?
+    private var pending: Task<Void, Never>?
+    private let defaults = UserDefaults.standard
+    private static var folder: URL { URL.applicationSupportDirectory }
+    private static var stateURL: URL { folder.appending(path: "cloud-sync.json") }
+    private static var editsURL: URL { folder.appending(path: "cloud-edits.json") }
+
+    private init() {
+        serverURL = defaults.string(forKey: "cloud.url").flatMap(URL.init(string:))
+        lastSync = defaults.object(forKey: "cloud.last") as? Date
+        if let data = try? Data(contentsOf: Self.editsURL) { edits = (try? JSONDecoder().decode([AppliedEdit].self, from: data)) ?? [] }
+        if let data = defaults.data(forKey: "cloud.plans") { plans = (try? JSONDecoder().decode([SyncPlanOffer].self, from: data)) ?? [] }
+    }
+
+    func attach(_ container: ModelContainer) { self.container = container }
+
+    // MARK: Setup
+
+    /// Checks the address and key against the server before keeping them. Nil on success, else what went wrong.
+    func connect(url text: String, key: String) async -> String? {
+        var address = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !address.hasPrefix("https://") { address = "https://" + address }
+        while address.hasSuffix("/") { address.removeLast() }
+        if address.hasSuffix("/mcp") { address.removeLast(4) }
+        guard let url = URL(string: address), url.host() != nil else { return "That isn't a web address." }
+        let key = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        do {
+            _ = try await request("GET", "/api/status", base: url, key: key)
+        } catch {
+            return error.localizedDescription
+        }
+        Keychain.save(key, account: Self.keyAccount)
+        serverURL = url
+        defaults.set(url.absoluteString, forKey: "cloud.url")
+        problem = nil
+        schedule(after: 0)
+        return nil
+    }
+
+    /// Forgets the server here (the Worker keeps its copy).
+    func disconnect() {
+        Keychain.delete(Self.keyAccount)
+        serverURL = nil
+        defaults.removeObject(forKey: "cloud.url")
+        try? FileManager.default.removeItem(at: Self.stateURL)
+        plans = []
+        defaults.removeObject(forKey: "cloud.plans")
+    }
+
+    // MARK: Syncing
+
+    /// Syncs a few seconds after the last change, so a burst of edits uploads once.
+    func schedule(after seconds: Double = 5) {
+        guard isSetUp else { return }
+        pending?.cancel()
+        pending = Task {
+            try? await Task.sleep(for: .seconds(seconds))
+            guard !Task.isCancelled else { return }
+            await syncNow()
+        }
+    }
+
+    func syncNow() async {
+        guard let container, isSetUp, !running else { return }
+        running = true
+        defer { running = false; progress = nil }
+        do {
+            let changed = try await pullEdits(container)
+            try await uploadWorkouts(container)
+            try await uploadActivities()
+            try await uploadContext(container)
+            try await fetchPlans()
+            lastSync = .now
+            defaults.set(lastSync, forKey: "cloud.last")
+            problem = nil
+            if changed {
+                Exporter.shared.schedule()
+                await ActivityLog.shared.refresh(container, force: true)
+            }
+        } catch {
+            problem = error.localizedDescription
+        }
+    }
+
+    /// Claude's edits, in order. Returns true if any changed the store.
+    private func pullEdits(_ container: ModelContainer) async throws -> Bool {
+        struct Page: Decodable { var changes: [SyncChange] }
+        let page = try JSONDecoder().decode(Page.self, from: try await request("GET", "/api/changes"))
+        guard !page.changes.isEmpty else { return false }
+        progress = "Applying \(page.changes.count) edit\(page.changes.count == 1 ? "" : "s") from Claude"
+        var applied: [AppliedEdit] = []
+        for change in page.changes {
+            let (result, name, copy) = try await Background.run(container) { context in
+                let store = GymStore(context)
+                let name = UUID(uuidString: change.workoutUid).flatMap { try? store.workout(uid: $0)?.name } ?? ""
+                var copy: SyncWorkout?
+                let result = try store.apply(change) { copy = $0 }
+                return (result, name, copy)
+            }
+            if result == .needsRestore {
+                let doc = try JSONDecoder().decode(SyncWorkout.self, from: try await request("GET", "/api/workouts/\(change.workoutUid)"))
+                try await Background.run(container) { try GymStore($0).restore(doc) }
+            }
+            if result != .skipped {
+                applied.append(AppliedEdit(change: change, workoutName: name.isEmpty ? (copy?.name ?? "") : name, appliedAt: .now, deletedCopy: copy))
+            }
+        }
+        let upTo = page.changes.map(\.seq).max()!
+        _ = try await request("POST", "/api/changes/ack", body: ["upTo": upTo])
+        edits = Array((applied.reversed() + edits).prefix(100))
+        saveEdits()
+        return !applied.isEmpty
+    }
+
+    private func uploadWorkouts(_ container: ModelContainer) async throws {
+        let docs = try await Background.run(container) { context in try GymStore(context).records().map { SyncWorkout($0) } }
+        var state = loadState()
+        let plan = SyncPlan(items: docs, uid: \.uid, fingerprint: \.fingerprint, previous: state.workouts)
+        let all = plan.upload + plan.deleted.map { SyncWorkout(deleted: $0) }
+        guard !all.isEmpty else { return }
+        // Pages of 50 keep each request inside the free plan's CPU limit (the first upload is ~840 workouts).
+        for start in stride(from: 0, to: all.count, by: 50) {
+            let page = Array(all[start..<min(start + 50, all.count)])
+            progress = all.count > 50 ? "Uploading workouts \(min(start + 50, all.count)) of \(all.count)" : "Uploading workouts"
+            _ = try await request("PUT", "/api/workouts", body: ["workouts": page])
+            for doc in page {
+                if doc.deleted == true { state.workouts[doc.uid] = nil } else { state.workouts[doc.uid] = plan.fingerprints[doc.uid] }
+            }
+            saveState(state)
+        }
+    }
+
+    private func uploadActivities() async throws {
+        guard let health = ActivityLog.shared.cardio else { return }
+        let docs = health.map { SyncActivity($0) }
+        var state = loadState()
+        let plan = SyncPlan(items: docs, uid: \.uid, fingerprint: \.fingerprint, previous: state.activities)
+        let all = plan.upload + plan.deleted.map { SyncActivity(deleted: $0) }
+        for start in stride(from: 0, to: all.count, by: 200) {
+            let page = Array(all[start..<min(start + 200, all.count)])
+            _ = try await request("PUT", "/api/activities", body: ["activities": page])
+            for doc in page {
+                if doc.deleted == true { state.activities[doc.uid] = nil } else { state.activities[doc.uid] = plan.fingerprints[doc.uid] }
+            }
+            saveState(state)
+        }
+    }
+
+    private func uploadContext(_ container: ModelContainer) async throws {
+        let markdown = try await ExportBuilder.context(container, contextLog: Exporter.shared.contextLogInfo(),
+                                                       cardio: ActivityLog.shared.cardio)
+        // The pack carries the time it was made, which changes every time: compare without that line.
+        let fingerprint = SyncFingerprint.of(markdown.split(separator: "\n").filter { !$0.hasPrefix("- Generated:") }.joined(separator: "\n"))
+        var state = loadState()
+        guard state.context != fingerprint else { return }
+        _ = try await request("PUT", "/api/context", body: ["markdown": markdown])
+        state.context = fingerprint
+        saveState(state)
+    }
+
+    private func fetchPlans() async throws {
+        struct Page: Decodable { var plans: [SyncPlanOffer] }
+        plans = try JSONDecoder().decode(Page.self, from: try await request("GET", "/api/plans")).plans
+        defaults.set(try? JSONEncoder().encode(plans), forKey: "cloud.plans")
+    }
+
+    // MARK: Plans
+
+    /// The plan to offer at Start today: one for today, else one with no date.
+    func planForToday() -> SyncPlanOffer? {
+        let today = SyncDate.string(.now)!.prefix(10)
+        return plans.first { $0.workoutDate == String(today) } ?? plans.first { $0.workoutDate == nil }
+    }
+
+    /// The plan was imported (or dismissed) here: the Worker stops offering it.
+    func mark(planID: String, _ status: String) {
+        plans.removeAll { $0.planId == planID }
+        defaults.set(try? JSONEncoder().encode(plans), forKey: "cloud.plans")
+        Task { _ = try? await request("POST", "/api/plans/\(planID.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? planID)", body: ["status": status]) }
+    }
+
+    // MARK: Undo
+
+    /// Reverses one of Claude's edits here; the next sync uploads the result.
+    func undo(_ edit: AppliedEdit) async -> String? {
+        guard let container, !edit.undone else { return nil }
+        let inverse = edit.change.inverse
+        do {
+            let result = try await Background.run(container) { try GymStore($0).apply(inverse) }
+            if result == .needsRestore {
+                guard let copy = edit.deletedCopy else { return "This workout can't be put back here." }
+                try await Background.run(container) { try GymStore($0).restore(copy) }
+            } else if result == .skipped {
+                return "That set or workout is no longer here."
+            }
+        } catch {
+            return error.localizedDescription
+        }
+        if let i = edits.firstIndex(of: edit) { edits[i].undone = true }
+        saveEdits()
+        Exporter.shared.schedule()
+        await ActivityLog.shared.refresh(container, force: true)
+        return nil
+    }
+
+    // MARK: Plumbing
+
+    private func loadState() -> State {
+        (try? Data(contentsOf: Self.stateURL)).flatMap { try? JSONDecoder().decode(State.self, from: $0) } ?? State()
+    }
+
+    private func saveState(_ state: State) {
+        try? FileManager.default.createDirectory(at: Self.folder, withIntermediateDirectories: true)
+        try? JSONEncoder().encode(state).write(to: Self.stateURL, options: .atomic)
+    }
+
+    private func saveEdits() {
+        try? FileManager.default.createDirectory(at: Self.folder, withIntermediateDirectories: true)
+        try? JSONEncoder().encode(edits).write(to: Self.editsURL, options: .atomic)
+    }
+
+    struct ServerError: LocalizedError {
+        var errorDescription: String?
+    }
+
+    private func request(_ method: String, _ path: String, body: (any Encodable)? = nil,
+                         base: URL? = nil, key: String? = nil) async throws -> Data {
+        guard let base = base ?? serverURL, let key = key ?? Keychain.read(Self.keyAccount) else {
+            throw ServerError(errorDescription: "Not connected to Claude.")
+        }
+        var r = URLRequest(url: URL(string: base.absoluteString + path)!)
+        r.httpMethod = method
+        r.timeoutInterval = 60
+        r.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
+        if let body {
+            r.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            r.httpBody = try JSONEncoder().encode(AnyEncodable(body))
+        }
+        let (data, response) = try await URLSession.shared.data(for: r)
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard (200..<300).contains(status) else {
+            struct Failure: Decodable { var error: String }
+            let message = (try? JSONDecoder().decode(Failure.self, from: data))?.error ?? "HTTP \(status)"
+            throw ServerError(errorDescription: status == 401 ? "The server refused the app key. Check it in Settings › Claude." : message)
+        }
+        return data
+    }
+}
+
+private struct AnyEncodable: Encodable {
+    let value: any Encodable
+    init(_ value: any Encodable) { self.value = value }
+    func encode(to encoder: Encoder) throws { try value.encode(to: encoder) }
+}
+
+/// The app key lives in the Keychain, this device only.
+enum Keychain {
+    private static let service = "com.atmrjames.gymtracker.cloud"
+
+    static func save(_ value: String, account: String) {
+        delete(account)
+        let item: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: account,
+            kSecValueData as String: Data(value.utf8), kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
+        ]
+        SecItemAdd(item as CFDictionary, nil)
+    }
+
+    static func read(_ account: String) -> String? {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service, kSecAttrAccount as String: account,
+            kSecReturnData as String: true, kSecMatchLimit as String: kSecMatchLimitOne,
+        ]
+        var out: AnyObject?
+        guard SecItemCopyMatching(query as CFDictionary, &out) == errSecSuccess, let data = out as? Data else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+
+    static func delete(_ account: String) {
+        SecItemDelete([kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
+                       kSecAttrAccount as String: account] as CFDictionary)
+    }
+}
+
+// MARK: Settings
+
+struct ClaudeSection: View {
+    @State private var sync = CloudSync.shared
+    @State private var address = ""
+    @State private var key = ""
+    @State private var message: String?
+    @State private var connecting = false
+
+    var body: some View {
+        Section {
+            if sync.isSetUp {
+                LabeledContent("Server", value: sync.serverURL?.host() ?? "")
+                if let progress = sync.progress {
+                    HStack { Text(progress); Spacer(); ProgressView() }
+                } else if let last = sync.lastSync {
+                    LabeledContent("Last sync", value: last.formatted(.relative(presentation: .named)))
+                }
+                if let problem = sync.problem { Text(problem).font(.caption).foregroundStyle(.orange) }
+                Button("Sync now") { Task { await sync.syncNow() } }.disabled(sync.running)
+                if !sync.edits.isEmpty {
+                    NavigationLink { ClaudeEditsView() } label: { LabeledContent("Edits from Claude", value: "\(sync.edits.count)") }
+                }
+                Button("Disconnect", role: .destructive) { sync.disconnect() }
+            } else {
+                TextField("Server address", text: $address)
+                    .textContentType(.URL).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
+                SecureField("App key", text: $key)
+                Button {
+                    connecting = true
+                    Task {
+                        message = await sync.connect(url: address, key: key)
+                        connecting = false
+                        if message == nil { key = "" }
+                    }
+                } label: {
+                    HStack { Text("Connect"); if connecting { Spacer(); ProgressView() } }
+                }
+                .disabled(address.isEmpty || key.isEmpty || connecting)
+                if let message { Text(message).font(.caption).foregroundStyle(.orange) }
+            }
+        } header: {
+            Text("Claude")
+        } footer: {
+            Text("Keeps a copy of your workouts, Health activities and context pack on your own server, so Claude can read them, send plans (Start offers today's) and fix logged sets. Every edit Claude makes is listed here and can be undone. The OneDrive exports carry on as before.")
+        }
+    }
+}
+
+struct ClaudeEditsView: View {
+    @State private var sync = CloudSync.shared
+    @State private var message: String?
+
+    var body: some View {
+        List {
+            if let message { Text(message).foregroundStyle(.orange) }
+            ForEach(sync.edits) { edit in
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        Text(edit.workoutName.isEmpty ? "Workout" : edit.workoutName).font(.headline)
+                        Spacer()
+                        Text(edit.appliedAt, format: .dateTime.day().month().hour().minute()).font(.caption).foregroundStyle(.secondary)
+                    }
+                    Text(edit.change.summary).font(.callout)
+                    if let reason = edit.change.reason, !reason.isEmpty { Text(reason).font(.caption).foregroundStyle(.secondary) }
+                    if edit.undone {
+                        Text("Undone").font(.caption).foregroundStyle(.secondary)
+                    } else {
+                        Button("Undo") { Task { message = await sync.undo(edit) } }.font(.callout).buttonStyle(.borderless)
+                    }
+                }
+            }
+        }
+        .navigationTitle("Edits from Claude")
+    }
+}
