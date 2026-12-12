@@ -211,6 +211,8 @@ struct ExerciseCard: View {
     @State private var showInfo = false
     @State private var showTips = false
     @State private var showHistory = false
+    @State private var swapping = false
+    @State private var library = ExerciseLibrary()
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -247,6 +249,13 @@ struct ExerciseCard: View {
                     }
                     .accessibilityLabel("Tips")
                 }
+                if workout.status != .completed && entry.orderedSets.contains(where: { $0.status == .planned }) {
+                    // Swap for another exercise (James, 12 Dec), e.g. when the machine is taken.
+                    Button { swapping = true } label: {
+                        Image(systemName: "arrow.triangle.2.circlepath").font(.title3)
+                    }
+                    .accessibilityLabel("Swap exercise")
+                }
                 if precaution != nil {
                     Button { showInfo.toggle() } label: {
                         // Orange, so it's never missed even though it's tucked away.
@@ -276,6 +285,10 @@ struct ExerciseCard: View {
                 && entry.orderedSets.contains(where: { $0.status == .completed }) { feedback }
         }
         .padding(.vertical, 4)
+        .sheet(isPresented: $swapping) {
+            NavigationStack { SwapExercisePicker(entry: entry, library: library) }
+                .task { library = (try? GymStore(context).library()) ?? ExerciseLibrary() }
+        }
     }
 
     private func rir(_ label: String, _ stored: Double?, right: Bool) -> some View {

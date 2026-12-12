@@ -78,6 +78,51 @@ enum WorkoutEdit {
         addSet(to: entry, context)
     }
 
+    /// Swaps an exercise for another (James, 12 Dec: a machine is taken, or something doesn't feel right).
+    /// Nothing done yet: it's renamed in place. Some sets done: those stay logged under the old exercise and the
+    /// sets still to do move to the new one, just after it (its own block for a single exercise, the same
+    /// superset round otherwise). The sets keep their reps, rest and effort targets; weights come from the new
+    /// exercise's last time, as the old exercise's loads don't carry over.
+    static func swap(_ entry: WorkoutExercise, to name: String, _ context: ModelContext) {
+        guard name != entry.exerciseName, let block = entry.block, let workout = block.workout else { return }
+        let old = entry.exerciseName
+        let target: WorkoutExercise
+        if entry.orderedSets.allSatisfy({ $0.status == .planned }) {
+            target = entry
+        } else {
+            target = WorkoutExercise(order: 0, exerciseName: name)
+            context.insert(target)
+            if block.kindRaw == BlockType.single.rawValue {
+                for b in workout.orderedBlocks where b.order > block.order { b.order += 1 }
+                let single = WorkoutBlock(order: block.order + 1)
+                context.insert(single)
+                single.workout = workout
+                target.block = single
+            } else {
+                for e in block.orderedExercises where e.order > entry.order { e.order += 1 }
+                target.order = entry.order + 1
+                target.block = block
+            }
+            for s in entry.orderedSets where s.status == .planned { s.workoutExercise = target }
+            target.notes = entry.notes
+        }
+        target.exerciseName = name
+        var d = FetchDescriptor<Exercise>(predicate: #Predicate { $0.name == name })
+        d.fetchLimit = 1
+        target.exercise = try? context.fetch(d).first
+        target.weightModeRaw = target.exercise?.weightModeRaw
+        target.sideModeRaw = target.exercise?.sideModeRaw
+        target.logsEachSide = false
+        target.cue = nil
+        target.progression = nil
+        target.notes = [target.notes, "Swapped from \(old)."].compactMap { $0 }.joined(separator: " ")
+        let last = target.lastTime(excluding: workout).sets
+        for (i, s) in target.orderedSets.filter({ $0.status == .planned }).enumerated() {
+            s.targetWeightKg = s.kind == .working ? (last.indices.contains(i) ? last[i] : last.last)?.weightKg : nil
+        }
+        save(context, workout)
+    }
+
     static func delete(_ entry: WorkoutExercise, _ context: ModelContext) {
         let block = entry.block
         let workout = block?.workout
@@ -313,6 +358,7 @@ struct WorkoutEditForm: View {
     @Environment(\.modelContext) private var context
     @State private var editingSet: WorkoutSet?
     @State private var addingExercise = false
+    @State private var swapping: WorkoutExercise?
     @State private var library = ExerciseLibrary()
 
     private var finished: Bool { workout.status == .completed }
@@ -341,6 +387,9 @@ struct WorkoutEditForm: View {
             NavigationStack {
                 ExercisePicker(title: "Add exercise", library: library) { WorkoutEdit.addExercise($0, to: workout, context) }
             }
+        }
+        .sheet(item: $swapping) { entry in
+            NavigationStack { SwapExercisePicker(entry: entry, library: library) }
         }
         .task { library = (try? GymStore(context).library()) ?? ExerciseLibrary() }
         .onDisappear { WorkoutEdit.save(context, workout) }
@@ -387,6 +436,9 @@ struct WorkoutEditForm: View {
                             Button("Take out of superset", systemImage: "link.badge.minus") { WorkoutEdit.split(entry, context) }
                         }
                         Button("Add ramp set", systemImage: "stairs") { WorkoutEdit.addSet(to: entry, kind: .ramp, context) }
+                        if entry.orderedSets.contains(where: { $0.status == .planned }) {
+                            Button("Swap exercise", systemImage: "arrow.triangle.2.circlepath") { swapping = entry }
+                        }
                     }
                     Button("Remove exercise", systemImage: "trash", role: .destructive) { WorkoutEdit.delete(entry, context) }
                 } label: { Image(systemName: "ellipsis.circle").font(.title3) }
@@ -399,6 +451,47 @@ struct WorkoutEditForm: View {
         case .skipped: "Skipped: \(SetRow.target(set))"
         case .planned: SetRow.target(set)
         case .completed: set.summary
+        }
+    }
+}
+
+/// Picks the exercise to swap in: ones that work the same muscles first, then everything (searchable).
+struct SwapExercisePicker: View {
+    let entry: WorkoutExercise
+    let library: ExerciseLibrary
+    @Environment(\.modelContext) private var context
+    @Environment(\.dismiss) private var dismiss
+    @State private var search = ""
+
+    var body: some View {
+        let similar = library.alternatives(to: entry.exerciseName)
+        let all = library.exercises.filter {
+            $0.name != entry.exerciseName && $0.preference != .avoid
+                && (search.isEmpty || $0.name.localizedCaseInsensitiveContains(search))
+        }
+        List {
+            if search.isEmpty && !similar.isEmpty {
+                Section("Same muscles") { ForEach(similar, id: \.name) { row($0) } }
+            }
+            Section(search.isEmpty ? "All exercises" : "Results") { ForEach(all, id: \.name) { row($0) } }
+        }
+        .searchable(text: $search)
+        .navigationTitle("Swap \(entry.exerciseName)")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
+    }
+
+    private func row(_ e: ExerciseRef) -> some View {
+        Button {
+            WorkoutEdit.swap(entry, to: e.name, context)
+            dismiss()
+        } label: {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(e.name).foregroundStyle(.primary)
+                if !e.primaryMuscles.isEmpty {
+                    Text(e.primaryMuscles.map(\.displayName).joined(separator: ", ")).font(.caption).foregroundStyle(.secondary)
+                }
+            }
         }
     }
 }
