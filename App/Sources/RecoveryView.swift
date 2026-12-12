@@ -140,7 +140,9 @@ extension MuscleRecovery {
     var readyText: String {
         guard let at = readyAt else { return "Ready" }
         let cal = Calendar.current
-        let time = at.formatted(.dateTime.hour())
+        // To the hour, in the phone's own clock style ("01:00" or "1:00 am"): .hour() alone gave a bare "01".
+        let hour = cal.dateInterval(of: .hour, for: at.addingTimeInterval(1800))?.start ?? at
+        let time = hour.formatted(date: .omitted, time: .shortened)
         if cal.isDateInToday(at) { return "Ready today \(time)" }
         if cal.isDateInTomorrow(at) { return "Ready tomorrow \(time)" }
         return "Ready " + at.formatted(.dateTime.weekday(.abbreviated)) + " \(time)"
