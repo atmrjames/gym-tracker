@@ -195,9 +195,8 @@ private struct WorkoutListRows: View {
 
     var body: some View {
         let items = self.items
-        if items.isEmpty {
-            Text(ActivityLog.shared.rows.isEmpty ? "Import your FitBod history in Settings." : "Nothing in these days.")
-                .foregroundStyle(.secondary)
+        if items.isEmpty && ActivityLog.shared.rows.isEmpty {
+            Text("Import your FitBod history in Settings.").foregroundStyle(.secondary)
         }
         ForEach(items) { item in
             switch item {
@@ -475,8 +474,13 @@ struct MonthCalendar: View {
                     case .notCounted: Circle().stroke(lightStyles[day]?.colour ?? Color.primary, lineWidth: 2)
                     case nil:
                         if let plan = planned[DayPlan.key(day)], day >= cal.startOfDay(for: .now) {
-                            Circle().fill(plan.style.colour.opacity(0.15))
-                                .overlay(Circle().strokeBorder(plan.style.colour, style: StrokeStyle(lineWidth: 1.5, dash: [3, 2])))
+                            if plan == .rest && cal.isDateInToday(day) {
+                                // Today's rest is confirmed, not just planned: solid.
+                                Circle().fill(plan.style.colour.opacity(0.35))
+                            } else {
+                                Circle().fill(plan.style.colour.opacity(0.15))
+                                    .overlay(Circle().strokeBorder(plan.style.colour, style: StrokeStyle(lineWidth: 1.5, dash: [3, 2])))
+                            }
                         }
                     }
                 }

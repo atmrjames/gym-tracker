@@ -174,11 +174,12 @@ struct CycleSection: View {
             VStack(alignment: .leading, spacing: 14) {
                 HStack(alignment: .top) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(status.restDue ? "Rest day" : status.today ? "Done for today" : "Active day")
+                        let resting = status.restDue || (!status.today && PlanStore.shared.plan(for: .now) == .rest)
+                        Text(resting ? "Rest day" : status.today ? "Done for today" : "Active day")
                             .font(.title2.bold())
-                            .foregroundStyle(status.restDue ? Color.indigo : Color.accentColor)
+                            .foregroundStyle(resting ? Color.indigo : Color.accentColor)
                             .contentTransition(.interpolate)
-                        Text(status.restDue ? "Three days on. Recover today." : status.today ? "\(status.lastFour) of the last 4 days active." : "\(status.active) of the last 3 days active.")
+                        Text(status.restDue ? "Three days on. Recover today." : resting ? "Resting today." : status.today ? "\(status.lastFour) of the last 4 days active." : "\(status.active) of the last 3 days active.")
                             .font(.subheadline).foregroundStyle(.secondary)
                     }
                     Spacer()
@@ -225,7 +226,13 @@ struct CycleSection: View {
                             Image(systemName: style.symbol).foregroundStyle(style.colour)
                                 .frame(maxWidth: .infinity, minHeight: 52)
                                 .background(style.colour.opacity(0.16), in: .rect(cornerRadius: 12))
+                        } else if isToday, PlanStore.shared.plan(for: date) == .rest {
+                            // Rest planned for today is confirmed straight away: nothing to do for it.
+                            Image(systemName: "moon.zzz.fill").foregroundStyle(.indigo)
+                                .frame(maxWidth: .infinity, minHeight: 52)
+                                .background(Color.indigo.opacity(0.16), in: .rect(cornerRadius: 12))
                         } else if isToday, let plan = PlanStore.shared.plan(for: date) {
+                            // Anything else stays planned (dashed) until it's been done.
                             // Today's plan from the calendar, dashed until it's done.
                             Image(systemName: plan.style.symbol).foregroundStyle(plan.style.colour)
                                 .frame(maxWidth: .infinity, minHeight: 52)

@@ -133,7 +133,8 @@ enum GymActions {
         var styles = dayStyles()
         if styles[3] == nil, let plan = PlanStore.shared.plan(for: .now) {
             styles[3] = plan.style
-            s.todayPlanned = true
+            // A rest day needs nothing doing, so it's confirmed rather than planned (James, 12 Dec): a solid tile.
+            s.todayPlanned = plan != .rest
         }
         s.daySymbols = styles.map { $0?.symbol }
         s.dayColours = styles.map { style in

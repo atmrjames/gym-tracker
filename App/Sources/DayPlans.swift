@@ -59,7 +59,6 @@ extension DayPlan {
 struct DayPlanRow: View {
     let day: Date
     @State private var store = PlanStore.shared
-    @State private var log = ActivityLog.shared
 
     var body: some View {
         let plan = store.plan(for: day)
@@ -76,20 +75,19 @@ struct DayPlanRow: View {
                 if let plan {
                     ActivityBadge(style: plan.style)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("Planned").font(.caption).foregroundStyle(.secondary)
-                        Text(plan.label).font(.body.weight(.semibold)).foregroundStyle(.primary)
+                        // Rest today is confirmed; anything else is planned until it's been done (James, 12 Dec).
+                        let confirmedRest = plan == .rest && Calendar.current.isDateInToday(day)
+                        Text(confirmedRest ? "Confirmed" : "Planned").font(.caption).foregroundStyle(.secondary)
+                        Text(confirmedRest ? "Rest day" : plan.label).font(.body.weight(.semibold)).foregroundStyle(.primary)
                     }
                 } else {
                     Image(systemName: "calendar.badge.plus").font(.title3).foregroundStyle(.tint).frame(width: 36, height: 36)
-                    Text("Plan this day").foregroundStyle(.primary)
+                    Text(Calendar.current.isDateInToday(day) ? "Plan today or rest" : "Plan this day").foregroundStyle(.primary)
                 }
                 Spacer()
                 Image(systemName: "chevron.up.chevron.down").font(.footnote).foregroundStyle(.tertiary)
             }
         }
         .sensoryFeedback(.selection, trigger: plan)
-        ForEach(store.warnings(log), id: \.self) { w in
-            Label(w, systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.orange)
-        }
     }
 }
