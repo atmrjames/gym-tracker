@@ -106,23 +106,35 @@ struct HomeView: View {
         .sheet(isPresented: $showingSettings) { DataView() }
     }
 
-    /// Resume what's under way; else the plan on the clipboard (straight in when nothing needs deciding); else
+    /// Resume what's under way; else Claude's plan for today; else the plan on the clipboard (straight in when nothing needs deciding); else
     /// an empty workout. A plan already done or under way isn't started again.
     private func startTapped() {
         if let live = inProgress.first { path = NavigationPath([live]); return }
-        // hasStrings doesn't ask for paste permission; reading does, unless Settings › Gym › Paste from Other Apps
-        // is set to Allow.
-        if UIPasteboard.general.hasStrings, let text = UIPasteboard.general.string, CSVKind.detect(text) == .plan {
-            let store = GymStore(context)
-            let plan = PlanParser.parse(text, library: (try? store.library()) ?? ExerciseLibrary()).plan
-            let done = plan.flatMap { try? store.workout(uid: WorkoutRecord(plan: $0).id) }
-                .map { $0.statusRaw != WorkoutStatus.planned.rawValue } ?? false
-            if !done {
-                router.pendingPlan = PendingPlan(text: text, autoStart: true)
+        // A plan Claude sent for today (or undated) comes first: it's newer than anything left on the clipboard.
+        if let offer = CloudSync.shared.planForToday() {
+            if alreadyStarted(offer.csv) {
+                CloudSync.shared.mark(planID: offer.planId, "imported")
+            } else {
+                router.pendingPlan = PendingPlan(text: offer.csv, autoStart: true, cloudPlanID: offer.planId)
                 return
             }
         }
+        // hasStrings doesn't ask for paste permission; reading does, unless Settings › Gym › Paste from Other Apps
+        // is set to Allow.
+        if UIPasteboard.general.hasStrings, let text = UIPasteboard.general.string, CSVKind.detect(text) == .plan,
+           !alreadyStarted(text) {
+            router.pendingPlan = PendingPlan(text: text, autoStart: true)
+            return
+        }
         startEmpty()
+    }
+
+    /// A plan already done or under way isn't started again.
+    private func alreadyStarted(_ text: String) -> Bool {
+        let store = GymStore(context)
+        let plan = PlanParser.parse(text, library: (try? store.library()) ?? ExerciseLibrary()).plan
+        return plan.flatMap { try? store.workout(uid: WorkoutRecord(plan: $0).id) }
+            .map { $0.statusRaw != WorkoutStatus.planned.rawValue } ?? false
     }
 
     /// Paste a plan or add exercises once it's going.
