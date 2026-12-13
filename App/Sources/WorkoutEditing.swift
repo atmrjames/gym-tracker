@@ -86,6 +86,7 @@ enum WorkoutEdit {
     static func swap(_ entry: WorkoutExercise, to name: String, _ context: ModelContext) {
         guard name != entry.exerciseName, let block = entry.block, let workout = block.workout else { return }
         let old = entry.exerciseName
+        let ramps = rampBlocks(before: block, named: old)
         let target: WorkoutExercise
         if entry.orderedSets.allSatisfy({ $0.status == .planned }) {
             target = entry
@@ -106,12 +107,29 @@ enum WorkoutEdit {
             for s in entry.orderedSets where s.status == .planned { s.workoutExercise = target }
             target.notes = entry.notes
         }
-        target.exerciseName = name
         var d = FetchDescriptor<Exercise>(predicate: #Predicate { $0.name == name })
         d.fetchLimit = 1
-        target.exercise = try? context.fetch(d).first
-        target.weightModeRaw = target.exercise?.weightModeRaw
-        target.sideModeRaw = target.exercise?.sideModeRaw
+        let exercise = try? context.fetch(d).first
+        target.exerciseName = name
+        target.exercise = exercise
+        target.weightModeRaw = exercise?.weightModeRaw
+        target.sideModeRaw = exercise?.sideModeRaw
+        // Ramps planned as their own block just before (they're done with the superset, matched by name): not
+        // started yet, they become the new exercise's warm-ups; part done, the rest are skipped, as they were
+        // building up to the old exercise.
+        for r in ramps {
+            let sets = r.orderedSets
+            if sets.allSatisfy({ $0.status == .planned }) {
+                r.exerciseName = name
+                r.exercise = exercise
+                r.weightModeRaw = exercise?.weightModeRaw
+                r.sideModeRaw = exercise?.sideModeRaw
+                r.cue = nil
+                for s in sets { s.targetWeightKg = nil }
+            } else {
+                for s in sets where s.status == .planned { s.statusRaw = SetStatus.skipped.rawValue }
+            }
+        }
         target.logsEachSide = false
         target.cue = nil
         target.progression = nil
@@ -121,6 +139,19 @@ enum WorkoutEdit {
             s.targetWeightKg = s.kind == .working ? (last.indices.contains(i) ? last[i] : last.last)?.weightKg : nil
         }
         save(context, workout)
+    }
+
+    /// The ramp-only single blocks straight before a block whose exercise has this name.
+    private static func rampBlocks(before block: WorkoutBlock, named name: String) -> [WorkoutExercise] {
+        guard let blocks = block.workout?.orderedBlocks, let i = blocks.firstIndex(where: { $0 === block }) else { return [] }
+        var out: [WorkoutExercise] = []
+        for b in blocks[..<i].reversed() {
+            let entries = b.orderedExercises
+            guard b.kindRaw == BlockType.single.rawValue, entries.count == 1, !entries[0].orderedSets.isEmpty,
+                  entries[0].orderedSets.allSatisfy({ $0.kind == .ramp || $0.kind == .warmup }) else { break }
+            if entries[0].exerciseName.lowercased() == name.lowercased() { out.append(entries[0]) }
+        }
+        return out
     }
 
     static func delete(_ entry: WorkoutExercise, _ context: ModelContext) {
