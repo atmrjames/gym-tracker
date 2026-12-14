@@ -79,6 +79,9 @@ struct HistorySections: View {
                 }
             }
         }
+        // Blank room below the list, so a short or empty one (a quiet day, a new month) never shrinks the page
+        // and makes it jump while you're scrolling the calendar (James, 14 Dec).
+        Section { Color.clear.frame(height: 480).listRowBackground(Color.clear).listRowSeparator(.hidden) }
         .task { await activity.refresh(context.container) }
         .onChange(of: kind) { recentDays = 14 }
     }
@@ -224,7 +227,7 @@ private struct WorkoutListRows: View {
 struct HealthActivityRow: View {
     let activity: Activity
     var body: some View {
-        ActivityRowLayout(style: ActivityStyle(kind: activity.kind, name: activity.name), title: activity.title, date: activity.date,
+        ActivityRowLayout(style: ActivityStyle(activity: activity), title: activity.title, date: activity.date,
                           detail: activity.metrics, effort: activity.effort, effortEstimated: activity.effortEstimated,
                           avgHR: activity.avgHR, calories: activity.calories, temperatureC: activity.temperatureC, weatherSymbol: nil)
     }
@@ -337,7 +340,7 @@ struct HealthActivityView: View {
     let activity: Activity
 
     var body: some View {
-        let style = ActivityStyle(kind: activity.kind, name: activity.name)
+        let style = ActivityStyle(activity: activity)
         List {
             Section {
                 HStack(spacing: 14) {
@@ -397,6 +400,8 @@ struct MonthCalendar: View {
     private let cal = Calendar.current
     /// The month the pager shows: follows swipes, and is moved by the chevrons.
     @State private var visible: Date?
+    /// Each month's grid height (4 to 6 rows), so the card's bottom edge moves to fit the month (James, 14 Dec).
+    @State private var heights: [Date: CGFloat] = [:]
 
     var body: some View {
         VStack(spacing: 8) {
@@ -410,15 +415,19 @@ struct MonthCalendar: View {
             .buttonStyle(.borderless)
             // The system's paging scroll view (James, 12 Dec: the hand-made drag sometimes grabbed a day instead
             // of swiping). It tells a tap on a day from a swipe, and slides the next month in with the finger.
-            // Every month takes six rows, so the card doesn't change height under the list.
+            // The top stays put; the bottom edge slides up or down to the month's rows and legend (James, 14 Dec).
             ScrollView(.horizontal) {
                 LazyHStack(alignment: .top, spacing: 0) {
                     ForEach(months, id: \.self) { m in
                         grid(m).containerRelativeFrame(.horizontal)
+                            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { heights[m] = $0 }
                     }
                 }
                 .scrollTargetLayout()
             }
+            .frame(height: heights[month], alignment: .top)
+            .clipped()
+            .animation(.smooth(duration: 0.3), value: heights[month])
             .scrollTargetBehavior(.paging)
             .scrollPosition(id: $visible)
             .scrollIndicators(.hidden)
@@ -431,10 +440,15 @@ struct MonthCalendar: View {
             .onChange(of: month) { _, m in
                 if visible != m { withAnimation(.smooth(duration: 0.3)) { visible = m } }
             }
-            legendRow
+            if hasLegend { legendRow.transition(.opacity) }
         }
+        .animation(.smooth(duration: 0.3), value: hasLegend)
         .padding(.vertical, 4)
         .sensoryFeedback(.selection, trigger: month)
+    }
+
+    private var hasLegend: Bool {
+        cells.contains { $0.map { marks[$0] != nil || light.contains($0) } ?? false }
     }
 
     /// The types this month has: filled for active days (gym first), rings for light ones.
@@ -454,7 +468,6 @@ struct MonthCalendar: View {
         }
         .font(.caption2).foregroundStyle(.secondary)
         .frame(minHeight: 14)
-        .opacity(gym || !active.isEmpty || !lights.isEmpty ? 1 : 0)
     }
 
     @ViewBuilder
@@ -530,7 +543,7 @@ struct MonthCalendar: View {
         let range = cal.range(of: .day, in: .month, for: month)!
         let lead = (cal.component(.weekday, from: month) - cal.firstWeekday + 7) % 7
         let days: [Date?] = Array(repeating: nil, count: lead) + range.map { cal.date(byAdding: .day, value: $0 - 1, to: month)! }
-        return days + Array(repeating: nil, count: max(0, 42 - days.count))   // six rows, every month
+        return days + Array(repeating: nil, count: (7 - days.count % 7) % 7)   // just the month's own rows
     }
 
     /// One month's days, for its own month so the one sliding out keeps its days.
@@ -629,7 +642,10 @@ struct WorkoutDetailView: View {
         let finished = workout.status == .completed
         let blocks = workout.orderedBlocks
         let times = finished ? BlockTimes.durations(blocks, start: workout.startedAt) : [:]
-        ForEach(Array(blocks.enumerated()), id: \.element.persistentModelID) { i, block in
+        // Ramps done inside a superset show in its card, under their exercise (James, 14 Dec), as in the workout.
+        let ramps = workout.carriedRamps
+        ForEach(Array(blocks.enumerated()).filter { !ramps.hidden.contains($0.element.persistentModelID) },
+                id: \.element.persistentModelID) { i, block in
             Section {
                 // A superset needs no heading: its exercises share the card (James, 11 Dec). Its time sits on the first.
                 let firstID = block.orderedExercises.first?.persistentModelID
@@ -643,7 +659,7 @@ struct WorkoutDetailView: View {
                                 Text(Fmt.minutes(t)).font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
                             }
                         }
-                        ForEach(entry.orderedSets) { set in
+                        ForEach((ramps.extra[entry.persistentModelID] ?? []) + entry.orderedSets) { set in
                             HStack {
                                 Text(set.marker).font(.caption.bold()).frame(width: 16)
                                 Text(set.summary.isEmpty ? "–" : set.summary)
@@ -653,7 +669,9 @@ struct WorkoutDetailView: View {
                                     Text("♥ \(Int(avg))" + (set.maxHR.map { "/\(Int($0))" } ?? "")).font(.caption.monospacedDigit()).foregroundStyle(.red)
                                 }
                             }
-                            .foregroundStyle(set.statusRaw == SetStatus.skipped.rawValue ? .secondary : .primary)
+                            // Ramps and warm-ups in a lower contrast, so the working sets stand out (James, 14 Dec).
+                            .foregroundStyle(set.statusRaw == SetStatus.skipped.rawValue ? AnyShapeStyle(.tertiary)
+                                             : set.kind == .working ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary))
                         }
                         if !finished, let e = lines[entry.persistentModelID], let vs = WorkoutSummary.versusLast(e) {
                             Text(vs).font(.caption).foregroundStyle(.secondary)

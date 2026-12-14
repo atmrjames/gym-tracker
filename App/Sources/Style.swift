@@ -65,6 +65,20 @@ struct ActivityStyle: Hashable {
 
     static let gym = ActivityStyle("figure.strengthtraining.traditional", .teal, "Gym")
     static let run = ActivityStyle("figure.run", .orange, "Run")
+    /// Runs by intensity (James, 14 Dec): the run icon and orange, darker as it gets harder.
+    static let runZ2 = ActivityStyle("figure.run", .orange, "Run Z2")
+    static let runZ3 = ActivityStyle("figure.run", Color(red: 0.86, green: 0.42, blue: 0.0), "Run Z3")
+    static let runAllOut = ActivityStyle("figure.run", Color(red: 0.66, green: 0.27, blue: 0.0), "Run All")
+
+    /// A run's intensity, for the streak tiles: "Z2", "Z3" or "All" (James, 14 Dec).
+    var badge: String? {
+        switch tag { case "Run Z2": "Z2"; case "Run Z3": "Z3"; case "Run All": "All"; default: nil }
+    }
+
+    /// As init(kind:name:), with a run shaded by its average heart rate.
+    init(activity a: Activity) {
+        if a.kind == .run, a.avgHR != nil { self = DayPlan.run(avgHR: a.avgHR).style } else { self.init(kind: a.kind, name: a.name) }
+    }
     static let walk = ActivityStyle("figure.walk", .yellow, "Walk")
     static let hike = ActivityStyle("figure.hiking", .yellow, "Hike")
     static let swim = ActivityStyle("figure.pool.swim", .blue, "Swim")
@@ -80,7 +94,7 @@ struct ActivityStyle: Hashable {
     static let tennis = ActivityStyle("figure.tennis", .green, "Tennis")
     static let other = ActivityStyle("figure.mixed.cardio", .purple, "Other")
     /// A planned rest day (as the rest moon on Home).
-    static let rest = ActivityStyle("moon.zzz.fill", .indigo, "Rest")
+    static let rest = ActivityStyle("moon.zzz.fill", .gray, "Rest")   // monochrome (James, 14 Dec)
 
     init(kind: Activity.Kind, name: String) {
         switch kind {
@@ -262,5 +276,19 @@ struct WeatherIcon: View {
         let result = !name.hasSuffix(".fill") && UIImage(systemName: name + ".fill") != nil ? name + ".fill" : name
         names[name] = result
         return result
+    }
+}
+
+extension View {
+    /// The run-intensity tag in a tile's corner, when the style has one.
+    func runBadge(_ style: ActivityStyle?) -> some View {
+        overlay(alignment: .topTrailing) {
+            if let b = style?.badge {
+                Text(b).font(.system(size: 9, weight: .heavy)).foregroundStyle(.white)
+                    .padding(.horizontal, 3).padding(.vertical, 1)
+                    .background(style!.colour, in: .rect(cornerRadius: 4))
+                    .padding(3)
+            }
+        }
     }
 }

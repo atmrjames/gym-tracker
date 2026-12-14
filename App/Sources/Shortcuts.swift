@@ -139,17 +139,33 @@ enum GymActions {
         s.daySymbols = styles.map { $0?.symbol }
         s.dayColours = styles.map { style in
             guard let style, style != .rest else { return nil }
-            var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
-            UIColor(style.colour).getRed(&r, green: &g, blue: &b, alpha: &a)
-            return [Double(r), Double(g), Double(b)]
+            return rgb(style)
         }
         s.last = lastWorkout(context)
+        let cal = Calendar.current
+        let today = cal.startOfDay(for: .now)
+        s.nextDays = (1...4).map { i in
+            let day = cal.date(byAdding: .day, value: i, to: today)!
+            let style = PlanStore.shared.plan(for: day)?.style
+            return WidgetSnapshot.NextDay(symbol: style?.symbol, rgb: style.map(GymActions.rgb), date: day)
+        }
+        let todayPlan = PlanStore.shared.plan(for: .now)
+        let resting = status.restDue && todayPlan == nil || todayPlan == .rest
+        s.hideStart = live == nil && (status.today || resting)
+        s.todayLabel = live != nil ? "Workout under way" : status.today ? "Done today" : resting ? "Rest day"
+            : todayPlan.map { "\($0.label) today" } ?? "Active day"
         s.save()
         CycleRelay.shared.send(s)
     }
 }
 
 extension GymActions {
+    static func rgb(_ style: ActivityStyle) -> [Double] {
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        UIColor(style.colour).getRed(&r, green: &g, blue: &b, alpha: &a)
+        return [Double(r), Double(g), Double(b)]
+    }
+
     /// Each of the last four days' main activity (gym first), nil for a day with nothing that counts.
     static func dayStyles() -> [ActivityStyle?] {
         let log = ActivityLog.shared
@@ -174,7 +190,7 @@ extension GymActions {
         let w = try? context.fetch(d).first
         let health = log.health.filter(\.counts).max { $0.date < $1.date }
         if let h = health, h.date > (w?.startedAt ?? .distantPast) {
-            let style = ActivityStyle(kind: h.kind, name: h.name)
+            let style = ActivityStyle(activity: h)
             let parts = [h.km > 0 ? String(format: "%.1f km", h.km) : nil, h.minutes > 0 ? "\(Int(h.minutes.rounded())) min" : nil,
                          h.calories.map { "\(Int($0.rounded())) kcal" }].compactMap { $0 }
             return .init(symbol: style.symbol, title: style.tag, date: h.date, line: parts.joined(separator: " · "),

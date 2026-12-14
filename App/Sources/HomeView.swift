@@ -169,9 +169,14 @@ struct StartBar: View {
 
     var body: some View {
         Button(action: start) {
-            Label(live == nil ? "Start workout" : "Resume workout", systemImage: live == nil ? "play.fill" : "arrow.uturn.forward")
-                .font(.headline)
-                .frame(maxWidth: .infinity)
+            // Taller, with the app's barbell (James, 14 Dec).
+            HStack(spacing: 10) {
+                if live == nil { BarbellLogo(height: 18) } else { Image(systemName: "arrow.uturn.forward") }
+                Text(live == nil ? "Start workout" : "Resume workout")
+            }
+            .font(.title3.bold())
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 8)
         }
         .buttonStyle(.glassProminent)
         .controlSize(.extraLarge)
@@ -196,7 +201,7 @@ struct CycleSection: View {
                         let resting = status.restDue || (!status.today && PlanStore.shared.plan(for: .now) == .rest)
                         Text(resting ? "Rest day" : status.today ? "Done for today" : "Active day")
                             .font(.title2.bold())
-                            .foregroundStyle(resting ? Color.indigo : Color.accentColor)
+                            .foregroundStyle(resting ? ActivityStyle.rest.colour : Color.accentColor)
                             .contentTransition(.interpolate)
                         Text(status.restDue ? "Three days on. Recover today." : resting ? "Resting today." : status.today ? "\(status.lastFour) of the last 4 days active." : "\(status.active) of the last 3 days active.")
                             .font(.subheadline).foregroundStyle(.secondary)
@@ -210,6 +215,7 @@ struct CycleSection: View {
                     }
                 }
                 lastFourDays(status)
+                NextDaysPlanner()
             }
             .padding(.vertical, 6)
             WeeksChart(activities: log.all)
@@ -245,11 +251,12 @@ struct CycleSection: View {
                             Image(systemName: style.symbol).foregroundStyle(style.colour)
                                 .frame(maxWidth: .infinity, minHeight: 52)
                                 .background(style.colour.opacity(0.16), in: .rect(cornerRadius: 12))
+                                .runBadge(style)
                         } else if isToday, PlanStore.shared.plan(for: date) == .rest {
                             // Rest planned for today is confirmed straight away: nothing to do for it.
-                            Image(systemName: "moon.zzz.fill").foregroundStyle(.indigo)
+                            Image(systemName: "moon.zzz.fill").foregroundStyle(ActivityStyle.rest.colour)
                                 .frame(maxWidth: .infinity, minHeight: 52)
-                                .background(Color.indigo.opacity(0.16), in: .rect(cornerRadius: 12))
+                                .background(ActivityStyle.rest.colour.opacity(0.16), in: .rect(cornerRadius: 12))
                         } else if isToday, let plan = PlanStore.shared.plan(for: date) {
                             // Anything else stays planned (dashed) until it's been done.
                             // Today's plan from the calendar, dashed until it's done.
@@ -257,15 +264,16 @@ struct CycleSection: View {
                                 .frame(maxWidth: .infinity, minHeight: 52)
                                 .background(plan.style.colour.opacity(0.08), in: .rect(cornerRadius: 12))
                                 .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(plan.style.colour, style: StrokeStyle(lineWidth: 1.5, dash: [4, 3])))
+                                .runBadge(plan.style)
                         } else if isToday && !status.restDue {
                             Image(systemName: "plus").foregroundStyle(.tint)
                                 .symbolEffect(.pulse)
                                 .frame(maxWidth: .infinity, minHeight: 52)
                                 .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.tint, style: StrokeStyle(lineWidth: 1.5, dash: [4, 3])))
                         } else {
-                            Image(systemName: "moon.zzz.fill").foregroundStyle(isToday ? AnyShapeStyle(.indigo) : AnyShapeStyle(.tertiary))
+                            Image(systemName: "moon.zzz.fill").foregroundStyle(isToday ? AnyShapeStyle(ActivityStyle.rest.colour) : AnyShapeStyle(.tertiary))
                                 .frame(maxWidth: .infinity, minHeight: 52)
-                                .background(isToday ? AnyShapeStyle(Color.indigo.opacity(0.16)) : AnyShapeStyle(.quaternary.opacity(0.5)), in: .rect(cornerRadius: 12))
+                                .background(isToday ? AnyShapeStyle(ActivityStyle.rest.colour.opacity(0.16)) : AnyShapeStyle(.quaternary.opacity(0.5)), in: .rect(cornerRadius: 12))
                         }
                     }
                     .font(.title2)
@@ -277,6 +285,50 @@ struct CycleSection: View {
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(status.summary)
+    }
+}
+
+/// The next four days, each a menu to plan it (James, 14 Dec: plan from here as well as the calendar). Dashed
+/// tiles in the plan's colour, as today's plan is above; a plus when nothing is planned.
+struct NextDaysPlanner: View {
+    @State private var store = PlanStore.shared
+
+    var body: some View {
+        let cal = Calendar.current
+        let today = cal.startOfDay(for: .now)
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Next 4 days").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            HStack(spacing: 8) {
+                ForEach(1...4, id: \.self) { i in
+                    let day = cal.date(byAdding: .day, value: i, to: today)!
+                    let plan = store.plan(for: day)
+                    Menu {
+                        ForEach(DayPlan.offered, id: \.self) { p in
+                            Button { withAnimation { store.set(p, for: day) } } label: { Label(p.label, systemImage: p.style.symbol) }
+                        }
+                        if plan != nil {
+                            Divider()
+                            Button("Clear plan", systemImage: "xmark", role: .destructive) { withAnimation { store.set(nil, for: day) } }
+                        }
+                    } label: {
+                        VStack(spacing: 4) {
+                            let colour = plan?.style.colour ?? .secondary
+                            Image(systemName: plan?.style.symbol ?? "plus").font(.title3).foregroundStyle(colour)
+                                .frame(maxWidth: .infinity, minHeight: 40)
+                                .background(colour.opacity(plan == nil ? 0 : 0.1), in: .rect(cornerRadius: 10))
+                                .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(colour.opacity(plan == nil ? 0.4 : 1),
+                                                                                     style: StrokeStyle(lineWidth: 1.2, dash: [4, 3])))
+                                .runBadge(plan?.style)
+                            Text(day.formatted(.dateTime.weekday(.abbreviated)))
+                                .font(.caption2).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.7)
+                        }
+                        .frame(maxWidth: .infinity)
+                    }
+                    .accessibilityLabel("\(day.formatted(.dateTime.weekday(.wide))): \(plan?.label ?? "nothing planned")")
+                }
+            }
+        }
+        .sensoryFeedback(.selection, trigger: store.plans)
     }
 }
 
@@ -360,10 +412,13 @@ struct WorkoutRow: View {
         let calories = workout.activeCalories ?? health?.calories
         // A run or walk reads by its distance, as in Health; a gym session by its name.
         let title = kind != .gym && km > 0 ? String(format: "%.1f km", km) : name
-        ActivityRowLayout(style: ActivityStyle(kind: kind, name: name), title: title, date: workout.displayDate,
+        let avgHR = workout.avgHeartRate ?? info?.avgHR ?? health?.avgHR
+        // A run is tagged and shaded by its intensity (James, 14 Dec), FitBod's copy of it too.
+        let style = kind == .run && avgHR != nil ? DayPlan.run(avgHR: avgHR).style : ActivityStyle(kind: kind, name: name)
+        ActivityRowLayout(style: style, title: title, date: workout.displayDate,
                           plannedFor: workout.plannedFor, detail: minutes.map { "\(Int($0.rounded())) min" } ?? "",
                           effort: workout.sessionRPE ?? health?.effort,
-                          avgHR: workout.avgHeartRate ?? info?.avgHR ?? health?.avgHR, calories: calories,
+                          avgHR: avgHR, calories: calories,
                           temperatureC: workout.temperatureC ?? health?.temperatureC, weatherSymbol: workout.weatherSymbol, pr: info?.pr ?? false)
     }
 }

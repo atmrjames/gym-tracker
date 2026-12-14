@@ -104,6 +104,13 @@ struct DataView: View {
                 } footer: {
                     Text("The exact name of a shortcut in the Shortcuts app. It runs when you start or end a workout on the iPhone, then Shortcuts comes back here. The app's own actions (Start workout, End workout, Get cycle status, Get last workout summary, Import plan) are in Shortcuts under Gym.")
                 }
+                Section {
+                    // When this copy of the app was built, to tell which build is installed (James, 14 Dec).
+                    let built = Bundle.main.executableURL.flatMap {
+                        try? $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+                    }
+                    LabeledContent("Build", value: built?.formatted(date: .abbreviated, time: .shortened) ?? "–")
+                }
             }
             .navigationTitle("Settings")
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }

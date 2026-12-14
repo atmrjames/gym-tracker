@@ -37,7 +37,7 @@ struct GymCycleWidget: Widget {
         }
         .configurationDisplayName("Cycle")
         .description("Your 3-on/1-off cycle and streak, your latest workout, and a button to start the next one.")
-        .supportedFamilies([.systemSmall, .systemMedium, .accessoryRectangular, .accessoryCircular])
+        .supportedFamilies([.systemSmall, .systemMedium, .accessoryRectangular, .accessoryCircular, .accessoryInline])
     }
 }
 
@@ -67,6 +67,9 @@ struct CycleWidgetView: View {
 
     var body: some View {
         switch family {
+        case .accessoryInline:
+            // Beside the date on the Lock Screen (James, 14 Dec).
+            Label("\(s.streak) · \(s.todayLabel ?? s.summary)", systemImage: "flame.fill")
         case .accessoryCircular:
             ZStack {
                 AccessoryWidgetBackground()
@@ -90,14 +93,16 @@ struct CycleWidgetView: View {
                 VStack(alignment: .leading, spacing: 8) {
                     header
                     CycleDayIcons(s: s, size: 12, labels: true)
+                    // Straight under the last four days (James, 14 Dec).
+                    if let next = s.nextDays { NextDayIcons(days: next, size: 11, labels: true) }
+                    else { Text(s.summary).font(.caption2).opacity(0.8).lineLimit(2) }
                     Spacer(minLength: 0)
-                    Text(s.summary).font(.caption2).opacity(0.8).lineLimit(2)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 VStack(alignment: .leading, spacing: 6) {
                     status(detailed: true)
                     Spacer(minLength: 0)
-                    startButton
+                    if s.hideStart != true { startButton }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -106,9 +111,12 @@ struct CycleWidgetView: View {
             VStack(alignment: .leading, spacing: 6) {
                 header
                 CycleDayIcons(s: s, size: 10)
+                // The next four days straight under the last four (James, 14 Dec).
+                if let next = s.nextDays { NextDayIcons(days: next, size: 9) }
                 Spacer(minLength: 0)
                 status(detailed: false)
-                startButton
+                // No Start on a rest day or once today's done (James, 14 Dec).
+                if s.hideStart != true { startButton }
             }
             .foregroundStyle(.white)
         }

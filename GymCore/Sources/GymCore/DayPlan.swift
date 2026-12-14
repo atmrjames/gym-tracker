@@ -4,6 +4,20 @@ import Foundation
 /// swim, gym and so on). Stored by calendar day ("2026-12-14").
 public enum DayPlan: String, Codable, Sendable, CaseIterable {
     case gym, run, swim, walk, football, golf, other, rest
+    /// Runs by intensity (James, 14 Dec): zone 2, zone 3, or all out. Plain `run` stays for older plans.
+    case runZ2 = "run-z2", runZ3 = "run-z3", runAllOut = "run-all-out"
+
+    /// What the calendar offers.
+    public static let offered: [DayPlan] = [.gym, .runZ2, .runZ3, .runAllOut, .swim, .walk, .football, .golf, .other, .rest]
+
+    public var isRun: Bool { self == .run || self == .runZ2 || self == .runZ3 || self == .runAllOut }
+
+    /// A run's intensity from its average heart rate, on his Apple Fitness zones (Z2 to 143, Z3 144-156, above
+    /// that all out). Easy runs below zone 2 count as zone 2.
+    public static func run(avgHR: Double?) -> DayPlan {
+        guard let hr = avgHR else { return .run }
+        return hr <= 143.5 ? .runZ2 : hr <= 156.5 ? .runZ3 : .runAllOut
+    }
 
     public var label: String {
         switch self {
@@ -15,6 +29,9 @@ public enum DayPlan: String, Codable, Sendable, CaseIterable {
         case .golf: "Golf"
         case .other: "Other"
         case .rest: "Rest"
+        case .runZ2: "Run Z2"
+        case .runZ3: "Run Z3"
+        case .runAllOut: "Run All"
         }
     }
 
