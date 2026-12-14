@@ -409,10 +409,13 @@ struct WorkoutRow: View {
         let calories = workout.activeCalories ?? health?.calories
         // A run or walk reads by its distance, as in Health; a gym session by its name.
         let title = kind != .gym && km > 0 ? String(format: "%.1f km", km) : name
-        ActivityRowLayout(style: ActivityStyle(kind: kind, name: name), title: title, date: workout.displayDate,
+        let avgHR = workout.avgHeartRate ?? info?.avgHR ?? health?.avgHR
+        // A run is tagged and shaded by its intensity (James, 14 Dec), FitBod's copy of it too.
+        let style = kind == .run && avgHR != nil ? DayPlan.run(avgHR: avgHR).style : ActivityStyle(kind: kind, name: name)
+        ActivityRowLayout(style: style, title: title, date: workout.displayDate,
                           plannedFor: workout.plannedFor, detail: minutes.map { "\(Int($0.rounded())) min" } ?? "",
                           effort: workout.sessionRPE ?? health?.effort,
-                          avgHR: workout.avgHeartRate ?? info?.avgHR ?? health?.avgHR, calories: calories,
+                          avgHR: avgHR, calories: calories,
                           temperatureC: workout.temperatureC ?? health?.temperatureC, weatherSymbol: workout.weatherSymbol, pr: info?.pr ?? false)
     }
 }

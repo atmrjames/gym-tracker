@@ -111,11 +111,12 @@ struct CycleWidgetView: View {
             VStack(alignment: .leading, spacing: 6) {
                 header
                 CycleDayIcons(s: s, size: 10)
+                // The next four days straight under the last four (James, 14 Dec).
+                if let next = s.nextDays { NextDayIcons(days: next, size: 9) }
                 Spacer(minLength: 0)
                 status(detailed: false)
-                // No Start on a rest day or once today's done: the next days instead (James, 14 Dec).
+                // No Start on a rest day or once today's done (James, 14 Dec).
                 if s.hideStart != true { startButton }
-                else if let next = s.nextDays { NextDayIcons(days: next, size: 9) }
             }
             .foregroundStyle(.white)
         }
