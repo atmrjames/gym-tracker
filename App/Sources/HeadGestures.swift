@@ -24,6 +24,20 @@ final class HeadGestures: NSObject {
     private(set) var listening = false
     /// What the last gesture did, for Settings to show it works.
     private(set) var lastEvent: String?
+    /// Settings' test: listens without a workout and only says what it heard (James, 14 Dec: nod didn't work).
+    private(set) var testing = false
+    /// Live head angles in degrees while testing, so a gesture that isn't caught can be seen to move them.
+    private(set) var pitchDegrees = 0.0
+    private(set) var yawDegrees = 0.0
+    private(set) var heard: (nods: Int, shakes: Int) = (0, 0)
+    /// Why listening can't start, when that's known.
+    var blocked: String? {
+        if !manager.isDeviceMotionAvailable { return "Head tracking isn't available on this iPhone." }
+        switch CMHeadphoneMotionManager.authorizationStatus() {
+        case .denied, .restricted: return "Motion access is off: Settings › Privacy & Security › Motion & Fitness › Gym."
+        default: return nil
+        }
+    }
 
     @ObservationIgnored private let manager = CMHeadphoneMotionManager()
     @ObservationIgnored private var detector = HeadGestureDetector()
@@ -48,8 +62,14 @@ final class HeadGestures: NSObject {
         update()
     }
 
+    func setTesting(_ on: Bool) {
+        testing = on
+        if on { heard = (0, 0); lastEvent = nil }
+        update()
+    }
+
     private func update() {
-        let want = enabled && workoutID != nil && manager.isDeviceMotionAvailable
+        let want = (testing || enabled && workoutID != nil) && manager.isDeviceMotionAvailable
         if want && !listening {
             detector = HeadGestureDetector()
             listening = true
@@ -67,7 +87,18 @@ final class HeadGestures: NSObject {
 
     private func handle(time: TimeInterval, pitch: Double, yaw: Double) {
         connected = true
-        switch detector.add(time: time, pitch: pitch, yaw: yaw) {
+        let gesture = detector.add(time: time, pitch: pitch, yaw: yaw)
+        if testing {
+            pitchDegrees = pitch * 180 / .pi
+            yawDegrees = yaw * 180 / .pi
+            switch gesture {
+            case .doubleNod: heard.nods += 1; lastEvent = "Heard a double nod"; say("Nod")
+            case .shake: heard.shakes += 1; lastEvent = "Heard a shake"; say("Shake")
+            case nil: break
+            }
+            return
+        }
+        switch gesture {
         case .doubleNod: logNext()
         case .shake: undoLast()
         case nil: break

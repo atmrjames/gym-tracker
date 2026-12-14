@@ -283,10 +283,22 @@ struct AirPodsSection: View {
                 }
                 if let last = gestures.lastEvent { Text(last).font(.caption).foregroundStyle(.secondary) }
             }
+            if let blocked = gestures.blocked {
+                Text(blocked).font(.caption).foregroundStyle(.orange)
+            } else if gestures.testing {
+                LabeledContent("AirPods", value: gestures.connected ? "Connected" : "Waiting for AirPods…")
+                LabeledContent("Head", value: String(format: "tilt %+.0f°, turn %+.0f°", gestures.pitchDegrees, gestures.yawDegrees))
+                    .monospacedDigit()
+                LabeledContent("Heard", value: "\(gestures.heard.nods) nods, \(gestures.heard.shakes) shakes")
+                Button("Stop test", systemImage: "stop.circle") { gestures.setTesting(false) }
+            } else {
+                Button("Test nod and shake", systemImage: "airpods.pro") { gestures.setTesting(true) }
+            }
         } header: {
             Text("AirPods")
         } footer: {
-            Text("During a workout, nod twice to log the next set at its target, and shake your head within 10 seconds to undo it. You'll hear what was logged. Needs AirPods Pro, AirPods Max or AirPods 3 or later.")
+            Text("During a workout, nod twice to log the next set at its target, and shake your head within 10 seconds to undo it. You'll hear what was logged. Needs AirPods Pro, AirPods Max or AirPods 3 or later. The test says \"Nod\" or \"Shake\" when it hears one; if the head angles move but nothing is heard, the gesture needs tuning.")
+                .onDisappear { gestures.setTesting(false) }
         }
     }
 }
