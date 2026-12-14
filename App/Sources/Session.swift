@@ -28,9 +28,12 @@ extension Workout {
     /// restAfter for every set at once (the Watch snapshot needs them all).
     func restsAfter() -> [UUID: Int] {
         var out: [UUID: Int] = [:]
-        for step in executionSteps {
+        let steps = executionSteps
+        for step in steps {
             let set = step.set
             if !step.endsRound { out[set.uid] = set.kind == .working ? (set.restS ?? 0) : 0; continue }
+            // No rest timer after the workout's last set (James, 14 Dec).
+            if step.set === steps.last?.set { out[set.uid] = 0; continue }
             let inGroup = set.workoutExercise?.block.map { $0.kindRaw != BlockType.single.rawValue } ?? false
             out[set.uid] = inGroup && set.restS == 0 ? set.defaultRestSeconds : set.restSeconds
         }
@@ -66,6 +69,14 @@ extension Workout {
     }
 
     var nextSet: WorkoutSet? { executionOrder.first { $0.status == .planned } }
+
+    /// Where the workout clock counts from: the start, moved on by any time spent paused.
+    var clockStart: Date? { startedAt.map { $0.addingTimeInterval(pausedS ?? 0) } }
+    /// Workout time so far, less pauses.
+    func elapsed(at now: Date = .now) -> TimeInterval {
+        guard let clockStart else { return 0 }
+        return max(0, (pausedAt ?? endedAt ?? now).timeIntervalSince(clockStart))
+    }
 }
 
 extension WorkoutSet {
@@ -165,7 +176,29 @@ enum Session {
         LiveWorkout.update(workout)
     }
 
+    /// Tap the clock: pauses the workout clock (and the Watch's Health session) and holds the rest timer.
+    static func pause(_ workout: Workout, _ context: ModelContext) {
+        guard workout.status == .active, workout.pausedAt == nil else { return }
+        workout.pausedAt = .now
+        UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: ["rest"])
+        save(context)
+        LiveWorkout.update(workout)
+    }
+
+    static func resume(_ workout: Workout, _ context: ModelContext) {
+        guard let since = workout.pausedAt else { return }
+        let paused = Date.now.timeIntervalSince(since)
+        workout.pausedS = (workout.pausedS ?? 0) + paused
+        workout.pausedAt = nil
+        if let ends = workout.restEndsAt, ends > since {
+            startRest(seconds: Int(ends.timeIntervalSince(since).rounded()), workout)
+        }
+        save(context)
+        LiveWorkout.update(workout)
+    }
+
     static func end(_ workout: Workout, _ context: ModelContext) {
+        if workout.pausedAt != nil { resume(workout, context) }
         Countdown.shared.cancel()
         for set in workout.executionOrder where set.status == .planned { set.statusRaw = SetStatus.skipped.rawValue }
         workout.statusRaw = WorkoutStatus.completed.rawValue

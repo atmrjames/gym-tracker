@@ -25,6 +25,8 @@ struct WorkoutSessionView: View {
     private var session: some View {
         let next = workout.nextSet
         let ramps = workout.carriedRamps
+        // Worked out once here, not in every set row (each one walked the whole plan; 14 Dec freeze).
+        let rests = workout.restsAfter()
         return List {
             if workout.orderedBlocks.isEmpty {
                 Section {
@@ -39,7 +41,7 @@ struct WorkoutSessionView: View {
                 Section {
                     ForEach(block.orderedExercises) { entry in
                         ExerciseCard(entry: entry, workout: workout, next: next, active: active,
-                                     extraSets: ramps.extra[entry.persistentModelID] ?? [])
+                                     extraSets: ramps.extra[entry.persistentModelID] ?? [], rests: rests)
                     }
                 } header: {
                     if block.kindRaw != BlockType.single.rawValue {
@@ -56,6 +58,8 @@ struct WorkoutSessionView: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .padding(.horizontal).padding(.bottom, 4)
+            } else if active, workout.pausedAt != nil {
+                PausedBanner(workout: workout)
             } else if active, let set = countdown.running(in: workout) {
                 CountdownBanner(set: set, workout: workout)
             } else if active, let ends = workout.restEndsAt {
@@ -81,10 +85,25 @@ struct WorkoutSessionView: View {
                 ToolbarItem(placement: .principal) {
                     HStack(spacing: 10) {
                         // A timer Text takes all the width it's offered, which squeezed the heart rate to "…".
-                        Label { Text(start, style: .timer).monospacedDigit().frame(maxWidth: 72, alignment: .leading) }
-                            icon: { Image(systemName: "stopwatch") }
+                        // Tap the clock to pause or resume (James, 14 Dec).
+                        Menu {
+                            if workout.pausedAt == nil {
+                                Button("Pause", systemImage: "pause.fill") { Session.pause(workout, context) }
+                            } else {
+                                Button("Resume", systemImage: "play.fill") { Session.resume(workout, context) }
+                            }
+                        } label: {
+                            Label {
+                                Group {
+                                    if workout.pausedAt != nil { Text(Fmt.duration(workout.elapsed())) }
+                                    else { Text(workout.clockStart ?? start, style: .timer) }
+                                }
+                                .monospacedDigit().frame(maxWidth: 72, alignment: .leading)
+                            } icon: { Image(systemName: workout.pausedAt == nil ? "stopwatch" : "pause.circle.fill") }
                             .labelStyle(.titleAndIcon)   // toolbars show icons only otherwise
                             .font(.headline)
+                        }
+                        .accessibilityLabel(workout.pausedAt == nil ? "Workout time, tap to pause" : "Paused, tap to resume")
                         if let hr = WatchLink.shared.heartRate { HeartRateBadge(bpm: hr).fixedSize().layoutPriority(1) }
                     }
                 }
@@ -93,9 +112,9 @@ struct WorkoutSessionView: View {
                     Button("End") { confirmEnd = true }
                         .confirmationDialog("End workout?", isPresented: $confirmEnd, titleVisibility: .visible) {
                             Button("End workout", role: .destructive) { Session.end(workout, context) }
+                            Button("Go back and fill in", role: .cancel) {}
                         } message: {
-                            let left = workout.executionOrder.filter { $0.status == .planned }.count
-                            Text(left == 0 ? "All sets are done." : "\(left) sets not logged will be marked skipped.")
+                            Text(endReminder)
                         }
                 }
             }
@@ -110,10 +129,47 @@ struct WorkoutSessionView: View {
         }
     }
 
+    /// What's still missing before ending (James, 14 Dec): sets not logged and exercises with no RIR.
+    private var endReminder: String {
+        let left = workout.executionOrder.filter { $0.status == .planned }.count
+        let noRIR = workout.orderedBlocks.flatMap(\.orderedExercises).filter { e in
+            e.orderedSets.contains { $0.status == .completed && $0.kind == .working }
+                && (e.effortRPE == nil || e.logsEachSide && e.effortRPERight == nil)
+        }.map(\.exerciseName)
+        var lines: [String] = []
+        if left > 0 { lines.append("\(left) set\(left == 1 ? "" : "s") not logged will be marked skipped.") }
+        if !noRIR.isEmpty { lines.append("No RIR yet: " + noRIR.joined(separator: ", ") + ".") }
+        return lines.isEmpty ? "All sets and RIRs are in." : lines.joined(separator: "\n")
+    }
+
     /// Adds the copied plan after what's already here (the preview checks it first).
     private func pastePlan() {
         if let text = UIPasteboard.general.string { router.pendingPlan = PendingPlan(text: text, appendTo: workout.uid) }
         else { router.notice = "The clipboard has no text. Copy the plan's CSV from ChatGPT first." }
+    }
+}
+
+/// In the rest banner's place while the workout is paused.
+struct PausedBanner: View {
+    let workout: Workout
+    @Environment(\.modelContext) private var context
+
+    var body: some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 0) {
+                Text("PAUSED").font(.caption.bold()).opacity(0.85)
+                Text(Fmt.duration(workout.elapsed())).font(.system(size: 44, weight: .bold, design: .rounded).monospacedDigit())
+            }
+            Spacer()
+            Button { Session.resume(workout, context) } label: { Label("Resume", systemImage: "play.fill").font(.headline) }
+                .buttonStyle(.bordered).tint(.white)
+        }
+        .foregroundStyle(.white)
+        .padding(14)
+        .background(Color.gray, in: .rect(cornerRadius: 18))
+        .shadow(color: .black.opacity(0.25), radius: 8, y: 2)
+        .padding(.horizontal)
+        .padding(.bottom, 4)
     }
 }
 
@@ -207,16 +263,18 @@ struct ExerciseCard: View {
     let active: Bool
     /// Ramps from a ramp-only block that's done inside this superset.
     var extraSets: [WorkoutSet] = []
+    var rests: [UUID: Int] = [:]
     @Environment(\.modelContext) private var context
     @State private var showInfo = false
     @State private var showTips = false
     @State private var showHistory = false
     @State private var swapping = false
     @State private var library = ExerciseLibrary()
+    /// Last time's working sets: looked up once when the card appears, not on every redraw while scrolling.
+    @State private var last: (date: Date?, sets: [WorkoutSet]) = (nil, [])
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            let last = entry.lastTime(excluding: workout)
             let precaution = entry.exercise?.precautions
             let eachSide = (entry.sideModeRaw ?? entry.exercise?.sideModeRaw) == SideMode.eachSide.rawValue
             let hasTips = entry.cue != nil || entry.progression != nil
@@ -279,12 +337,13 @@ struct ExerciseCard: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
             ForEach(extraSets + entry.orderedSets) { set in
-                SetRow(set: set, workout: workout, isNext: set === next, active: active)
+                SetRow(set: set, workout: workout, isNext: set === next, active: active, rest: rests[set.uid] ?? set.restSeconds)
             }
             if active && entry.orderedSets.allSatisfy({ $0.status != .planned })
                 && entry.orderedSets.contains(where: { $0.status == .completed }) { feedback }
         }
         .padding(.vertical, 4)
+        .task(id: entry.exerciseName) { last = entry.lastTime(excluding: workout) }
         .sheet(isPresented: $swapping) {
             NavigationStack { SwapExercisePicker(entry: entry, library: library) }
                 .task { library = (try? GymStore(context).library()) ?? ExerciseLibrary() }
@@ -332,6 +391,8 @@ struct SetRow: View {
     let workout: Workout
     let isNext: Bool
     let active: Bool
+    /// Rest after this set (Workout.restsAfter, worked out once for the whole list).
+    let rest: Int
     @Environment(\.modelContext) private var context
     @State private var reps = ""
     @State private var weight = ""
@@ -402,8 +463,7 @@ struct SetRow: View {
                 Text(extra).font(.caption2).foregroundStyle(.secondary).padding(.leading, 22).lineLimit(2)
             }
             // Rest after this set, so the plan's pacing is visible at a glance.
-            let rest = self.set.status == .planned ? workout.restAfter(self.set) : 0
-            if rest > 0 {
+            if self.set.status == .planned, rest > 0 {
                 Label(Fmt.duration(Double(rest)) + " rest", systemImage: "timer")
                     .font(.caption2).foregroundStyle(.indigo).padding(.leading, 22)
             }

@@ -57,7 +57,13 @@ final class WatchWorkout: NSObject {
             guard let session else { return }
             Task { @MainActor in
                 let me = WatchWorkout.shared
-                me.attach(session, session.associatedWorkoutBuilder())
+                let builder = session.associatedWorkoutBuilder()
+                // A recovered builder can come back without its data source, and then collects no heart rate or
+                // calories for the rest of the workout (14 Dec: Fitness showed 0 kcal and one HR reading).
+                if builder.dataSource == nil {
+                    builder.dataSource = HKLiveWorkoutDataSource(healthStore: me.store, workoutConfiguration: session.workoutConfiguration)
+                }
+                me.attach(session, builder)
                 try? await session.startMirroringToCompanionDevice()
                 me.flush()
             }
@@ -137,6 +143,10 @@ final class WatchWorkout: NSObject {
             }
         }
         snapshot = s
+        if let session, !s.ended {
+            if s.paused == true, session.state == .running { session.pause() }
+            else if s.paused != true, session.state == .paused { session.resume() }
+        }
         if s.ended { pending = [] }
         persist()
         if hadPending && !pending.isEmpty { flush() }

@@ -88,6 +88,9 @@ import GymCore
     public var activeCalories: Double?
     /// When the current rest ends; persisted so the timer survives the app being killed.
     public var restEndsAt: Date?
+    /// Paused since (tap the clock), and the paused time already over, in seconds: neither counts as workout time.
+    public var pausedAt: Date?
+    public var pausedS: Double?
     public var gym: Gym?
     @Relationship(deleteRule: .cascade, inverse: \WorkoutBlock.workout) public var blocks: [WorkoutBlock]? = []
 
