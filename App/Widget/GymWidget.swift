@@ -171,7 +171,7 @@ struct CycleWidgetView: View {
     @ViewBuilder
     private var upNext: some View {
         VStack(alignment: .leading, spacing: 2) {
-            if let d = s.nextDays?.first(where: { $0.symbol != nil }), let symbol = d.symbol {
+            if let d = s.nextDays?.first(where: { $0.symbol != nil && $0.label != "Rest" }), let symbol = d.symbol {
                 HStack(spacing: 4) {
                     Text("Next").font(.caption2).opacity(0.8)
                     Image(systemName: symbol).font(.caption.bold())
