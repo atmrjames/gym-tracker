@@ -99,8 +99,12 @@ struct HeartRateChart: View {
 
     @ViewBuilder
     private func chart(_ points: [HeartRate.Reading]) -> some View {
-        let bpm = points.map(\.bpm)
-        let lo = (bpm.min()! - 8).rounded(.down), hi = (bpm.max()! + 8).rounded(.up)
+        // Paused time is shaded and left out of the average, peak and zones (James, 14 Dec).
+        let pauses = workout?.pauses ?? []
+        let counted = pauses.isEmpty ? points : points.filter { p in !pauses.contains { $0.contains(p.date) } }
+        let bpm = (counted.count > 2 ? counted : points).map(\.bpm)
+        let all = points.map(\.bpm)
+        let lo = (all.min()! - 8).rounded(.down), hi = (all.max()! + 8).rounded(.up)
         let avg = bpm.reduce(0, +) / Double(bpm.count)
         let current = selected.flatMap { t in points.min { abs($0.date.timeIntervalSince(t)) < abs($1.date.timeIntervalSince(t)) } }
         let span = selected.flatMap { t in spans.first { $0.start <= t && t <= $0.end } }
@@ -133,6 +137,14 @@ struct HeartRateChart: View {
                                   yStart: .value("Low", lo), yEnd: .value("High", hi))
                         .foregroundStyle(s.colour.opacity(span?.id == s.id ? 0.28 : 0.12))
                 }
+                ForEach(Array(pauses.enumerated()), id: \.offset) { _, p in
+                    RectangleMark(xStart: .value("Paused", p.start), xEnd: .value("Resumed", p.end),
+                                  yStart: .value("Low", lo), yEnd: .value("High", hi))
+                        .foregroundStyle(.gray.opacity(0.3))
+                        .annotation(position: .top, alignment: .leading, spacing: 0) {
+                            Image(systemName: "pause.fill").font(.caption2).foregroundStyle(.secondary)
+                        }
+                }
                 ForEach(segments(points)) { seg in
                     ForEach(seg.points, id: \.date) { p in
                         LineMark(x: .value("Time", p.date), y: .value("bpm", p.bpm), series: .value("Segment", seg.id))
@@ -163,7 +175,7 @@ struct HeartRateChart: View {
             .frame(height: 180)
             .sensoryFeedback(.selection, trigger: span?.id)
 
-            zoneBar(points)
+            zoneBar(counted.count > 2 ? counted : points)
         }
         .padding(.vertical, 4)
     }

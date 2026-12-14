@@ -215,6 +215,13 @@ enum WorkoutEdit {
         save(context, workout)
     }
 
+    /// The exercise just before this one's block, when this is the first in its block: "Superset with previous".
+    static func previousEntry(_ entry: WorkoutExercise) -> WorkoutExercise? {
+        guard let block = entry.block, entry === block.orderedExercises.first, let blocks = block.workout?.orderedBlocks,
+              let i = blocks.firstIndex(where: { $0 === block }), i > 0 else { return nil }
+        return blocks[i - 1].orderedExercises.last
+    }
+
     static func canSupersetWithNext(_ entry: WorkoutExercise) -> Bool {
         guard let block = entry.block, let blocks = block.workout?.orderedBlocks,
               let i = blocks.firstIndex(where: { $0 === block }) else { return false }
@@ -555,11 +562,20 @@ struct SwapExercisePicker: View {
             WorkoutEdit.swap(entry, to: e.name, context)
             dismiss()
         } label: {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(e.name).foregroundStyle(.primary)
-                let times = done[e.name].map { " · \($0)× in 6 months" } ?? ""
-                if !e.primaryMuscles.isEmpty || !times.isEmpty {
-                    Text(e.primaryMuscles.map(\.displayName).joined(separator: ", ") + times).font(.caption).foregroundStyle(.secondary)
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(e.name).foregroundStyle(.primary)
+                    if !e.primaryMuscles.isEmpty {
+                        Text(e.primaryMuscles.map(\.displayName).joined(separator: ", ")).font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                Spacer()
+                // Times done in the last six months, in a little box on the right (James, 14 Dec).
+                if let n = done[e.name] {
+                    Text("\(n)").font(.caption.bold().monospacedDigit()).foregroundStyle(.secondary)
+                        .padding(.horizontal, 7).padding(.vertical, 2)
+                        .background(.fill.tertiary, in: .capsule)
+                        .accessibilityLabel("\(n) times in 6 months")
                 }
             }
         }

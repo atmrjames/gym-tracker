@@ -94,6 +94,8 @@ final class WatchLink: NSObject {
             Session.skip(s, true, context)
         case let .addRest(seconds): Session.addRest(seconds, workout, context)
         case .skipRest: Session.skipRest(workout, context)
+        case .pause: Session.pause(workout, context); update(workout)
+        case .resume: Session.resume(workout, context); update(workout)
         case let .end(rpe):
             if let rpe { workout.sessionRPE = rpe }
             Session.end(workout, context)
