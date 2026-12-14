@@ -18,16 +18,43 @@ enum EffortBand: Int, CaseIterable {
     }
 }
 
-/// Four rising bars, filled up to the chosen band: the small mark on the summary row.
+/// A bar whose top slopes up to the right: `drop` is how far below the right edge the left edge starts (0...1).
+struct SlopedBar: Shape {
+    var drop: CGFloat
+    func path(in r: CGRect) -> Path {
+        var p = Path()
+        p.move(to: CGPoint(x: r.minX, y: r.maxY))
+        p.addLine(to: CGPoint(x: r.minX, y: r.minY + r.height * drop))
+        p.addLine(to: CGPoint(x: r.maxX, y: r.minY))
+        p.addLine(to: CGPoint(x: r.maxX, y: r.maxY))
+        p.closeSubpath()
+        return p
+    }
+}
+
+/// Four rising, sloped bars, filled from the left up to the score (5 fills two thirds of the second): the small
+/// mark on the summary row.
 struct EffortBarsIcon: View {
     let score: Int?
     var body: some View {
-        HStack(alignment: .bottom, spacing: 3) {
+        HStack(alignment: .bottom, spacing: 2.5) {
             ForEach(EffortBand.allCases, id: \.self) { band in
-                let on = score.map { EffortBand($0).rawValue >= band.rawValue } ?? false
-                RoundedRectangle(cornerRadius: 2.5)
-                    .fill(on ? EffortScale.colour(score ?? 1) : Color.secondary.opacity(0.25))
-                    .frame(width: 7, height: 9 + CGFloat(band.rawValue) * 5)
+                let scores = band.scores
+                let filled: CGFloat = score.map { s in
+                    s >= scores.upperBound ? 1 : s < scores.lowerBound ? 0
+                        : CGFloat(s - scores.lowerBound + 1) / CGFloat(scores.count)
+                } ?? 0
+                let height = 10 + CGFloat(band.rawValue) * 5
+                let shape = SlopedBar(drop: 0.3)
+                GeometryReader { g in
+                    ZStack(alignment: .leading) {
+                        Color.secondary.opacity(0.25)
+                        EffortScale.colour(score ?? 1).frame(width: g.size.width * filled)
+                    }
+                }
+                .frame(width: CGFloat(scores.count) * 4, height: height)
+                .clipShape(shape)
+                .clipShape(.rect(cornerRadius: 2.5))
             }
         }
         .accessibilityHidden(true)
@@ -129,7 +156,7 @@ struct EffortSheet: View {
                             ZStack(alignment: .bottom) {
                                 Color.clear
                                 if n == score {
-                                    Capsule().fill(.white).frame(width: column * 0.85, height: height(n, geo.size.height))
+                                    Capsule().fill(.white).frame(width: column, height: height(n, geo.size.height))
                                 } else {
                                     Circle().fill(.white.opacity(0.5)).frame(width: 5, height: 5).padding(.bottom, 12)
                                 }
@@ -138,8 +165,12 @@ struct EffortSheet: View {
                         }
                     }
                     .background(alignment: .bottom) {
-                        RoundedRectangle(cornerRadius: column * 0.5).fill(.white.opacity(0.15))
-                            .frame(height: height(band.scores.upperBound, geo.size.height))
+                        // Sloping up to the right, from the band's first column to its last.
+                        let top = height(band.scores.upperBound, geo.size.height)
+                        SlopedBar(drop: (top - height(band.scores.lowerBound, geo.size.height) + 24) / top)
+                            .fill(.white.opacity(0.15))
+                            .clipShape(.rect(cornerRadius: column * 0.5))
+                            .frame(height: top)
                     }
                 }
             }
