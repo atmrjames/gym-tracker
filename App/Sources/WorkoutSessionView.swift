@@ -211,6 +211,9 @@ struct WorkoutBar: View {
     /// End from the bar once every set is done (James, 15 Dec); nil on Home, where tapping opens the workout.
     var end: (() -> Void)? = nil
     @Environment(\.modelContext) private var context
+    /// The exercise whose RIR the bar is asking for: kept after the RIR is picked, so quick notes can follow,
+    /// until Done (15 Dec).
+    @State private var held: WorkoutExercise?
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { timeline in
@@ -231,7 +234,7 @@ struct WorkoutBar: View {
                             .buttonStyle(.bordered).tint(.white)
                     }
                 }
-                if let entry = Session.awaitingRIR(workout) {
+                if let entry = Session.awaitingRIR(workout) ?? held {
                     // RIR is the next action: it takes up next's place until it's picked.
                     Text("NEXT: RIR FOR \(entry.exerciseName.uppercased())").font(.caption.bold()).opacity(0.85).lineLimit(1)
                     if entry.logsEachSide {
@@ -250,8 +253,14 @@ struct WorkoutBar: View {
                             }
                         }
                     }
+                    if Session.awaitingRIR(workout) == nil {
+                        Button { held = nil } label: {
+                            Text("Done").font(.headline).frame(maxWidth: .infinity).padding(.vertical, 4)
+                        }
+                        .buttonStyle(.borderedProminent).tint(.white).foregroundStyle(Color.green)
+                    }
                 }
-                if Session.awaitingRIR(workout) != nil {
+                if Session.awaitingRIR(workout) != nil || held != nil {
                     EmptyView()
                 } else if let next {
                     HStack(alignment: .center) {
@@ -283,6 +292,10 @@ struct WorkoutBar: View {
                     Text("All sets done. Tap End when you're ready.").font(.headline)
                 }
             }
+            .onChange(of: Session.awaitingRIR(workout)?.persistentModelID) { _, id in
+                if id != nil { held = Session.awaitingRIR(workout) }
+            }
+            .onChange(of: workout.nextSet?.uid) { _, _ in if Session.awaitingRIR(workout) == nil { held = nil } }
             // Full width whatever it shows, RIR included (James, 15 Dec: it shrank to the picker).
             .frame(maxWidth: .infinity, alignment: .leading)
             .foregroundStyle(.white)
