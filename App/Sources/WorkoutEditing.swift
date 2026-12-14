@@ -518,10 +518,6 @@ struct SwapExercisePicker: View {
     @State private var done: [String: Int] = [:]
 
     var body: some View {
-        func often(_ a: ExerciseRef, _ b: ExerciseRef) -> Bool {
-            let x = done[a.name] ?? 0, y = done[b.name] ?? 0
-            return x != y ? x > y : a.name < b.name
-        }
         let similar = library.alternatives(to: entry.exerciseName, limit: 12).sorted(by: often)
         let all = library.exercises.filter {
             $0.name != entry.exerciseName && $0.preference != .avoid
@@ -547,6 +543,11 @@ struct SwapExercisePicker: View {
         .navigationTitle("Swap \(entry.exerciseName)")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
+    }
+
+    private func often(_ a: ExerciseRef, _ b: ExerciseRef) -> Bool {
+        let x = done[a.name] ?? 0, y = done[b.name] ?? 0
+        return x != y ? x > y : a.name < b.name
     }
 
     private func row(_ e: ExerciseRef) -> some View {
