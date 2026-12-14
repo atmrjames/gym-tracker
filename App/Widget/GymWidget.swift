@@ -120,7 +120,8 @@ struct CycleWidgetView: View {
                 // The next four days straight under the last four (James, 14 Dec).
                 if let next = s.nextDays { NextDayIcons(days: next, size: 9) }
                 Spacer(minLength: 0)
-                status(detailed: false)
+                // With Start showing, the day goes on the activity's line to save a row (James, 15 Dec).
+                status(detailed: false, compact: s.hideStart != true && s.liveName == nil)
                 // No Start on a rest day or once today's done (James, 14 Dec).
                 if s.hideStart != true && s.liveName == nil { startButton }
             }
@@ -140,7 +141,7 @@ struct CycleWidgetView: View {
 
     /// The workout in progress, else the latest one on its day and the next, else the next planned one.
     @ViewBuilder
-    private func status(detailed: Bool) -> some View {
+    private func status(detailed: Bool, compact: Bool = false) -> some View {
         if let live = s.liveName {
             VStack(alignment: .leading, spacing: 1) {
                 Text("In progress").font(.caption2).opacity(0.8)
@@ -149,15 +150,22 @@ struct CycleWidgetView: View {
             }
         } else if let last = s.recentLast {
             VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 4) {
-                    Text(lastLabel(last)).font(.caption2).opacity(0.8)
-                    if last.pr { Image(systemName: "trophy.fill").font(.caption2) }
+                if !compact {
+                    HStack(spacing: 4) {
+                        Text(lastLabel(last)).font(.caption2).opacity(0.8)
+                        if last.pr { Image(systemName: "trophy.fill").font(.caption2) }
+                    }
                 }
                 // The type and its effort in a coloured box, then the recents row's figures (James, 12 Dec).
                 HStack(spacing: 5) {
                     Image(systemName: last.symbol).font(.caption.bold())
                     Text(last.title).font(.subheadline.bold()).lineLimit(1)
                     if let e = last.effort { effortBox(e) }
+                    if compact {
+                        Spacer(minLength: 2)
+                        if last.pr { Image(systemName: "trophy.fill").font(.caption2) }
+                        Text(lastLabel(last)).font(.caption2).opacity(0.8).lineLimit(1).minimumScaleFactor(0.7)
+                    }
                 }
                 stats(last)
                 if detailed, let detail = last.detail { Text(detail).font(.caption2).opacity(0.75).lineLimit(2) }

@@ -644,11 +644,13 @@ struct WorkoutDetailView: View {
         let times = finished ? BlockTimes.durations(blocks, start: workout.startedAt) : [:]
         // Ramps done inside a superset show in its card, under their exercise (James, 14 Dec), as in the workout.
         let ramps = workout.carriedRamps
+        let records = finished ? (summary?.records ?? []) : []
         ForEach(Array(blocks.enumerated()).filter { !ramps.hidden.contains($0.element.persistentModelID) },
                 id: \.element.persistentModelID) { i, block in
+            let grouped = block.orderedExercises.count > 1
             Section {
-                // A superset needs no heading: its exercises share the card (James, 11 Dec). Its time sits on the first.
-                let firstID = block.orderedExercises.first?.persistentModelID
+                // A superset's time sits in its heading (James, 15 Dec); a single exercise's on its own line.
+                let firstID = grouped ? nil : block.orderedExercises.first?.persistentModelID
                 ForEach(block.orderedExercises) { entry in
                     VStack(alignment: .leading, spacing: 4) {
                         HStack(spacing: 6) {
@@ -663,6 +665,10 @@ struct WorkoutDetailView: View {
                             HStack {
                                 Text(set.marker).font(.caption.bold()).frame(width: 16)
                                 Text(set.summary.isEmpty ? "–" : set.summary)
+                                if Self.isRecord(set, entry.exerciseName, records) {
+                                    Image(systemName: "trophy.fill").font(.caption).foregroundStyle(.orange)
+                                        .accessibilityLabel("Personal record")
+                                }
                                 if !finished, let note = set.note { Text(note).font(.caption).foregroundStyle(.secondary) }
                                 if let avg = set.avgHR {
                                     Spacer()
@@ -679,7 +685,24 @@ struct WorkoutDetailView: View {
                     }
                 }
             } header: {
-                if i == 0 && finished { Text("Exercises") }
+                if grouped {
+                    HStack {
+                        Text("\(block.kindRaw.capitalized) · \(block.rounds) round\(block.rounds == 1 ? "" : "s")")
+                        Spacer()
+                        if let t = times[block.persistentModelID] { Text(Fmt.minutes(t)).monospacedDigit() }
+                    }
+                } else if i == 0 && finished { Text("Exercises") }
+            }
+        }
+    }
+
+    /// The set that set a record this workout: the heaviest load, or the most reps at a load.
+    static func isRecord(_ set: WorkoutSet, _ name: String, _ records: [WorkoutSummary.Record]) -> Bool {
+        guard set.kind == .working, set.statusRaw == SetStatus.completed.rawValue else { return false }
+        return records.contains { r in
+            switch r {
+            case let .heaviest(e, kg, _): e == name && set.weightKg == kg
+            case let .mostReps(e, reps, kg, _): e == name && set.reps == reps && (set.weightKg ?? 0) == (kg ?? 0)
             }
         }
     }
@@ -761,12 +784,13 @@ private struct DeleteWorkout: ViewModifier {
             Button("Delete workout", role: .destructive) {
                 workout = nil
                 if fromList {
-                    // As in Apple's SwiftData template: delete in an animation, and save a moment later, so the
-                    // list sees one change rather than two overlapping updates.
-                    withAnimation { context.delete(w) }
+                    // Deleted and saved together, never while a background read is running (15 Dec crash).
+                    Background.delete {
+                        withAnimation { context.delete(w) }
+                        try? context.save()
+                    }
                     Task { @MainActor in
                         try? await Task.sleep(for: .seconds(1))
-                        try? context.save()
                         Exporter.shared.schedule()
                         await ActivityLog.shared.refresh(context.container)
                     }
@@ -775,7 +799,7 @@ private struct DeleteWorkout: ViewModifier {
                     // Let the detail screen close before its workout disappears.
                     Task { @MainActor in
                         try? await Task.sleep(for: .milliseconds(600))
-                        try? GymStore(context).delete(w)
+                        Background.delete { try? GymStore(context).delete(w) }
                         Exporter.shared.schedule()
                         await ActivityLog.shared.refresh(context.container)
                     }

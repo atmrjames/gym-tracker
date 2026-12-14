@@ -37,8 +37,11 @@ struct HomeView: View {
                             NavigationLink(value: w) { WorkoutRow(workout: w) }
                         }
                         .onDelete { offsets in
-                            for i in offsets { context.delete(planned[i]) }
-                            try? context.save()
+                            let doomed = offsets.map { planned[$0] }
+                            Background.delete {
+                                for w in doomed { context.delete(w) }
+                                try? context.save()
+                            }
                         }
                     }
                 }
@@ -101,8 +104,10 @@ struct HomeView: View {
                 guard count == 0, let uid = added else { return }
                 added = nil
                 if let w = try? GymStore(context).workout(uid: uid), (w.blocks ?? []).isEmpty {
-                    context.delete(w)
-                    try? context.save()
+                    Background.delete {
+                        context.delete(w)
+                        try? context.save()
+                    }
                 }
             }
             // A plan started straight from its preview, or a workout started from the widget or Shortcuts.
