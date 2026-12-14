@@ -19,6 +19,7 @@ final class WatchWorkout: NSObject {
     private var session: HKWorkoutSession?
     private var builder: HKLiveWorkoutBuilder?
     private var lastHeartRateSent = Date.distantPast
+    private var isTest = false
     private let pendingURL = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
         .appendingPathComponent("pending.json")
     private let snapshotURL = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
@@ -158,6 +159,7 @@ final class WatchWorkout: NSObject {
             }
         }
         snapshot = s
+        if s.test == true { isTest = true }
         if let session, !s.ended {
             if s.paused == true, session.state == .running { session.pause() }
             else if s.paused != true, session.state == .paused { session.resume() }
@@ -189,8 +191,9 @@ final class WatchWorkout: NSObject {
     private func finish(at date: Date) async {
         if let builder {
             try? await builder.endCollection(at: date)
-            _ = try? await builder.finishWorkout()
+            if isTest { builder.discardWorkout() } else { _ = try? await builder.finishWorkout() }
         }
+        isTest = false
         session = nil; builder = nil; running = false; heartRate = nil
         snapshot = nil; pending = []; persist()
     }
