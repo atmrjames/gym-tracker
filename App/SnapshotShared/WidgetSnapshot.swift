@@ -203,7 +203,7 @@ struct NextDayIcons: View {
                 VStack(spacing: 2) {
                     Image(systemName: d.symbol ?? "plus")
                         .font(.system(size: size * (d.symbol == nil ? 0.8 : 1), weight: .semibold))
-                        .opacity(d.symbol == nil ? 0.5 : 1)
+                        .opacity(d.symbol == nil ? 0 : 1)   // an unplanned day is just the dashed outline (James, 15 Dec)
                         .frame(maxWidth: .infinity, minHeight: size * 2.2)
                         .background(colour.opacity(d.symbol == nil ? 0 : 0.3), in: .rect(cornerRadius: size * 0.6))
                         .overlay(RoundedRectangle(cornerRadius: size * 0.6)
