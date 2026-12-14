@@ -320,6 +320,20 @@ enum Background {
         return try await Task.detached(priority: .userInitiated) { try body(ModelContext(container)) }.value
     }
 
+    /// A background change that can delete rows (Claude's edits, restores): runs alone, with no reads alongside.
+    static func write<T: Sendable>(_ container: ModelContainer,
+                                   _ body: @escaping @Sendable (ModelContext) throws -> T) async throws -> T {
+        while !gate.withLockUnchecked({ g in
+            guard g.readers == 0, !g.writing, g.queued.isEmpty else { return false }
+            g.writing = true
+            return true
+        }) {
+            try? await Task.sleep(for: .milliseconds(30))
+        }
+        defer { gate.withLockUnchecked { $0.writing = false } }
+        return try await Task.detached(priority: .userInitiated) { try body(ModelContext(container)) }.value
+    }
+
     /// Deletes (and saves) now if nothing is reading in the background, else as soon as the reads finish.
     /// `change` must save its own context.
     @MainActor static func delete(_ change: @escaping @MainActor () -> Void) {
