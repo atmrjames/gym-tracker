@@ -213,7 +213,11 @@ struct WorkoutBar: View {
     @Environment(\.modelContext) private var context
     /// The exercise whose RIR the bar is asking for: kept after the RIR is picked, so quick notes can follow,
     /// until Done (15 Dec).
-    @State private var held: WorkoutExercise?
+    @State private var heldID: PersistentIdentifier?
+    /// Looked up in the workout each time, so a deleted exercise just drops out.
+    private var held: WorkoutExercise? {
+        heldID.flatMap { id in workout.orderedBlocks.flatMap(\.orderedExercises).first { $0.persistentModelID == id } }
+    }
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { timeline in
@@ -254,7 +258,7 @@ struct WorkoutBar: View {
                         }
                     }
                     if Session.awaitingRIR(workout) == nil {
-                        Button { held = nil } label: {
+                        Button { heldID = nil } label: {
                             Text("Done").font(.headline).frame(maxWidth: .infinity).padding(.vertical, 4)
                         }
                         .buttonStyle(.borderedProminent).tint(.white).foregroundStyle(Color.green)
@@ -293,9 +297,9 @@ struct WorkoutBar: View {
                 }
             }
             .onChange(of: Session.awaitingRIR(workout)?.persistentModelID) { _, id in
-                if id != nil { held = Session.awaitingRIR(workout) }
+                if id != nil { heldID = id }
             }
-            .onChange(of: workout.nextSet?.uid) { _, _ in if Session.awaitingRIR(workout) == nil { held = nil } }
+            .onChange(of: workout.nextSet?.uid) { _, _ in if Session.awaitingRIR(workout) == nil { heldID = nil } }
             // Full width whatever it shows, RIR included (James, 15 Dec: it shrank to the picker).
             .frame(maxWidth: .infinity, alignment: .leading)
             .foregroundStyle(.white)
