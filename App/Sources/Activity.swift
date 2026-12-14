@@ -330,7 +330,10 @@ enum Background {
         }) {
             try? await Task.sleep(for: .milliseconds(30))
         }
-        defer { gate.withLockUnchecked { $0.writing = false } }
+        defer {
+            let flush = gate.withLockUnchecked { g -> Bool in g.writing = false; return !g.queued.isEmpty }
+            if flush { Task { @MainActor in flushQueued() } }
+        }
         return try await Task.detached(priority: .userInitiated) { try body(ModelContext(container)) }.value
     }
 
@@ -338,7 +341,7 @@ enum Background {
     /// `change` must save its own context.
     @MainActor static func delete(_ change: @escaping @MainActor () -> Void) {
         let now = gate.withLockUnchecked { g -> Bool in
-            if g.readers == 0 && g.queued.isEmpty { g.writing = true; return true }
+            if g.readers == 0 && !g.writing && g.queued.isEmpty { g.writing = true; return true }
             g.queued.append(change)
             return false
         }
@@ -349,7 +352,7 @@ enum Background {
 
     @MainActor private static func flushQueued() {
         let work = gate.withLockUnchecked { g -> [@MainActor () -> Void] in
-            guard g.readers == 0 else { return [] }
+            guard g.readers == 0, !g.writing else { return [] }
             g.writing = true
             defer { g.queued = [] }
             return g.queued
