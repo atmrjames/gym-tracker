@@ -1,4 +1,5 @@
 import Foundation
+import os
 import SwiftData
 import SwiftUI
 import UniformTypeIdentifiers
@@ -257,8 +258,22 @@ final class Exporter {
 
     /// File coordination waits for the file's provider (Google Drive), which can take seconds: on the main thread
     /// that froze the app mid-workout and iOS killed it (14 Dec, watchdog 0x8BADF00D in coordinatedRead).
+    /// Gives up after a minute, so a provider that never answers shows a problem instead of stopping exports.
     nonisolated static func offMain<T: Sendable>(_ work: @escaping @Sendable () throws -> T) async throws -> T {
-        try await Task.detached(priority: .utility) { try work() }.value
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<T, Error>) in
+            // Whichever comes first, the file or the minute, answers; a stuck read is left to finish on its own.
+            let answered = OSAllocatedUnfairLock(initialState: false)
+            let finish: @Sendable (Result<T, Error>) -> Void = { result in
+                let first = answered.withLock { done in defer { done = true }; return !done }
+                if first { continuation.resume(with: result) }
+            }
+            Task.detached(priority: .utility) { finish(Result { try work() }) }
+            Task.detached {
+                try? await Task.sleep(for: .seconds(60))
+                finish(.failure(CocoaError(.fileReadUnknown, userInfo: [
+                    NSLocalizedDescriptionKey: "The file's app (Google Drive) didn't answer within a minute."])))
+            }
+        }
     }
 
     // MARK: Files
