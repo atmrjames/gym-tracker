@@ -63,6 +63,8 @@ final class Exporter {
 
     private var container: ModelContainer?
     private var pending: Task<Void, Never>?
+    /// A change came in while an export was running: export again once it's done.
+    private var again = false
     private let defaults = UserDefaults.standard
 
     private init() {
@@ -158,13 +160,18 @@ final class Exporter {
     }
 
     func exportNow() async {
-        guard let container, isSetUp, !running else { return }
+        guard let container, isSetUp else { return }
+        if running { again = true; return }
         // Not mid-workout: the linked files live in Google Drive, and Session.end exports straight after.
         let activeRaw = WorkoutStatus.active.rawValue
         let active = (try? container.mainContext.fetchCount(FetchDescriptor<Workout>(predicate: #Predicate { $0.statusRaw == activeRaw }))) ?? 0
         if active > 0 { return }
         running = true
-        defer { running = false }
+        again = false
+        defer {
+            running = false
+            if again { again = false; schedule() }
+        }
         let now = Date()
         let texts: [ExportFile: String]
         do {
@@ -189,7 +196,7 @@ final class Exporter {
             lastExport = now
             defaults.set(now, forKey: "export.last")
         }
-        if problems.isEmpty { defaults.set(false, forKey: "export.dirty") }
+        if problems.isEmpty && !again { defaults.set(false, forKey: "export.dirty") }
     }
 
     /// At launch: export only if something changed that wasn't exported yet. A full export walks every workout,
