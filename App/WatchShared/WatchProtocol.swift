@@ -9,6 +9,9 @@ enum WatchMessage: Codable, Sendable {
     case skip(set: UUID)
     case addRest(seconds: Int)
     case skipRest
+    /// Pause or resume from the Watch (James, 14 Dec); the iPhone's snapshot then carries `paused`.
+    case pause
+    case resume
     case end(rpe: Double?)
     case heartRate(Double)
 

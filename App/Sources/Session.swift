@@ -230,6 +230,7 @@ enum Session {
         guard let since = workout.pausedAt else { return }
         let paused = Date.now.timeIntervalSince(since)
         workout.pausedS = (workout.pausedS ?? 0) + paused
+        workout.recordPause(from: since, to: .now)
         workout.pausedAt = nil
         if let ends = workout.restEndsAt, ends > since {
             startRest(seconds: Int(ends.timeIntervalSince(since).rounded()), workout)

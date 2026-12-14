@@ -43,6 +43,12 @@ struct ControlsPage: View {
         List {
             Section {
                 if let hr = workout.heartRate { Label("\(Int(hr))", systemImage: "heart.fill").foregroundStyle(.red).font(.title3) }
+                // Pause and resume beside End, as in the Workout app (James, 14 Dec).
+                if snapshot.paused == true {
+                    Button { workout.resume() } label: { Label("Resume", systemImage: "play.fill") }.tint(.green)
+                } else {
+                    Button { workout.pause() } label: { Label("Pause", systemImage: "pause.fill") }.tint(.yellow)
+                }
                 Button(role: .destructive) { confirming = true } label: { Label("End workout", systemImage: "xmark") }
                     .tint(.red)
             }
@@ -85,7 +91,14 @@ struct SetPage: View {
     }
 
     @ViewBuilder private var page: some View {
-        if let ends = snapshot.restEnds, ends > now {
+        if snapshot.paused == true {
+            VStack(spacing: 8) {
+                Image(systemName: "pause.circle.fill").font(.largeTitle).foregroundStyle(.yellow)
+                Text("Paused").font(.headline)
+                Button { workout.resume() } label: { Label("Resume", systemImage: "play.fill") }
+                    .tint(.green).handGestureShortcut(.primaryAction)
+            }
+        } else if let ends = snapshot.restEnds, ends > now {
             RestView(workout: workout, ends: ends, next: snapshot.next)
         } else if let set = snapshot.next {
             LogSetView(workout: workout, set: set).id(set.id)
@@ -125,7 +138,8 @@ struct RestView: View {
                 }
                 HStack {
                     Button("+10 s") { workout.addRest() }
-                    Button("Skip") { workout.skipRest() }
+                    // Double tap skips the rest (James, 14 Dec).
+                    Button("Skip") { workout.skipRest() }.handGestureShortcut(.primaryAction)
                 }
                 .font(.footnote)
             }
@@ -153,6 +167,8 @@ struct LogSetView: View {
     @State private var kgIndex = 0.0
     @State private var seconds = 0.0
     @State private var editingKg = false
+    /// − and + show only once reps, kg or seconds is tapped; tap it again to hide them (James, 14 Dec).
+    @State private var stepping = false
 
     private var loads: [Double] {
         self.set.loads.isEmpty ? stride(from: 0, through: 300, by: 0.5).map { $0 } : set.loads
@@ -169,15 +185,17 @@ struct LogSetView: View {
                 Text(set.label + " · " + set.target).font(.caption2).foregroundStyle(.secondary).lineLimit(2)
                 HStack {
                     if set.timed {
-                        value("\(Int(seconds)) s", selected: true)
+                        value("\(Int(seconds)) s", selected: stepping).onTapGesture { stepping.toggle() }
                     } else {
-                        value("\(Int(reps)) reps", selected: !editingKg).onTapGesture { editingKg = false }
-                        if let kg { value(Self.kg(kg), selected: editingKg).onTapGesture { editingKg = true } }
+                        value("\(Int(reps)) reps", selected: stepping && !editingKg).onTapGesture { tap(kg: false) }
+                        if let kg { value(Self.kg(kg), selected: stepping && editingKg).onTapGesture { tap(kg: true) } }
                     }
                 }
-                HStack {
-                    Button { nudge(-1) } label: { Image(systemName: "minus") }
-                    Button { nudge(1) } label: { Image(systemName: "plus") }
+                if stepping {
+                    HStack {
+                        Button { nudge(-1) } label: { Image(systemName: "minus") }
+                        Button { nudge(1) } label: { Image(systemName: "plus") }
+                    }
                 }
                 HStack {
                     Button { workout.log(set, reps: set.timed ? nil : Int(reps), kg: set.timed ? nil : kg, seconds: set.timed ? seconds : nil) }
@@ -194,6 +212,10 @@ struct LogSetView: View {
             seconds = (set.seconds ?? 60).rounded()
             if let target = set.kg { kgIndex = Double(loads.enumerated().min { abs($0.element - target) < abs($1.element - target) }?.offset ?? 0) }
         }
+    }
+
+    private func tap(kg: Bool) {
+        if stepping && editingKg == kg { stepping = false } else { editingKg = kg; stepping = true }
     }
 
     /// One step of the chosen value: 5 s, the next available load, or one rep.

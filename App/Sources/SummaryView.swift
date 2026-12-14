@@ -110,8 +110,16 @@ struct SummarySections<Exercises: View>: View {
             // Bound straight to the workout: a List drops and rebuilds rows as they scroll, and a copy in @State
             // was reset from the saved value when the top section came back, losing what was typed (14 Dec).
             TextField("How it went, anything to change", text: notesBinding, axis: .vertical)
-                .lineLimit(2...6).focused($editingNotes)
+                .lineLimit(2...).focused($editingNotes)
                 .onChange(of: editingNotes) { _, editing in if !editing { saveNotes() } }
+                .toolbar {
+                    if editingNotes {
+                        ToolbarItemGroup(placement: .keyboard) {
+                            Spacer()
+                            Button("Done") { editingNotes = false }.bold()
+                        }
+                    }
+                }
         }
         exercises
         Section {

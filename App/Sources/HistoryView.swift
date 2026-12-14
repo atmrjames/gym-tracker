@@ -608,7 +608,7 @@ struct WorkoutDetailView: View {
         .navigationBarBackButtonHidden(showsDone && !editing)
         .toolbar {
             if showsDone && !editing {
-                ToolbarItem(placement: .topBarLeading) { Button("Done") { dismiss() }.bold() }
+                ToolbarItem(placement: .topBarLeading) { Button("Done") { dismiss() }.bold().buttonStyle(.borderedProminent).tint(.accentColor) }
             }
             ToolbarItem(placement: .primaryAction) { Button(editing ? "Done" : "Edit") { editing.toggle() } }
             ToolbarItem(placement: .topBarTrailing) {

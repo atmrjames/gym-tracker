@@ -99,6 +99,19 @@ final class WatchWorkout: NSObject {
         send(.skipRest)
     }
 
+    /// Pauses here straight away (the Health session too), and on the iPhone.
+    func pause() {
+        if var s = snapshot { s.paused = true; snapshot = s }
+        if session?.state == .running { session?.pause() }
+        queue(.pause)
+    }
+
+    func resume() {
+        if var s = snapshot { s.paused = nil; snapshot = s }
+        if session?.state == .paused { session?.resume() }
+        queue(.resume)
+    }
+
     /// Tells the iPhone (with the session effort), then ends the session, which saves the Health workout.
     func end(rpe: Double?) {
         queue(.end(rpe: rpe))
@@ -139,6 +152,8 @@ final class WatchWorkout: NSObject {
             case let .log(id, _, _, _, _): s.sets.first { $0.id == id }?.status == .completed
             case let .skip(id): s.sets.first { $0.id == id }?.status != .planned
             case .end: s.ended
+            case .pause: s.paused == true || s.ended
+            case .resume: s.paused != true
             default: true
             }
         }
