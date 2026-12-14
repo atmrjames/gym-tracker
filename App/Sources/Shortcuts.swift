@@ -146,8 +146,9 @@ enum GymActions {
         let today = cal.startOfDay(for: .now)
         s.nextDays = (1...4).map { i in
             let day = cal.date(byAdding: .day, value: i, to: today)!
-            let style = PlanStore.shared.plan(for: day)?.style
-            return WidgetSnapshot.NextDay(symbol: style?.symbol, rgb: style.map(GymActions.rgb), date: day)
+            let plan = PlanStore.shared.plan(for: day)
+            let style = plan?.style
+            return WidgetSnapshot.NextDay(symbol: style?.symbol, rgb: style.map(GymActions.rgb), date: day, label: plan?.label)
         }
         let todayPlan = PlanStore.shared.plan(for: .now)
         let resting = status.restDue && todayPlan == nil || todayPlan == .rest

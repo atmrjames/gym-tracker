@@ -90,19 +90,22 @@ struct CycleWidgetView: View {
             }
         case .systemMedium:
             HStack(alignment: .top, spacing: 14) {
-                VStack(alignment: .leading, spacing: 8) {
+                // Spread over the full height (James, 14 Dec).
+                VStack(alignment: .leading, spacing: 0) {
                     header
+                    Spacer(minLength: 4)
                     CycleDayIcons(s: s, size: 12, labels: true)
+                    Spacer(minLength: 4)
                     // Straight under the last four days (James, 14 Dec).
                     if let next = s.nextDays { NextDayIcons(days: next, size: 11, labels: true) }
                     else { Text(s.summary).font(.caption2).opacity(0.8).lineLimit(2) }
-                    Spacer(minLength: 0)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 VStack(alignment: .leading, spacing: 6) {
                     status(detailed: true)
                     Spacer(minLength: 0)
                     if s.hideStart != true { startButton }
+                    else { upNext }   // no Start today: what's next instead (James, 14 Dec)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -161,6 +164,23 @@ struct CycleWidgetView: View {
                 Text("Next").font(.caption2).opacity(0.8)
                 Text(next).font(.subheadline.bold()).lineLimit(detailed ? 2 : 1)
             }
+        }
+    }
+
+    /// The next planned day and the cycle in a line.
+    @ViewBuilder
+    private var upNext: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            if let d = s.nextDays?.first(where: { $0.symbol != nil }), let symbol = d.symbol {
+                HStack(spacing: 4) {
+                    Text("Next").font(.caption2).opacity(0.8)
+                    Image(systemName: symbol).font(.caption.bold())
+                    Text(d.label ?? "").font(.caption.bold()).lineLimit(1)
+                    Text(Calendar.current.isDateInTomorrow(d.date) ? "tomorrow" : d.date.formatted(.dateTime.weekday(.wide)))
+                        .font(.caption).opacity(0.85).lineLimit(1)
+                }
+            }
+            Text(s.summary).font(.caption2).opacity(0.75).lineLimit(2)
         }
     }
 

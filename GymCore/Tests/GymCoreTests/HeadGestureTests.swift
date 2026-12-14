@@ -60,14 +60,14 @@ import Testing
     }
 
     @Test func shakeAndWrapAround() {
-        let g = run(4, pitch: { _ in 0 }) { t in turn(t, at: 1, angle: 0.4) + turn(t, at: 1.3, angle: -0.4) }
+        let g = run(4, pitch: { _ in 0 }) { t in turn(t, at: 1, angle: 0.7) + turn(t, at: 1.3, angle: -0.7) }
         #expect(g.map(\.1) == [.shake])
         // Same shake while facing backwards, where yaw wraps between π and -π.
         let wrapped = run(4, pitch: { _ in 0 }) { t in
-            let y = .pi - 0.05 + turn(t, at: 1, angle: 0.4) + turn(t, at: 1.3, angle: -0.4)
+            let y = .pi - 0.05 + turn(t, at: 1, angle: 0.7) + turn(t, at: 1.3, angle: -0.7)
             return y > .pi ? y - 2 * .pi : y
         }
         #expect(wrapped.map(\.1) == [.shake])
-        #expect(run(4, pitch: { _ in 0 }) { t in turn(t, at: 1, angle: 0.4) }.isEmpty)     // a glance to one side
+        #expect(run(4, pitch: { _ in 0 }) { t in turn(t, at: 1, angle: 0.7) }.isEmpty)     // a glance to one side
     }
 }
