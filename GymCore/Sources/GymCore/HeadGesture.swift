@@ -27,6 +27,9 @@ public struct HeadGestureDetector: Sendable {
     /// The furthest the current dip has gone: it's back once it has come halfway home (James, 14 Dec: nods
     /// weren't caught when the head didn't settle exactly where it started).
     private var dipPeak = 0.0
+    /// After a dip, the closest the head has come to rest: the next dip must move clearly away from it, so one
+    /// nod's way back up isn't counted as a second.
+    private var trough = 0.0
     private var dips: [(start: TimeInterval, sign: Double)] = []
     private var turns: [(time: TimeInterval, sign: Double)] = []
     private var quietUntil: TimeInterval = 0
@@ -61,16 +64,19 @@ public struct HeadGestureDetector: Sendable {
                 rebase(pitch: pitch, yaw: yaw)
             } else if abs(dp) < max(nodThreshold * 0.4, dipPeak * 0.5) {
                 dipStart = nil
+                trough = abs(dp)
                 dips = dips.filter { start.time - $0.start <= doubleNodWindow } + [(start.time, start.sign)]
-                if dips.count >= 2, dips[dips.count - 2].sign == start.sign {
+                if dips.filter({ $0.sign == start.sign }).count >= 2 {
                     return fire(.doubleNod, at: t)
                 }
             }
-        } else if abs(dp) > nodThreshold, abs(dy) < shakeThreshold {
+        } else if abs(dp) > nodThreshold, abs(dp) > trough + nodThreshold * 0.5, abs(dy) < shakeThreshold {
             dipStart = (t, dp > 0 ? 1 : -1)
             dipPeak = abs(dp)
         }
         if dipStart != nil { dipPeak = max(dipPeak, abs(dp)) }
+
+        if dipStart == nil { trough = min(trough, abs(dp)) }
 
         // Shakes: past the baseline one way, then the other.
         if abs(dy) > shakeThreshold, abs(dp) < nodThreshold * 1.5 {
