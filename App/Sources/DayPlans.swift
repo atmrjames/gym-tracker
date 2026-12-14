@@ -51,6 +51,9 @@ extension DayPlan {
         case .golf: .golf
         case .other: .other
         case .rest: .rest
+        case .runZ2: .runZ2
+        case .runZ3: .runZ3
+        case .runAllOut: .runAllOut
         }
     }
 }
@@ -63,7 +66,7 @@ struct DayPlanRow: View {
     var body: some View {
         let plan = store.plan(for: day)
         Menu {
-            ForEach(DayPlan.allCases, id: \.self) { p in
+            ForEach(DayPlan.offered, id: \.self) { p in
                 Button { withAnimation { store.set(p, for: day) } } label: { Label(p.label, systemImage: p.style.symbol) }
             }
             if plan != nil {
