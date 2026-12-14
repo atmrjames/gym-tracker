@@ -165,14 +165,50 @@ struct PlanImportView: View {
     }
 
     private func preview(_ record: WorkoutRecord) -> some View {
-        ForEach(Array(record.blocks.enumerated()), id: \.offset) { index, block in
-            Section(block.kind == .single ? "Block \(index + 1)" : "Block \(index + 1) · \(block.kind.rawValue) × \(block.rounds)") {
-                ForEach(Array(block.exercises.enumerated()), id: \.offset) { _, entry in
+        // Ramp-only blocks done inside the superset after them show under their exercise there, fainter, as in
+        // the workout; no tips here (James, 14 Dec).
+        var hidden = Set<Int>()
+        var extra: [String: [SetRecord]] = [:]   // "block index|exercise" → ramps
+        var waiting: [(index: Int, name: String, sets: [SetRecord])] = []
+        for (i, block) in record.blocks.enumerated() {
+            if block.kind == .single {
+                if block.exercises.count == 1, let e = block.exercises.first, !e.sets.isEmpty,
+                   e.sets.allSatisfy({ $0.kind == .ramp || $0.kind == .warmup }) {
+                    waiting.append((i, e.exercise, e.sets))
+                } else { waiting = [] }
+                continue
+            }
+            for w in waiting where block.exercises.contains(where: { $0.exercise.lowercased() == w.name.lowercased() }) {
+                hidden.insert(w.index)
+                extra["\(i)|\(w.name.lowercased())", default: []] += w.sets
+            }
+            waiting = []
+        }
+        // Blocks numbered as shown, and the warm-up and mobility singles at the start in one block (James, 15 Dec).
+        struct Group { var title: String; var items: [(index: Int, entry: ExerciseEntry)] }
+        var groups: [Group] = []
+        var warming = true
+        for (i, block) in record.blocks.enumerated() where !hidden.contains(i) {
+            let warm = block.kind == .single && block.exercises.allSatisfy { e in
+                !e.sets.isEmpty && e.sets.allSatisfy { $0.kind == .warmup || $0.kind == .mobility }
+            }
+            let items = block.exercises.map { (index: i, entry: $0) }
+            if warm && warming {
+                if groups.first?.title == "Warm-up" { groups[0].items += items }
+                else { groups.append(Group(title: "Warm-up", items: items)) }
+                continue
+            }
+            warming = false
+            let n = groups.filter { $0.title != "Warm-up" }.count + 1
+            groups.append(Group(title: block.kind == .single ? "Block \(n)" : "Block \(n) · \(block.kind.rawValue) × \(block.rounds)", items: items))
+        }
+        return ForEach(Array(groups.enumerated()), id: \.offset) { _, group in
+            Section(group.title) {
+                ForEach(Array(group.items.enumerated()), id: \.offset) { _, item in
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(entry.exercise).font(.headline)
-                        if let cue = entry.cue { Text(cue).font(.caption).foregroundStyle(.secondary) }
-                        ForEach(Array(entry.sets.enumerated()), id: \.offset) { _, set in
-                            Text(target(set)).font(.callout)
+                        Text(item.entry.exercise).font(.headline)
+                        ForEach(Array(((extra["\(item.index)|\(item.entry.exercise.lowercased())"] ?? []) + item.entry.sets).enumerated()), id: \.offset) { _, set in
+                            Text(target(set)).font(.callout).foregroundStyle(set.kind == .working ? .primary : .secondary)
                         }
                     }
                 }
@@ -242,13 +278,18 @@ struct ExercisePicker: View {
     let library: ExerciseLibrary
     let choose: (String) -> Void
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.modelContext) private var context
     @State private var search = ""
+    /// Loaded here when the caller's library wasn't ready yet (James, 14 Dec: an empty list on a blank workout).
+    @State private var loaded: ExerciseLibrary?
 
     var body: some View {
+        let library = loaded ?? self.library
         List(library.exercises.filter { search.isEmpty || $0.name.localizedCaseInsensitiveContains(search) }, id: \.name) { e in
             Button(e.name) { choose(e.name); dismiss() }
         }
         .searchable(text: $search)
         .navigationTitle(title)
+        .task { if self.library.exercises.isEmpty { loaded = try? GymStore(context).library() } }
     }
 }

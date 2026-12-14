@@ -14,7 +14,7 @@ enum HistoryImporter {
 
     static func restore(_ container: ModelContainer, _ backup: Backup,
                         progress: @escaping @Sendable (Double) -> Void) async throws -> GymStore.LoadResult {
-        try await Background.run(container) { context in try GymStore(context).restore(backup, progress: progress) }
+        try await Background.write(container) { context in try GymStore(context).restore(backup, progress: progress) }
     }
 }
 

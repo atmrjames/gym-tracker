@@ -90,19 +90,25 @@ struct CycleWidgetView: View {
             }
         case .systemMedium:
             HStack(alignment: .top, spacing: 14) {
-                VStack(alignment: .leading, spacing: 8) {
+                // Spread over the full height (James, 14 Dec).
+                VStack(alignment: .leading, spacing: 0) {
                     header
+                    Spacer(minLength: 4)
                     CycleDayIcons(s: s, size: 12, labels: true)
+                    Spacer(minLength: 4)
                     // Straight under the last four days (James, 14 Dec).
                     if let next = s.nextDays { NextDayIcons(days: next, size: 11, labels: true) }
                     else { Text(s.summary).font(.caption2).opacity(0.8).lineLimit(2) }
-                    Spacer(minLength: 0)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 VStack(alignment: .leading, spacing: 6) {
                     status(detailed: true)
                     Spacer(minLength: 0)
-                    if s.hideStart != true { startButton }
+                    // Nothing to tap mid-workout: the whole widget opens it (James, 14 Dec).
+                    if s.liveName == nil {
+                        if s.hideStart != true { startButton }
+                        else { upNext }   // no Start today: what's next instead (James, 14 Dec)
+                    }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -114,9 +120,10 @@ struct CycleWidgetView: View {
                 // The next four days straight under the last four (James, 14 Dec).
                 if let next = s.nextDays { NextDayIcons(days: next, size: 9) }
                 Spacer(minLength: 0)
-                status(detailed: false)
+                // With Start showing, the day goes on the activity's line to save a row (James, 15 Dec).
+                status(detailed: false, compact: s.hideStart != true && s.liveName == nil)
                 // No Start on a rest day or once today's done (James, 14 Dec).
-                if s.hideStart != true { startButton }
+                if s.hideStart != true && s.liveName == nil { startButton }
             }
             .foregroundStyle(.white)
         }
@@ -134,7 +141,7 @@ struct CycleWidgetView: View {
 
     /// The workout in progress, else the latest one on its day and the next, else the next planned one.
     @ViewBuilder
-    private func status(detailed: Bool) -> some View {
+    private func status(detailed: Bool, compact: Bool = false) -> some View {
         if let live = s.liveName {
             VStack(alignment: .leading, spacing: 1) {
                 Text("In progress").font(.caption2).opacity(0.8)
@@ -143,15 +150,22 @@ struct CycleWidgetView: View {
             }
         } else if let last = s.recentLast {
             VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 4) {
-                    Text(lastLabel(last)).font(.caption2).opacity(0.8)
-                    if last.pr { Image(systemName: "trophy.fill").font(.caption2) }
+                if !compact {
+                    HStack(spacing: 4) {
+                        Text(lastLabel(last)).font(.caption2).opacity(0.8)
+                        if last.pr { Image(systemName: "trophy.fill").font(.caption2) }
+                    }
                 }
                 // The type and its effort in a coloured box, then the recents row's figures (James, 12 Dec).
                 HStack(spacing: 5) {
                     Image(systemName: last.symbol).font(.caption.bold())
                     Text(last.title).font(.subheadline.bold()).lineLimit(1)
                     if let e = last.effort { effortBox(e) }
+                    if compact {
+                        Spacer(minLength: 2)
+                        if last.pr { Image(systemName: "trophy.fill").font(.caption2) }
+                        Text(lastLabel(last)).font(.caption2).opacity(0.8).lineLimit(1).minimumScaleFactor(0.7)
+                    }
                 }
                 stats(last)
                 if detailed, let detail = last.detail { Text(detail).font(.caption2).opacity(0.75).lineLimit(2) }
@@ -161,6 +175,23 @@ struct CycleWidgetView: View {
                 Text("Next").font(.caption2).opacity(0.8)
                 Text(next).font(.subheadline.bold()).lineLimit(detailed ? 2 : 1)
             }
+        }
+    }
+
+    /// The next planned day and the cycle in a line.
+    @ViewBuilder
+    private var upNext: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            if let d = s.nextDays?.first(where: { $0.symbol != nil && $0.label != "Rest" }), let symbol = d.symbol {
+                HStack(spacing: 4) {
+                    Text("Next").font(.caption2).opacity(0.8)
+                    Image(systemName: symbol).font(.caption.bold())
+                    Text(d.label ?? "").font(.caption.bold()).lineLimit(1)
+                    Text(Calendar.current.isDateInTomorrow(d.date) ? "tomorrow" : d.date.formatted(.dateTime.weekday(.wide)))
+                        .font(.caption).opacity(0.85).lineLimit(1)
+                }
+            }
+            Text(s.summary).font(.caption2).opacity(0.75).lineLimit(2)
         }
     }
 
@@ -221,7 +252,7 @@ struct CycleWidgetView: View {
 
     private var startButton: some View {
         Button(intent: StartWorkoutIntent()) {
-            Label(s.liveName == nil ? "Start workout" : "Open workout", systemImage: s.liveName == nil ? "play.fill" : "arrow.up.forward.app")
+            Label("Start workout", systemImage: "play.fill")
                 .font(.caption.bold())
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)

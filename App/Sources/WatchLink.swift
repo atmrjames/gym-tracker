@@ -85,7 +85,8 @@ final class WatchLink: NSObject {
         func set(_ id: UUID) -> WorkoutSet? { workout.executionOrder.first { $0.uid == id } }
         switch message {
         case let .log(id, reps, kg, seconds, at):
-            guard let s = set(id), s.status == .planned else { update(workout); return }   // already logged: resend state
+            // Already logged, or paused (no changes while paused, James 15 Dec): resend the state instead.
+            guard let s = set(id), s.status == .planned, workout.pausedAt == nil else { update(workout); return }
             Session.log(s, reps: reps, weightKg: kg, durationS: seconds, distanceM: nil, in: workout, context)
             s.loggedAt = at
             try? context.save()
@@ -94,6 +95,8 @@ final class WatchLink: NSObject {
             Session.skip(s, true, context)
         case let .addRest(seconds): Session.addRest(seconds, workout, context)
         case .skipRest: Session.skipRest(workout, context)
+        case .pause: Session.pause(workout, context); update(workout)
+        case .resume: Session.resume(workout, context); update(workout)
         case let .end(rpe):
             if let rpe { workout.sessionRPE = rpe }
             Session.end(workout, context)

@@ -91,12 +91,30 @@ import GymCore
     /// Paused since (tap the clock), and the paused time already over, in seconds: neither counts as workout time.
     public var pausedAt: Date?
     public var pausedS: Double?
+    /// Each pause once it's over, "start-end" in seconds since 1970, comma separated: shaded on the heart rate chart.
+    public var pausesRaw: String?
     public var gym: Gym?
     @Relationship(deleteRule: .cascade, inverse: \WorkoutBlock.workout) public var blocks: [WorkoutBlock]? = []
 
     public init(uid: UUID, name: String) { self.uid = uid; self.name = name }
 
     public var orderedBlocks: [WorkoutBlock] { (blocks ?? []).sorted { $0.order < $1.order } }
+
+    /// The pauses over, and the one going on now.
+    public var pauses: [DateInterval] {
+        let done = (pausesRaw ?? "").split(separator: ",").compactMap { part -> DateInterval? in
+            let t = part.split(separator: "-").compactMap { Double($0) }
+            guard t.count == 2, t[1] >= t[0] else { return nil }
+            return DateInterval(start: Date(timeIntervalSince1970: t[0]), end: Date(timeIntervalSince1970: t[1]))
+        }
+        guard let pausedAt else { return done }
+        return done + [DateInterval(start: pausedAt, end: max(pausedAt, Date()))]
+    }
+
+    public func recordPause(from start: Date, to end: Date) {
+        let entry = "\(Int(start.timeIntervalSince1970))-\(Int(end.timeIntervalSince1970))"
+        pausesRaw = [pausesRaw, entry].compactMap { $0 }.joined(separator: ",")
+    }
 }
 
 @Model public final class WorkoutBlock {

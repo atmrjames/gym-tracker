@@ -11,8 +11,8 @@ public struct HeadGestureDetector: Sendable {
     public enum Gesture: Sendable, Equatable { case doubleNod, shake }
 
     /// Radians the head must move from its resting angle: about 10° down for a nod, 13° sideways for a shake.
-    public var nodThreshold = 0.14
-    public var shakeThreshold = 0.22
+    public var nodThreshold = 0.26   // about 15° (James measured ~20° for a deliberate nod, 14 Dec)
+    public var shakeThreshold = 0.52   // about 30° (~40° for a shake)
     /// A dip that takes longer than this is a change of posture, not a nod.
     public var maxDip: TimeInterval = 1.0
     public var doubleNodWindow: TimeInterval = 2.0
@@ -24,6 +24,8 @@ public struct HeadGestureDetector: Sendable {
     private var baseYaw: Double?
     private var lastTime: TimeInterval?
     private var dipStart: (time: TimeInterval, sign: Double)?
+    /// The last 0.3 s of pitch, so a nod must be quick: a slow lean down is a change of posture, not a nod.
+    private var recentPitch: [(t: TimeInterval, p: Double)] = []
     /// The furthest the current dip has gone: it's back once it has come halfway home (James, 14 Dec: nods
     /// weren't caught when the head didn't settle exactly where it started).
     private var dipPeak = 0.0
@@ -57,6 +59,9 @@ public struct HeadGestureDetector: Sendable {
         }
         if t < quietUntil { return nil }
 
+        recentPitch = recentPitch.filter { t - $0.t <= 0.3 } + [(t, abs(dp))]
+        let quick = abs(dp) - (recentPitch.map(\.p).min() ?? 0) >= nodThreshold * 0.8
+
         // Nods: dips in pitch that come back.
         if let start = dipStart {
             if t - start.time > maxDip {
@@ -70,7 +75,7 @@ public struct HeadGestureDetector: Sendable {
                     return fire(.doubleNod, at: t)
                 }
             }
-        } else if abs(dp) > nodThreshold, abs(dp) > trough + nodThreshold * 0.5, abs(dy) < shakeThreshold {
+        } else if abs(dp) > nodThreshold, quick, abs(dp) > trough + nodThreshold * 0.5, abs(dy) < shakeThreshold {
             dipStart = (t, dp > 0 ? 1 : -1)
             dipPeak = abs(dp)
         }

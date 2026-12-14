@@ -58,8 +58,10 @@ enum WorkoutEdit {
 
     static func delete(_ set: WorkoutSet, _ context: ModelContext) {
         let workout = set.workoutExercise?.block?.workout
-        context.delete(set)
-        save(context, workout)
+        Background.delete {
+            context.delete(set)
+            save(context, workout)
+        }
     }
 
     /// A new single block at the end with one set to fill in.
@@ -157,10 +159,12 @@ enum WorkoutEdit {
     static func delete(_ entry: WorkoutExercise, _ context: ModelContext) {
         let block = entry.block
         let workout = block?.workout
-        context.delete(entry)
-        if let block, (block.exercises ?? []).allSatisfy({ $0 === entry }) { context.delete(block) }
-        else if let block { tidy(block) }
-        save(context, workout)
+        Background.delete {
+            context.delete(entry)
+            if let block, (block.exercises ?? []).allSatisfy({ $0 === entry }) { context.delete(block) }
+            else if let block { tidy(block) }
+            save(context, workout)
+        }
     }
 
     // MARK: Routine changes (planned or active workouts)
@@ -194,11 +198,13 @@ enum WorkoutEdit {
         guard let i = blocks.firstIndex(where: { $0 === block }), blocks.indices.contains(i + 1) else { return }
         let next = blocks[i + 1]
         var order = block.orderedExercises.count
-        for e in next.orderedExercises { e.block = block; e.order = order; order += 1 }
-        context.delete(next)
-        block.kindRaw = BlockType.superset.rawValue
-        tidy(block)
-        save(context, workout)
+        Background.delete {
+            for e in next.orderedExercises { e.block = block; e.order = order; order += 1 }
+            context.delete(next)
+            block.kindRaw = BlockType.superset.rawValue
+            tidy(block)
+            save(context, workout)
+        }
     }
 
     /// Takes an exercise out of its superset into its own block just after it.
@@ -213,6 +219,13 @@ enum WorkoutEdit {
         tidy(single)
         tidy(block)
         save(context, workout)
+    }
+
+    /// The exercise just before this one's block, when this is the first in its block: "Superset with previous".
+    static func previousEntry(_ entry: WorkoutExercise) -> WorkoutExercise? {
+        guard let block = entry.block, entry === block.orderedExercises.first, let blocks = block.workout?.orderedBlocks,
+              let i = blocks.firstIndex(where: { $0 === block }), i > 0 else { return nil }
+        return blocks[i - 1].orderedExercises.last
     }
 
     static func canSupersetWithNext(_ entry: WorkoutExercise) -> Bool {
@@ -469,8 +482,11 @@ struct WorkoutEditForm: View {
             }
             .onDelete { offsets in
                 let sets = extra + entry.orderedSets
-                for i in offsets { context.delete(sets[i]) }
-                WorkoutEdit.save(context, workout)
+                let doomed = offsets.map { sets[$0] }
+                Background.delete {
+                    for s in doomed { context.delete(s) }
+                    WorkoutEdit.save(context, workout)
+                }
             }
             Button("Add set", systemImage: "plus") { WorkoutEdit.addSet(to: entry, kind: .working, context) }
     }
@@ -555,11 +571,20 @@ struct SwapExercisePicker: View {
             WorkoutEdit.swap(entry, to: e.name, context)
             dismiss()
         } label: {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(e.name).foregroundStyle(.primary)
-                let times = done[e.name].map { " · \($0)× in 6 months" } ?? ""
-                if !e.primaryMuscles.isEmpty || !times.isEmpty {
-                    Text(e.primaryMuscles.map(\.displayName).joined(separator: ", ") + times).font(.caption).foregroundStyle(.secondary)
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(e.name).foregroundStyle(.primary)
+                    if !e.primaryMuscles.isEmpty {
+                        Text(e.primaryMuscles.map(\.displayName).joined(separator: ", ")).font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                Spacer()
+                // Times done in the last six months, in a little box on the right (James, 14 Dec).
+                if let n = done[e.name] {
+                    Text("\(n)").font(.caption.bold().monospacedDigit()).foregroundStyle(.secondary)
+                        .padding(.horizontal, 7).padding(.vertical, 2)
+                        .background(.fill.tertiary, in: .capsule)
+                        .accessibilityLabel("\(n) times in 6 months")
                 }
             }
         }

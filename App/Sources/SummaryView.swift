@@ -58,6 +58,7 @@ struct SummarySections<Exercises: View>: View {
     @State private var calories: Double?
     @State private var weatherProblem: String?
     @FocusState private var editingNotes: Bool
+    @State private var choosingEffort = false
 
     var body: some View {
         Section {
@@ -110,8 +111,16 @@ struct SummarySections<Exercises: View>: View {
             // Bound straight to the workout: a List drops and rebuilds rows as they scroll, and a copy in @State
             // was reset from the saved value when the top section came back, losing what was typed (14 Dec).
             TextField("How it went, anything to change", text: notesBinding, axis: .vertical)
-                .lineLimit(2...6).focused($editingNotes)
+                .lineLimit(2...).focused($editingNotes)
                 .onChange(of: editingNotes) { _, editing in if !editing { saveNotes() } }
+                .toolbar {
+                    if editingNotes {
+                        ToolbarItemGroup(placement: .keyboard) {
+                            Spacer()
+                            Button("Done") { editingNotes = false }.bold()
+                        }
+                    }
+                }
         }
         exercises
         Section {
@@ -126,28 +135,39 @@ struct SummarySections<Exercises: View>: View {
         }
     }
 
-    /// Apple Fitness's effort scale on one line, each number in its band's colour, with the chosen score's label.
+    /// Apple Fitness's effort scale on one line, each number in its band's colour. Once chosen, only the choice
+    /// shows; tap it to choose again (James, 15 Dec).
     private var effort: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 4) {
-                ForEach(1...10, id: \.self) { n in
-                    let chosen = workout.sessionRPE == Double(n)
-                    Button {
-                        workout.sessionRPE = chosen ? nil : Double(n)
-                        try? context.save()
-                        Exporter.shared.schedule()
-                        Task { await HealthWorkout.effortChanged(workout) }
-                        copied = false
-                    } label: {
-                        Text("\(n)").font(.headline.monospacedDigit())
-                            .foregroundStyle(chosen ? .white : EffortScale.colour(n))
-                            .frame(maxWidth: .infinity, minHeight: 34)
-                            .background(EffortScale.colour(n).opacity(chosen ? 1 : 0.18), in: .rect(cornerRadius: 8))
+        Group {
+            if let rpe = workout.sessionRPE, !choosingEffort {
+                Button { choosingEffort = true } label: {
+                    HStack(spacing: 10) {
+                        Text("\(Int(rpe))").font(.headline.monospacedDigit()).foregroundStyle(.white)
+                            .frame(width: 34, height: 34)
+                            .background(EffortScale.colour(Int(rpe)), in: .rect(cornerRadius: 8))
+                        Text(EffortScale.label(Int(rpe))).font(.headline).foregroundStyle(EffortScale.colour(Int(rpe)))
+                        Spacer()
                     }
                 }
-            }
-            if let rpe = workout.sessionRPE {
-                Text("\(Int(rpe)) · \(EffortScale.label(Int(rpe)))").font(.headline).foregroundStyle(EffortScale.colour(Int(rpe)))
+            } else {
+                HStack(spacing: 4) {
+                    ForEach(1...10, id: \.self) { n in
+                        let chosen = workout.sessionRPE == Double(n)
+                        Button {
+                            workout.sessionRPE = Double(n)
+                            choosingEffort = false
+                            try? context.save()
+                            Exporter.shared.schedule()
+                            Task { await HealthWorkout.effortChanged(workout) }
+                            copied = false
+                        } label: {
+                            Text("\(n)").font(.headline.monospacedDigit())
+                                .foregroundStyle(chosen ? .white : EffortScale.colour(n))
+                                .frame(maxWidth: .infinity, minHeight: 34)
+                                .background(EffortScale.colour(n).opacity(chosen ? 1 : 0.18), in: .rect(cornerRadius: 8))
+                        }
+                    }
+                }
             }
         }
         .buttonStyle(.borderless)

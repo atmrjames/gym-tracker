@@ -1,3 +1,4 @@
+import os
 import Foundation
 import HealthKit
 import SwiftData
@@ -297,9 +298,68 @@ enum ActivityBuilder {
 /// Runs SwiftData work off the main thread with its own context. (A model actor made via Task.detached still ran
 /// on the main thread when profiled, freezing launch for about a second.) Only Sendable values come back.
 enum Background {
+    /// Background reads in flight, and whether a delete is being saved. A read that faults a row another
+    /// context has just deleted is a SwiftData assertion, not an error (15 Dec crash: a workout deleted from
+    /// Home while the Claude sync was reading workouts), so deletes and reads never overlap.
+    private struct Gate { var readers = 0; var writing = false; var queued: [@MainActor () -> Void] = [] }
+    private static let gate = OSAllocatedUnfairLock(uncheckedState: Gate())
+
     static func run<T: Sendable>(_ container: ModelContainer,
                                  _ body: @escaping @Sendable (ModelContext) throws -> T) async throws -> T {
-        try await Task.detached(priority: .userInitiated) { try body(ModelContext(container)) }.value
+        while !gate.withLockUnchecked({ g in
+            guard !g.writing, g.queued.isEmpty else { return false }
+            g.readers += 1
+            return true
+        }) {
+            try? await Task.sleep(for: .milliseconds(30))
+        }
+        defer {
+            let flush = gate.withLockUnchecked { g -> Bool in g.readers -= 1; return g.readers == 0 && !g.queued.isEmpty }
+            if flush { Task { @MainActor in flushQueued() } }
+        }
+        return try await Task.detached(priority: .userInitiated) { try body(ModelContext(container)) }.value
+    }
+
+    /// A background change that can delete rows (Claude's edits, restores): runs alone, with no reads alongside.
+    static func write<T: Sendable>(_ container: ModelContainer,
+                                   _ body: @escaping @Sendable (ModelContext) throws -> T) async throws -> T {
+        while !gate.withLockUnchecked({ g in
+            guard g.readers == 0, !g.writing, g.queued.isEmpty else { return false }
+            g.writing = true
+            return true
+        }) {
+            try? await Task.sleep(for: .milliseconds(30))
+        }
+        defer {
+            let flush = gate.withLockUnchecked { g -> Bool in g.writing = false; return !g.queued.isEmpty }
+            if flush { Task { @MainActor in flushQueued() } }
+        }
+        return try await Task.detached(priority: .userInitiated) { try body(ModelContext(container)) }.value
+    }
+
+    /// Deletes (and saves) now if nothing is reading in the background, else as soon as the reads finish.
+    /// `change` must save its own context.
+    @MainActor static func delete(_ change: @escaping @MainActor () -> Void) {
+        let now = gate.withLockUnchecked { g -> Bool in
+            if g.readers == 0 && !g.writing && g.queued.isEmpty { g.writing = true; return true }
+            g.queued.append(change)
+            return false
+        }
+        guard now else { return }
+        change()
+        gate.withLockUnchecked { $0.writing = false }
+    }
+
+    @MainActor private static func flushQueued() {
+        let work = gate.withLockUnchecked { g -> [@MainActor () -> Void] in
+            guard g.readers == 0, !g.writing else { return [] }
+            g.writing = true
+            defer { g.queued = [] }
+            return g.queued
+        }
+        guard !work.isEmpty else { return }
+        for w in work { w() }
+        gate.withLockUnchecked { $0.writing = false }
     }
 }
 
