@@ -40,7 +40,7 @@ struct WorkoutSessionView: View {
             ForEach(workout.orderedBlocks.filter { !ramps.hidden.contains($0.persistentModelID) }) { block in
                 Section {
                     ForEach(block.orderedExercises) { entry in
-                        ExerciseCard(entry: entry, workout: workout, next: next, active: active,
+                        ExerciseRows(entry: entry, workout: workout, next: next, active: active,
                                      extraSets: ramps.extra[entry.persistentModelID] ?? [], rests: rests)
                     }
                 } header: {
@@ -62,8 +62,8 @@ struct WorkoutSessionView: View {
                 PausedBanner(workout: workout)
             } else if active, let set = countdown.running(in: workout) {
                 CountdownBanner(set: set, workout: workout)
-            } else if active, let ends = workout.restEndsAt {
-                RestBanner(ends: ends, workout: workout)
+            } else if active {
+                WorkoutBar(workout: workout)
             }
         }
         .scrollDismissesKeyboard(.interactively)
@@ -173,37 +173,68 @@ struct PausedBanner: View {
     }
 }
 
-struct RestBanner: View {
-    let ends: Date
+/// The floating bar (James, 14 Dec): rest, then what's up next with a Log button, and the RIR once an exercise
+/// is done, so a workout that goes to plan can be run from the bar alone. Home shows it too while a workout is
+/// under way (tap it to go back).
+struct WorkoutBar: View {
     let workout: Workout
+    var open: (() -> Void)? = nil
     @Environment(\.modelContext) private var context
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { timeline in
-            let remaining = ends.timeIntervalSince(timeline.date)
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(alignment: .center) {
-                    VStack(alignment: .leading, spacing: 0) {
-                        Text(remaining > 0 ? "REST" : "REST DONE").font(.caption.bold()).opacity(0.85)
-                        Text(remaining > 0 ? Fmt.duration(remaining) : "Go")
-                            .font(.system(size: 44, weight: .bold, design: .rounded).monospacedDigit())
+            let remaining = (workout.restEndsAt ?? .distantPast).timeIntervalSince(timeline.date)
+            let resting = remaining > 0
+            let next = workout.nextSet
+            VStack(alignment: .leading, spacing: 8) {
+                if resting {
+                    HStack(alignment: .center) {
+                        VStack(alignment: .leading, spacing: 0) {
+                            Text("REST").font(.caption.bold()).opacity(0.85)
+                            Text(Fmt.duration(remaining)).font(.system(size: 44, weight: .bold, design: .rounded).monospacedDigit())
+                        }
+                        Spacer()
+                        Button { Session.addRest(10, workout, context) } label: { Text("+10 s").font(.headline).padding(.horizontal, 4) }
+                            .buttonStyle(.bordered).tint(.white)
+                        Button { Session.skipRest(workout, context) } label: { Text("Skip").font(.headline).padding(.horizontal, 4) }
+                            .buttonStyle(.bordered).tint(.white)
                     }
-                    Spacer()
-                    Button { Session.addRest(10, workout, context) } label: { Text("+10 s").font(.headline).padding(.horizontal, 4) }
-                        .buttonStyle(.bordered).tint(.white)
-                    Button { Session.skipRest(workout, context) } label: { Text("Skip").font(.headline).padding(.horizontal, 4) }
-                        .buttonStyle(.bordered).tint(.white)
                 }
-                if let next = workout.nextSet {
-                    Label("\(next.workoutExercise?.exerciseName ?? "") · \(SetRow.target(next))", systemImage: "arrow.forward.circle")
-                        .font(.subheadline.weight(.medium)).lineLimit(1)
+                if let entry = Session.awaitingRIR(workout) {
+                    Text("RIR for \(entry.exerciseName)").font(.caption.bold()).opacity(0.85).lineLimit(1)
+                    if entry.logsEachSide {
+                        RIRPicker(label: "L", entry: entry, right: false, tint: .white)
+                        RIRPicker(label: "R", entry: entry, right: true, tint: .white)
+                    } else {
+                        RIRPicker(label: "", entry: entry, right: false, tint: .white)
+                    }
+                }
+                if let next {
+                    HStack(alignment: .center) {
+                        VStack(alignment: .leading, spacing: 0) {
+                            Text(resting ? "NEXT" : "UP NEXT").font(.caption.bold()).opacity(0.85)
+                            Text(next.workoutExercise?.exerciseName ?? "").font(resting ? .headline : .title3.bold()).lineLimit(1)
+                            Text(SetRow.target(next)).font(resting ? .subheadline : .title3.weight(.semibold)).monospacedDigit().lineLimit(1)
+                        }
+                        Spacer()
+                        Button { Session.logNext(workout, context) } label: {
+                            Label(next.isTimed ? "Start" : "Log", systemImage: next.isTimed ? "play.fill" : "checkmark")
+                                .font(.headline).padding(.horizontal, 6).padding(.vertical, 4)
+                        }
+                        .buttonStyle(.borderedProminent).tint(.white).foregroundStyle(resting ? Color.indigo : Color.green)
+                    }
+                } else {
+                    Text("All sets done. Tap End when you're ready.").font(.headline)
                 }
             }
             .foregroundStyle(.white)
             .padding(14)
-            .background(remaining > 0 ? Color.indigo : Color.green, in: .rect(cornerRadius: 18))
+            .background(resting ? Color.indigo : Color.green, in: .rect(cornerRadius: 18))
             .shadow(color: .black.opacity(0.25), radius: 8, y: 2)
+            .contentShape(.rect)
+            .onTapGesture { open?() }
         }
+        .buttonStyle(.borderless)
         .padding(.horizontal)
         .padding(.bottom, 4)
     }
@@ -218,6 +249,22 @@ struct CountdownBanner: View {
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { timeline in
             let remaining = max(0, (countdown.ends ?? .now).timeIntervalSince(timeline.date))
+            let leadIn = (countdown.started ?? .distantPast).timeIntervalSince(timeline.date)
+            if leadIn > 0 {
+                // 3, 2, 1: tap to start straight away.
+                HStack {
+                    Text(set.workoutExercise?.exerciseName.uppercased() ?? "TIMED SET").font(.caption.bold()).opacity(0.85).lineLimit(1)
+                    Spacer()
+                    Text("\(Int(leadIn.rounded(.up)))").font(.system(size: 56, weight: .heavy, design: .rounded).monospacedDigit())
+                    Spacer()
+                    Text("Tap to start").font(.caption.bold()).opacity(0.85)
+                }
+                .foregroundStyle(.white)
+                .padding(14)
+                .background(Color.orange, in: .rect(cornerRadius: 18))
+                .contentShape(.rect)
+                .onTapGesture { countdown.startNow() }
+            } else {
             HStack(alignment: .center) {
                 VStack(alignment: .leading, spacing: 0) {
                     Text(set.workoutExercise?.exerciseName.uppercased() ?? "TIMED SET").font(.caption.bold()).opacity(0.85).lineLimit(1)
@@ -234,6 +281,7 @@ struct CountdownBanner: View {
             .padding(14)
             .background(Color.orange, in: .rect(cornerRadius: 18))
             .shadow(color: .black.opacity(0.25), radius: 8, y: 2)
+            }
         }
         .padding(.horizontal)
         .padding(.bottom, 4)
@@ -256,7 +304,9 @@ struct HeartRateBadge: View {
     }
 }
 
-struct ExerciseCard: View {
+/// One exercise as rows of the session list (header, a row per set, footer), so a set can be swiped away.
+/// Warnings and tips sit behind one info button; last time is always shown under the name (James, 14 Dec).
+struct ExerciseRows: View {
     let entry: WorkoutExercise
     let workout: Workout
     let next: WorkoutSet?
@@ -265,33 +315,53 @@ struct ExerciseCard: View {
     var extraSets: [WorkoutSet] = []
     var rests: [UUID: Int] = [:]
     @Environment(\.modelContext) private var context
+
+    var body: some View {
+        ExerciseHeader(entry: entry, workout: workout)
+        ForEach(extraSets + entry.orderedSets) { set in
+            SetRow(set: set, workout: workout, isNext: set === next, active: active, rest: rests[set.uid] ?? set.restSeconds)
+                .swipeActions(edge: .trailing) {
+                    Button("Delete", systemImage: "trash", role: .destructive) { WorkoutEdit.delete(set, context); LiveWorkout.update(workout) }
+                }
+        }
+        if workout.status != .completed {
+            HStack {
+                Button("Add set", systemImage: "plus.circle") { WorkoutEdit.addSet(to: entry, kind: .working, context); LiveWorkout.update(workout) }
+                    .font(.subheadline)
+                Spacer()
+            }
+            .buttonStyle(.borderless)
+        }
+        if active && entry.orderedSets.allSatisfy({ $0.status != .planned })
+            && entry.orderedSets.contains(where: { $0.status == .completed }) {
+            ExerciseFeedback(entry: entry)
+        }
+    }
+}
+
+struct ExerciseHeader: View {
+    let entry: WorkoutExercise
+    let workout: Workout
+    @Environment(\.modelContext) private var context
     @State private var showInfo = false
-    @State private var showTips = false
-    @State private var showHistory = false
     @State private var swapping = false
     @State private var library = ExerciseLibrary()
-    /// Last time's working sets: looked up once when the card appears, not on every redraw while scrolling.
+    /// Last time's working sets: looked up once when the row appears, not on every redraw while scrolling.
     @State private var last: (date: Date?, sets: [WorkoutSet]) = (nil, [])
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            let precaution = entry.exercise?.precautions
-            let eachSide = (entry.sideModeRaw ?? entry.exercise?.sideModeRaw) == SideMode.eachSide.rawValue
-            let hasTips = entry.cue != nil || entry.progression != nil
+        let precaution = entry.exercise?.precautions
+        let eachSide = (entry.sideModeRaw ?? entry.exercise?.sideModeRaw) == SideMode.eachSide.rawValue
+        let hasInfo = precaution != nil || entry.cue != nil || entry.progression != nil
+        let grouped = entry.block.map { $0.kindRaw != BlockType.single.rawValue } ?? false
+        VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 10) {
                 ExerciseIcon(exercise: entry.exercise, name: entry.exerciseName)
-                Text(entry.exerciseName).font(.headline).foregroundStyle(.tint)
+                Text(entry.exerciseName).font(.title3.bold()).foregroundStyle(.tint).lineLimit(2).minimumScaleFactor(0.8)
                 if entry.exercise?.preferenceRaw == ExercisePreference.low.rawValue {
                     Text("Low priority").font(.caption2).padding(.horizontal, 4).background(.quaternary, in: .capsule)
                 }
                 Spacer()
-                if !last.sets.isEmpty {
-                    Button { showHistory.toggle() } label: {
-                        Image(systemName: showHistory ? "clock.arrow.circlepath" : "clock.arrow.circlepath").font(.title3)
-                            .symbolVariant(showHistory ? .fill : .none)
-                    }
-                    .accessibilityLabel("Last time")
-                }
                 if eachSide {
                     // Each-side exercises are logged once for both sides unless this is on.
                     Button { Session.toggleEachSide(entry, context) } label: {
@@ -301,48 +371,43 @@ struct ExerciseCard: View {
                     }
                     .accessibilityLabel(entry.logsEachSide ? "Logging each side separately" : "Log each side separately")
                 }
-                if hasTips {
-                    Button { showTips.toggle() } label: {
-                        Image(systemName: "lightbulb").font(.title3).symbolVariant(showTips ? .fill : .none)
+                if hasInfo {
+                    Button { showInfo = true } label: {
+                        Image(systemName: "info.circle").font(.title3).foregroundStyle(precaution != nil ? Color.orange : Color.accentColor)
                     }
-                    .accessibilityLabel("Tips")
+                    .accessibilityLabel("Tips and precautions")
+                    .popover(isPresented: $showInfo) { info(precaution).presentationCompactAdaptation(.popover) }
                 }
-                if workout.status != .completed && entry.orderedSets.contains(where: { $0.status == .planned }) {
-                    // Swap for another exercise (James, 12 Dec), e.g. when the machine is taken.
-                    Button { swapping = true } label: {
-                        Image(systemName: "arrow.triangle.2.circlepath").font(.title3)
+                Menu {
+                    if workout.status != .completed && entry.orderedSets.contains(where: { $0.status == .planned }) {
+                        // Swap for another exercise (James, 12 Dec), e.g. when the machine is taken.
+                        Button("Swap exercise", systemImage: "arrow.triangle.2.circlepath") { swapping = true }
                     }
-                    .accessibilityLabel("Swap exercise")
-                }
-                if precaution != nil {
-                    Button { showInfo.toggle() } label: {
-                        // Orange, so it's never missed even though it's tucked away.
-                        Image(systemName: "exclamationmark.triangle").font(.title3)
-                            .symbolVariant(showInfo ? .fill : .none).foregroundStyle(.orange)
+                    if WorkoutEdit.canSupersetWithNext(entry) {
+                        Button("Superset with next", systemImage: "link") { WorkoutEdit.supersetWithNext(entry, context); LiveWorkout.update(workout) }
                     }
-                    .accessibilityLabel("Precautions")
-                }
+                    if grouped {
+                        Button("Take out of superset", systemImage: "link.badge.minus") { WorkoutEdit.split(entry, context); LiveWorkout.update(workout) }
+                        if entry !== entry.block?.orderedExercises.last {
+                            // Rest between this exercise and the next in the same round (none unless set).
+                            Menu("Rest before next exercise", systemImage: "timer") {
+                                ForEach(Session.restChoices, id: \.self) { sec in
+                                    Button(sec == 0 ? "None" : Fmt.duration(Double(sec))) { Session.setRest(sec, entry: entry, ramps: false, context); LiveWorkout.update(workout) }
+                                }
+                            }
+                        }
+                    }
+                    Button("Add ramp set", systemImage: "stairs") { WorkoutEdit.addSet(to: entry, kind: .ramp, context); LiveWorkout.update(workout) }
+                } label: { Image(systemName: "ellipsis.circle").font(.title3) }
+                .accessibilityLabel("Exercise options")
             }
             .buttonStyle(.borderless)
-            if showInfo, let p = precaution {
-                Label(p, systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.orange)
-            }
-            if showTips {
-                if let cue = entry.cue { Label(cue, systemImage: "lightbulb").font(.caption) }
-                if let progression = entry.progression { Label(progression, systemImage: "chart.line.uptrend.xyaxis").font(.caption).foregroundStyle(.secondary) }
-            }
-            if showHistory {
+            if !last.sets.isEmpty {
                 Label("\(last.date.map { $0.formatted(Date.FormatStyle.dateTime.day().month().withYear(unlessThisYear: $0)) } ?? "Last time"): "
                       + last.sets.map(\.summary).joined(separator: ", "), systemImage: "clock.arrow.circlepath")
-                    .font(.caption).foregroundStyle(.secondary)
+                    .font(.footnote).foregroundStyle(.secondary)
             }
-            ForEach(extraSets + entry.orderedSets) { set in
-                SetRow(set: set, workout: workout, isNext: set === next, active: active, rest: rests[set.uid] ?? set.restSeconds)
-            }
-            if active && entry.orderedSets.allSatisfy({ $0.status != .planned })
-                && entry.orderedSets.contains(where: { $0.status == .completed }) { feedback }
         }
-        .padding(.vertical, 4)
         .task(id: entry.exerciseName) { last = entry.lastTime(excluding: workout) }
         .sheet(isPresented: $swapping) {
             NavigationStack { SwapExercisePicker(entry: entry, library: library) }
@@ -350,26 +415,33 @@ struct ExerciseCard: View {
         }
     }
 
-    private func rir(_ label: String, _ stored: Double?, right: Bool) -> some View {
-        HStack {
-            Text(label).font(.caption).frame(minWidth: 30, alignment: .leading)
-            ForEach(0...4, id: \.self) { rir in
-                let chosen = stored.map { Int(10 - $0) } == rir
-                Button("\(rir)\(rir == 4 ? "+" : "")") { Session.setEffort(rir: chosen ? nil : rir, right: right, entry, context) }
-                    .buttonStyle(.bordered).tint(chosen ? Color.accentColor : Color.gray)
-            }
+    private func info(_ precaution: String?) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if let p = precaution { Label(p, systemImage: "exclamationmark.triangle").foregroundStyle(.orange) }
+            if let cue = entry.cue { Label(cue, systemImage: "lightbulb") }
+            if let progression = entry.progression { Label(progression, systemImage: "chart.line.uptrend.xyaxis").foregroundStyle(.secondary) }
         }
+        .font(.callout)
+        .padding()
+        .frame(maxWidth: 340, alignment: .leading)
+        .fixedSize(horizontal: false, vertical: true)
     }
+}
 
-    private var feedback: some View {
+/// RIR and tags once an exercise's sets are all done.
+struct ExerciseFeedback: View {
+    let entry: WorkoutExercise
+    @Environment(\.modelContext) private var context
+
+    var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             // Effort only means something for working sets, not a warm-up spin or mobility drill.
             if entry.orderedSets.contains(where: { $0.status == .completed && $0.kind == .working }) {
                 if entry.logsEachSide {
-                    rir("RIR L", entry.effortRPE, right: false)
-                    rir("RIR R", entry.effortRPERight, right: true)
+                    RIRPicker(label: "RIR L", entry: entry, right: false)
+                    RIRPicker(label: "RIR R", entry: entry, right: true)
                 } else {
-                    rir("RIR", entry.effortRPE, right: false)
+                    RIRPicker(label: "RIR", entry: entry, right: false)
                 }
             }
             ScrollView(.horizontal, showsIndicators: false) {
@@ -383,6 +455,26 @@ struct ExerciseCard: View {
             }
         }
         .buttonStyle(.borderless)
+    }
+}
+
+struct RIRPicker: View {
+    let label: String
+    let entry: WorkoutExercise
+    let right: Bool
+    var tint: Color = .accentColor
+    @Environment(\.modelContext) private var context
+
+    var body: some View {
+        let stored = right ? entry.effortRPERight : entry.effortRPE
+        HStack {
+            Text(label).font(.caption).frame(minWidth: 30, alignment: .leading)
+            ForEach(0...4, id: \.self) { rir in
+                let chosen = stored.map { Int(10 - $0) } == rir
+                Button("\(rir)\(rir == 4 ? "+" : "")") { Session.setEffort(rir: chosen ? nil : rir, right: right, entry, context) }
+                    .buttonStyle(.bordered).tint(chosen ? tint : Color.gray)
+            }
+        }
     }
 }
 
@@ -403,7 +495,8 @@ struct SetRow: View {
     /// Each-side exercise the person chose to log side by side.
     private var bySide: Bool { self.set.workoutExercise?.logsEachSide == true && !timed }
     private var measurement: GymCore.Measurement { self.set.workoutExercise?.measurement ?? .repsWeight }
-    private var showsWeight: Bool { measurement == .repsWeight || self.set.targetWeightKg != nil }
+    private var showsWeight: Bool { measurement == .repsWeight || self.set.targetWeightKg != nil || self.set.weightKg != nil
+        || timed && !(self.set.workoutExercise?.exercise?.equipment ?? []).isEmpty }   // a hold on a machine
     private var timed: Bool { self.set.isTimed }
 
     var body: some View {
@@ -412,7 +505,7 @@ struct SetRow: View {
                 Text(self.set.marker).font(.caption.bold()).foregroundStyle(.secondary).frame(width: 14)
                 switch self.set.status {
                 case .completed:
-                    Text(self.set.summary).font(.body.weight(.medium))
+                    Text(self.set.summary).font(.title3.weight(.semibold))
                     Spacer()
                     toggle("checkmark.circle.fill", .green, label: "Logged, tap to undo") { Session.undo(self.set, in: workout, context) }
                 case .skipped:
@@ -423,10 +516,13 @@ struct SetRow: View {
                     if active {
                         if timed {
                             NumberEntry(unit: "sec", text: $seconds, decimals: false)
+                            // A loaded hold (isometric leg extension) shows its weight, as the Watch does.
+                            if showsWeight { NumberEntry(unit: "kg", text: $weight, decimals: true) }
                             if let total = Double(seconds) ?? self.set.targetDurationS, total > 0 {
-                                // Counts down and logs itself at zero.
+                                // Counts down (after 3, 2, 1) and logs itself at zero.
                                 Button {
                                     hideKeyboard()
+                                    keep()
                                     Countdown.shared.start(self.set, seconds: total, in: workout, context)
                                 } label: { Image(systemName: "play.circle.fill").font(.system(size: 30)).foregroundStyle(.orange) }
                                 .frame(minWidth: 44, minHeight: 44)
@@ -463,15 +559,45 @@ struct SetRow: View {
                 Text(extra).font(.caption2).foregroundStyle(.secondary).padding(.leading, 22).lineLimit(2)
             }
             // Rest after this set, so the plan's pacing is visible at a glance.
+            // Tap to change: every working set of the exercise together, or every ramp together (James, 14 Dec).
             if self.set.status == .planned, rest > 0 {
-                Label(Fmt.duration(Double(rest)) + " rest", systemImage: "timer")
-                    .font(.caption2).foregroundStyle(.indigo).padding(.leading, 22)
+                Menu {
+                    ForEach(Session.restChoices, id: \.self) { sec in
+                        Button(sec == 0 ? "No rest" : Fmt.duration(Double(sec))) {
+                            if let entry = self.set.workoutExercise {
+                                Session.setRest(sec, entry: entry, ramps: self.set.kind != .working, context)
+                                LiveWorkout.update(workout)
+                            }
+                        }
+                    }
+                } label: {
+                    Label(Fmt.duration(Double(rest)) + " rest", systemImage: "timer")
+                        .font(.caption).foregroundStyle(.indigo)
+                }
+                .padding(.leading, 22)
             }
         }
         .buttonStyle(.borderless)
         .padding(6)
         .background(isNext && active ? Color.accentColor.opacity(0.12) : .clear, in: .rect(cornerRadius: 8))
         .onAppear(perform: prefill)
+        .onChange(of: [reps, weight, seconds, repsRight, weightRight]) { _, _ in keep() }
+    }
+
+    /// What's typed is kept on the planned set, so the floating bar's Log (and the Watch, and the Live
+    /// Activity) log it too.
+    private func keep() {
+        guard self.set.status == .planned else { return }
+        func number(_ s: String) -> Double? { Double(s.replacingOccurrences(of: ",", with: ".")) }
+        let s = self.set
+        // Only real changes: writing the target back on every appear would redraw the list for nothing.
+        if let r = Int(reps), r != (s.reps ?? s.targetRepsMin) { s.reps = r }
+        if let kg = number(weight), kg != (s.weightKg ?? s.targetWeightKg) { s.weightKg = kg }
+        if let sec = number(seconds), sec != (s.durationS ?? s.targetDurationS) { s.durationS = sec }
+        if bySide {
+            if let r = Int(repsRight), r != (s.repsRight ?? s.reps ?? s.targetRepsMin) { s.repsRight = r }
+            if let kg = number(weightRight), kg != (s.weightKgRight ?? s.weightKg ?? s.targetWeightKg) { s.weightKgRight = kg }
+        }
     }
 
     private func toggle(_ symbol: String, _ colour: Color, label: String, action: @escaping () -> Void) -> some View {
@@ -500,7 +626,7 @@ struct SetRow: View {
         let rRight = bySide ? Int(repsRight) ?? self.set.repsRight ?? r : nil
         let kgRight = bySide && showsWeight ? number(weightRight) ?? self.set.weightKgRight ?? kg : nil
         hideKeyboard()
-        Session.log(self.set, reps: timed ? nil : r, weightKg: timed || !showsWeight ? nil : kg,
+        Session.log(self.set, reps: timed ? nil : r, weightKg: !showsWeight ? nil : kg,
                     durationS: timed ? sec : nil, distanceM: nil, repsRight: rRight, weightKgRight: kgRight,
                     in: workout, context)
     }
@@ -546,8 +672,9 @@ struct NumberEntry: View {
         HStack(spacing: 2) {
             TextField(before.isEmpty ? unit : before, text: $text)
                 .keyboardType(decimals ? .decimalPad : .numberPad)
-                .multilineTextAlignment(.center).frame(width: 52)
-                .font(.body.monospacedDigit().weight(.semibold))
+                .multilineTextAlignment(.center).frame(width: 66)
+                // Big enough to read from a bench a couple of metres away (James, 14 Dec).
+                .font(.title2.monospacedDigit().weight(.bold))
                 .textFieldStyle(.roundedBorder)
                 .focused($focused)
                 .onChange(of: focused) { _, isFocused in

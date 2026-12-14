@@ -115,7 +115,48 @@ extension WorkoutExercise {
 /// exactly where it was (spec: crash-safe resume).
 @MainActor
 enum Session {
-    static let feedbackTags = ["Pain", "Reduced range", "Compensation", "Stopped early", "Good technique"]
+    static let feedbackTags = ["Pain", "Reduced range", "Compensation", "Stopped early", "Slow", "Forced reps", "Good technique"]
+
+    /// Rest lengths offered when tapping a rest.
+    static let restChoices = [0, 30, 45, 60, 75, 90, 105, 120, 150, 180, 240, 300]
+
+    /// Sets the rest after every planned set of the exercise: its working sets, or its ramps and warm-ups.
+    static func setRest(_ seconds: Int, entry: WorkoutExercise, ramps: Bool, _ context: ModelContext) {
+        for set in entry.orderedSets where set.status == .planned && (set.kind != .working) == ramps { set.restS = seconds }
+        save(context)
+    }
+
+    /// The floating bar's Log: the next set at what's typed for it, else its target. A timed set starts its
+    /// countdown instead. Also used by the Live Activity and AirPods.
+    static func logNext(_ workout: Workout, _ context: ModelContext) {
+        guard workout.status == .active, let set = workout.nextSet else { return }
+        if set.isTimed {
+            Countdown.shared.start(set, seconds: set.durationS ?? set.targetDurationS ?? 60, in: workout, context)
+            return
+        }
+        logAtTarget(set, in: workout, context)
+    }
+
+    static func logAtTarget(_ set: WorkoutSet, in workout: Workout, _ context: ModelContext) {
+        let timed = set.isTimed
+        Session.log(set, reps: timed ? nil : (set.reps ?? set.targetRepsMin),
+                    weightKg: set.weightKg ?? set.targetWeightKg,
+                    durationS: timed ? (set.durationS ?? set.targetDurationS) : nil, distanceM: nil,
+                    repsRight: set.workoutExercise?.logsEachSide == true ? set.repsRight ?? set.reps ?? set.targetRepsMin : nil,
+                    weightKgRight: set.workoutExercise?.logsEachSide == true ? set.weightKgRight ?? set.weightKg ?? set.targetWeightKg : nil,
+                    in: workout, context)
+    }
+
+    /// The exercise just finished that has no RIR yet, for the floating bar to ask (James, 14 Dec).
+    static func awaitingRIR(_ workout: Workout) -> WorkoutExercise? {
+        let done = workout.executionOrder.filter { $0.status == .completed }
+        guard let last = done.max(by: { ($0.loggedAt ?? .distantPast) < ($1.loggedAt ?? .distantPast) }),
+              let entry = last.workoutExercise,
+              entry.orderedSets.allSatisfy({ $0.status != .planned }),
+              entry.orderedSets.contains(where: { $0.status == .completed && $0.kind == .working }),
+              entry.effortRPE == nil else { return nil }
+        return entry
+    }
 
     static func start(_ workout: Workout, _ context: ModelContext) {
         workout.statusRaw = WorkoutStatus.active.rawValue
@@ -263,13 +304,19 @@ final class Countdown {
         return pending.set
     }
 
-    func start(_ set: WorkoutSet, seconds: Double, in workout: Workout, _ context: ModelContext) {
+    /// The set's length, kept so tapping the 3, 2, 1 can start it at once.
+    private(set) var seconds: Double = 0
+
+    /// After a 3, 2, 1 lead-in (tap it to skip: startNow).
+    func start(_ set: WorkoutSet, seconds: Double, leadIn: Double = 3, in workout: Workout, _ context: ModelContext) {
         cancel()
         guard seconds > 0 else { return }
         let id = set.uid
         setID = id
-        started = .now
-        ends = Date.now.addingTimeInterval(seconds)
+        self.seconds = seconds
+        started = Date.now.addingTimeInterval(leadIn)
+        ends = Date.now.addingTimeInterval(leadIn + seconds)
+        let total = leadIn + seconds
         pending = (set, workout, context)
         Session.skipRest(workout, context)
         let content = UNMutableNotificationContent()
@@ -278,22 +325,38 @@ final class Countdown {
         content.sound = .default
         UNUserNotificationCenter.current().add(UNNotificationRequest(
             identifier: "countdown", content: content,
-            trigger: UNTimeIntervalNotificationTrigger(timeInterval: seconds, repeats: false)))
+            trigger: UNTimeIntervalNotificationTrigger(timeInterval: total, repeats: false)))
+        if leadIn > 0 {
+            Task {
+                for _ in 0..<Int(leadIn) {
+                    UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                    try? await Task.sleep(for: .seconds(1))
+                }
+                UINotificationFeedbackGenerator().notificationOccurred(.warning)
+            }
+        }
         task = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(seconds))
+            try? await Task.sleep(for: .seconds(total))
             guard !Task.isCancelled else { return }
             self?.finish(id)
         }
     }
 
     /// Logs the set: the full time at zero, or the time so far when stopped early.
+    /// Skips the rest of the 3, 2, 1.
+    func startNow() {
+        guard let pending, let started, started > .now else { return }
+        start(pending.set, seconds: seconds, leadIn: 0, in: pending.workout, pending.context)
+    }
+
     func finish(_ id: UUID? = nil) {
         guard let pending, let started, let ends, id == nil || id == setID else { return }
-        let seconds = (min(Date.now, ends).timeIntervalSince(started)).rounded()
+        let seconds = max(0, min(Date.now, ends).timeIntervalSince(started)).rounded()
         cancel()
         UINotificationFeedbackGenerator().notificationOccurred(.success)
-        guard pending.set.status == .planned else { return }
-        Session.log(pending.set, reps: nil, weightKg: nil, durationS: seconds, distanceM: nil, in: pending.workout, pending.context)
+        guard pending.set.status == .planned, seconds > 0 else { return }
+        Session.log(pending.set, reps: nil, weightKg: pending.set.weightKg ?? pending.set.targetWeightKg, durationS: seconds,
+                    distanceM: nil, in: pending.workout, pending.context)
     }
 
     func cancel() {

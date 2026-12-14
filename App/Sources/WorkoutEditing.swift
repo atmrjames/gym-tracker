@@ -415,9 +415,19 @@ struct WorkoutEditForm: View {
                                in: (workout.startedAt ?? .distantPast)...)
                 }
             }
-            ForEach(Array(workout.orderedBlocks.enumerated()), id: \.element.id) { index, block in
-                ForEach(block.orderedExercises) { entry in
-                    exerciseSection(entry, block: block, number: index + 1)
+            // One section per block, as in the workout: a superset's exercises together, with the ramps done
+            // inside it shown under their exercise rather than as blocks of their own (James, 14 Dec).
+            let ramps = workout.carriedRamps
+            ForEach(Array(workout.orderedBlocks.enumerated()).filter { !ramps.hidden.contains($0.element.persistentModelID) },
+                    id: \.element.id) { index, block in
+                Section {
+                    ForEach(block.orderedExercises) { entry in
+                        exerciseRows(entry, block: block, extra: ramps.extra[entry.persistentModelID] ?? [])
+                    }
+                } header: {
+                    if block.kindRaw != BlockType.single.rawValue {
+                        Text("\(block.kindRaw.capitalized) \(index + 1) · \(block.rounds) round\(block.rounds == 1 ? "" : "s")")
+                    }
                 }
             }
             Section {
@@ -437,10 +447,15 @@ struct WorkoutEditForm: View {
         .onDisappear { WorkoutEdit.save(context, workout) }
     }
 
-    private func exerciseSection(_ entry: WorkoutExercise, block: WorkoutBlock, number: Int) -> some View {
+    @ViewBuilder
+    private func exerciseRows(_ entry: WorkoutExercise, block: WorkoutBlock, extra: [WorkoutSet]) -> some View {
         let grouped = block.kindRaw != BlockType.single.rawValue
-        return Section {
-            ForEach(entry.orderedSets) { set in
+            HStack {
+                Label { Text(entry.exerciseName).font(.headline) } icon: { ExerciseIcon(exercise: entry.exercise, name: entry.exerciseName, size: .caption) }
+                Spacer()
+                menu(entry, grouped: grouped)
+            }
+            ForEach(extra + entry.orderedSets) { set in
                 Button { editingSet = set } label: {
                     HStack {
                         Text(set.marker).font(.caption.bold()).frame(width: 16)
@@ -453,18 +468,14 @@ struct WorkoutEditForm: View {
                 .foregroundStyle(.primary)
             }
             .onDelete { offsets in
-                let sets = entry.orderedSets
+                let sets = extra + entry.orderedSets
                 for i in offsets { context.delete(sets[i]) }
                 WorkoutEdit.save(context, workout)
             }
             Button("Add set", systemImage: "plus") { WorkoutEdit.addSet(to: entry, kind: .working, context) }
-        } header: {
-            HStack {
-                VStack(alignment: .leading, spacing: 0) {
-                    if grouped { Text("\(block.kindRaw.capitalized) \(number)").font(.caption2.bold()).foregroundStyle(.indigo) }
-                    Label { Text(entry.exerciseName) } icon: { ExerciseIcon(exercise: entry.exercise, name: entry.exerciseName, size: .caption) }
-                }
-                Spacer()
+    }
+
+    private func menu(_ entry: WorkoutExercise, grouped: Bool) -> some View {
                 Menu {
                     if !finished {
                         Button("Move up", systemImage: "arrow.up") { WorkoutEdit.move(entry, by: -1, context) }
@@ -484,8 +495,7 @@ struct WorkoutEditForm: View {
                     }
                     Button("Remove exercise", systemImage: "trash", role: .destructive) { WorkoutEdit.delete(entry, context) }
                 } label: { Image(systemName: "ellipsis.circle").font(.title3) }
-            }
-        }
+                .buttonStyle(.borderless)
     }
 
     private func line(_ set: WorkoutSet) -> String {
@@ -504,13 +514,15 @@ struct SwapExercisePicker: View {
     @Environment(\.modelContext) private var context
     @Environment(\.dismiss) private var dismiss
     @State private var search = ""
+    /// Times each exercise was done in the last six months: what you do often comes first (James, 14 Dec).
+    @State private var done: [String: Int] = [:]
 
     var body: some View {
-        let similar = library.alternatives(to: entry.exerciseName)
+        let similar = library.alternatives(to: entry.exerciseName, limit: 12).sorted(by: often)
         let all = library.exercises.filter {
             $0.name != entry.exerciseName && $0.preference != .avoid
                 && (search.isEmpty || $0.name.localizedCaseInsensitiveContains(search))
-        }
+        }.sorted(by: often)
         List {
             if search.isEmpty && !similar.isEmpty {
                 Section("Same muscles") { ForEach(similar, id: \.name) { row($0) } }
@@ -518,9 +530,24 @@ struct SwapExercisePicker: View {
             Section(search.isEmpty ? "All exercises" : "Results") { ForEach(all, id: \.name) { row($0) } }
         }
         .searchable(text: $search)
+        .task {
+            let since = Date.now.addingTimeInterval(-182 * 86400)
+            let exercises = (try? context.fetch(FetchDescriptor<Exercise>())) ?? []
+            var counts: [String: Int] = [:]
+            for e in exercises {
+                let n = (e.uses ?? []).filter { ($0.block?.workout?.startedAt ?? .distantPast) > since }.count
+                if n > 0 { counts[e.name] = n }
+            }
+            done = counts
+        }
         .navigationTitle("Swap \(entry.exerciseName)")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
+    }
+
+    private func often(_ a: ExerciseRef, _ b: ExerciseRef) -> Bool {
+        let x = done[a.name] ?? 0, y = done[b.name] ?? 0
+        return x != y ? x > y : a.name < b.name
     }
 
     private func row(_ e: ExerciseRef) -> some View {
@@ -530,8 +557,9 @@ struct SwapExercisePicker: View {
         } label: {
             VStack(alignment: .leading, spacing: 2) {
                 Text(e.name).foregroundStyle(.primary)
-                if !e.primaryMuscles.isEmpty {
-                    Text(e.primaryMuscles.map(\.displayName).joined(separator: ", ")).font(.caption).foregroundStyle(.secondary)
+                let times = done[e.name].map { " · \($0)× in 6 months" } ?? ""
+                if !e.primaryMuscles.isEmpty || !times.isEmpty {
+                    Text(e.primaryMuscles.map(\.displayName).joined(separator: ", ") + times).font(.caption).foregroundStyle(.secondary)
                 }
             }
         }

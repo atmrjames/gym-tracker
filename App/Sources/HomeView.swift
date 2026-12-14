@@ -45,7 +45,14 @@ struct HomeView: View {
                 HistorySections()
             }
             // Start floats at the bottom of Home, over the list (James, 12 Dec).
-            .safeAreaBar(edge: .bottom) { StartBar(live: inProgress.first, start: startTapped) }
+            .safeAreaBar(edge: .bottom) {
+                // Away from the workout screen, the same floating bar as in it (James, 14 Dec); tap it to go back.
+                if let live = inProgress.first, live.status == .active {
+                    WorkoutBar(workout: live, open: startTapped)
+                } else {
+                    StartBar(live: inProgress.first, start: startTapped)
+                }
+            }
             // The app's icon by the title, Settings beside the + menu (James, 12 Dec).
             .navigationTitle("")
             .navigationBarTitleDisplayMode(.inline)
