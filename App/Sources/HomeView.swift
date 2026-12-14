@@ -251,6 +251,7 @@ struct CycleSection: View {
                             Image(systemName: style.symbol).foregroundStyle(style.colour)
                                 .frame(maxWidth: .infinity, minHeight: 52)
                                 .background(style.colour.opacity(0.16), in: .rect(cornerRadius: 12))
+                                .runBadge(style)
                         } else if isToday, PlanStore.shared.plan(for: date) == .rest {
                             // Rest planned for today is confirmed straight away: nothing to do for it.
                             Image(systemName: "moon.zzz.fill").foregroundStyle(ActivityStyle.rest.colour)
@@ -263,6 +264,7 @@ struct CycleSection: View {
                                 .frame(maxWidth: .infinity, minHeight: 52)
                                 .background(plan.style.colour.opacity(0.08), in: .rect(cornerRadius: 12))
                                 .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(plan.style.colour, style: StrokeStyle(lineWidth: 1.5, dash: [4, 3])))
+                                .runBadge(plan.style)
                         } else if isToday && !status.restDue {
                             Image(systemName: "plus").foregroundStyle(.tint)
                                 .symbolEffect(.pulse)
@@ -316,6 +318,7 @@ struct NextDaysPlanner: View {
                                 .background(colour.opacity(plan == nil ? 0 : 0.1), in: .rect(cornerRadius: 10))
                                 .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(colour.opacity(plan == nil ? 0.4 : 1),
                                                                                      style: StrokeStyle(lineWidth: 1.2, dash: [4, 3])))
+                                .runBadge(plan?.style)
                             Text(day.formatted(.dateTime.weekday(.abbreviated)))
                                 .font(.caption2).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.7)
                         }
