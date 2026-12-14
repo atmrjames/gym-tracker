@@ -463,8 +463,9 @@ struct HeaderLogo: View {
 /// A quick plan for trying things out: short rests and holds, so a run-through takes a few minutes.
 enum TestPlan {
     static func csv(now: Date = .now) -> String {
-        let day = now.formatted(.iso8601.year().month().day())
-        let id = "test-" + now.formatted(.iso8601.year().month().day().time(includingFractionalSeconds: false)).replacingOccurrences(of: ":", with: "")
+        let local = Date.ISO8601FormatStyle(timeZone: .current)   // the default is UTC: yesterday, in a Sydney morning
+        let day = now.formatted(local.year().month().day())
+        let id = "test-" + now.formatted(local.year().month().day().time(includingFractionalSeconds: false)).replacingOccurrences(of: ":", with: "")
         let head = "FormatVersion,PlanID,WorkoutName,WorkoutDate,EstMinutes,Block,BlockType,RoundNo,Order,Exercise,ExerciseID,WeightMode,SideMode,SetType,SetNo,TargetReps,TargetWeightKg,TargetDurationS,TargetRIR,RestS,Cue,Progression,PlanNote"
         let rows = [
             "1,single,1,1,Cycling - Stationary,,,,warmup,1,,,20,,10",
