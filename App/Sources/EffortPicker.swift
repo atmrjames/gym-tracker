@@ -18,15 +18,21 @@ enum EffortBand: Int, CaseIterable {
     }
 }
 
-/// A bar whose top slopes up to the right: `drop` is how far below the right edge the left edge starts (0...1).
+/// A bar with round corners whose top slopes up to the right: `drop` is how far below the right edge the left
+/// edge starts (0...1). The outline wraps two upright capsules, so a selected column sits exactly inside it.
 struct SlopedBar: Shape {
     var drop: CGFloat
+    var radius: CGFloat
     func path(in r: CGRect) -> Path {
+        let k = min(radius, r.width / 2, r.height * (1 - drop) / 2)
+        let left = CGPoint(x: r.minX + k, y: r.minY + r.height * drop + k)
+        let right = CGPoint(x: r.maxX - k, y: r.minY + k)
+        let slope = Angle(radians: atan2(left.y - right.y, right.x - left.x))
         var p = Path()
-        p.move(to: CGPoint(x: r.minX, y: r.maxY))
-        p.addLine(to: CGPoint(x: r.minX, y: r.minY + r.height * drop))
-        p.addLine(to: CGPoint(x: r.maxX, y: r.minY))
-        p.addLine(to: CGPoint(x: r.maxX, y: r.maxY))
+        p.addArc(center: left, radius: k, startAngle: .degrees(180), endAngle: .degrees(270) - slope, clockwise: false)
+        p.addArc(center: right, radius: k, startAngle: .degrees(270) - slope, endAngle: .degrees(360), clockwise: false)
+        p.addArc(center: CGPoint(x: right.x, y: r.maxY - k), radius: k, startAngle: .zero, endAngle: .degrees(90), clockwise: false)
+        p.addArc(center: CGPoint(x: left.x, y: r.maxY - k), radius: k, startAngle: .degrees(90), endAngle: .degrees(180), clockwise: false)
         p.closeSubpath()
         return p
     }
@@ -45,7 +51,7 @@ struct EffortBarsIcon: View {
                         : CGFloat(s - scores.lowerBound + 1) / CGFloat(scores.count)
                 } ?? 0
                 let height = 10 + CGFloat(band.rawValue) * 5
-                let shape = SlopedBar(drop: 0.3)
+                let shape = SlopedBar(drop: CGFloat(scores.count) * 1.6 / height, radius: 2.5)   // the same slope on every bar
                 GeometryReader { g in
                     ZStack(alignment: .leading) {
                         Color.secondary.opacity(0.25)
@@ -54,7 +60,6 @@ struct EffortBarsIcon: View {
                 }
                 .frame(width: CGFloat(scores.count) * 4, height: height)
                 .clipShape(shape)
-                .clipShape(.rect(cornerRadius: 2.5))
             }
         }
         .accessibilityHidden(true)
@@ -167,9 +172,8 @@ struct EffortSheet: View {
                     .background(alignment: .bottom) {
                         // Sloping up to the right, from the band's first column to its last.
                         let top = height(band.scores.upperBound, geo.size.height)
-                        SlopedBar(drop: (top - height(band.scores.lowerBound, geo.size.height) + 24) / top)
+                        SlopedBar(drop: (top - height(band.scores.lowerBound, geo.size.height)) / top, radius: column * 0.5)
                             .fill(.white.opacity(0.15))
-                            .clipShape(.rect(cornerRadius: column * 0.5))
                             .frame(height: top)
                     }
                 }
