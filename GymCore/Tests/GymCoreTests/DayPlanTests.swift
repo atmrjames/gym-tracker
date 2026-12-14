@@ -34,4 +34,14 @@ import Testing
         #expect(md.contains("## Planned days"))
         #expect(md.contains(": Rest") && md.contains(": Run"))
     }
+
+    @Test func runIntensityFromHeartRate() {
+        #expect(DayPlan.run(avgHR: nil) == .run)
+        #expect(DayPlan.run(avgHR: 125) == .runZ2)
+        #expect(DayPlan.run(avgHR: 143) == .runZ2)
+        #expect(DayPlan.run(avgHR: 150) == .runZ3)
+        #expect(DayPlan.run(avgHR: 165) == .runAllOut)
+        #expect(DayPlan.runAllOut.active)
+        #expect(!DayPlan.offered.contains(.run))
+    }
 }

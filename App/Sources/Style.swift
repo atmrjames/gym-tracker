@@ -65,6 +65,15 @@ struct ActivityStyle: Hashable {
 
     static let gym = ActivityStyle("figure.strengthtraining.traditional", .teal, "Gym")
     static let run = ActivityStyle("figure.run", .orange, "Run")
+    /// Runs by intensity (James, 14 Dec): the run icon and orange, darker as it gets harder.
+    static let runZ2 = ActivityStyle("figure.run", .orange, "Z2 run")
+    static let runZ3 = ActivityStyle("figure.run", Color(red: 0.86, green: 0.42, blue: 0.0), "Z3 run")
+    static let runAllOut = ActivityStyle("figure.run", Color(red: 0.66, green: 0.27, blue: 0.0), "All-out run")
+
+    /// As init(kind:name:), with a run shaded by its average heart rate.
+    init(activity a: Activity) {
+        if a.kind == .run, a.avgHR != nil { self = DayPlan.run(avgHR: a.avgHR).style } else { self.init(kind: a.kind, name: a.name) }
+    }
     static let walk = ActivityStyle("figure.walk", .yellow, "Walk")
     static let hike = ActivityStyle("figure.hiking", .yellow, "Hike")
     static let swim = ActivityStyle("figure.pool.swim", .blue, "Swim")
@@ -80,7 +89,7 @@ struct ActivityStyle: Hashable {
     static let tennis = ActivityStyle("figure.tennis", .green, "Tennis")
     static let other = ActivityStyle("figure.mixed.cardio", .purple, "Other")
     /// A planned rest day (as the rest moon on Home).
-    static let rest = ActivityStyle("moon.zzz.fill", .indigo, "Rest")
+    static let rest = ActivityStyle("moon.zzz.fill", .gray, "Rest")   // monochrome (James, 14 Dec)
 
     init(kind: Activity.Kind, name: String) {
         switch kind {
