@@ -22,7 +22,7 @@ enum HealthWorkout {
     }
 
     /// Kept out of Apple Health (James, 15 Dec); he deletes them from the app after trying something.
-    static func isTestPlan(_ planID: String?) -> Bool { planID?.hasPrefix("test-") == true }
+    nonisolated static func isTestPlan(_ planID: String?) -> Bool { planID?.hasPrefix("test-") == true }
 
     static func authorise() async -> Bool {
         guard HKHealthStore.isHealthDataAvailable() else { return false }
