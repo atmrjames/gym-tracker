@@ -11,11 +11,11 @@ public struct HeadGestureDetector: Sendable {
     public enum Gesture: Sendable, Equatable { case doubleNod, shake }
 
     /// Radians the head must move from its resting angle: about 10° down for a nod, 13° sideways for a shake.
-    public var nodThreshold = 0.17
+    public var nodThreshold = 0.14
     public var shakeThreshold = 0.22
     /// A dip that takes longer than this is a change of posture, not a nod.
-    public var maxDip: TimeInterval = 0.7
-    public var doubleNodWindow: TimeInterval = 1.5
+    public var maxDip: TimeInterval = 1.0
+    public var doubleNodWindow: TimeInterval = 2.0
     public var shakeWindow: TimeInterval = 1.0
     /// Quiet time after a gesture, so its own wobble isn't read as the next one.
     public var lockout: TimeInterval = 1.2
@@ -24,6 +24,9 @@ public struct HeadGestureDetector: Sendable {
     private var baseYaw: Double?
     private var lastTime: TimeInterval?
     private var dipStart: (time: TimeInterval, sign: Double)?
+    /// The furthest the current dip has gone: it's back once it has come halfway home (James, 14 Dec: nods
+    /// weren't caught when the head didn't settle exactly where it started).
+    private var dipPeak = 0.0
     private var dips: [(start: TimeInterval, sign: Double)] = []
     private var turns: [(time: TimeInterval, sign: Double)] = []
     private var quietUntil: TimeInterval = 0
@@ -56,7 +59,7 @@ public struct HeadGestureDetector: Sendable {
             if t - start.time > maxDip {
                 // Held there: a new posture. Start again from it.
                 rebase(pitch: pitch, yaw: yaw)
-            } else if abs(dp) < nodThreshold * 0.4 {
+            } else if abs(dp) < max(nodThreshold * 0.4, dipPeak * 0.5) {
                 dipStart = nil
                 dips = dips.filter { start.time - $0.start <= doubleNodWindow } + [(start.time, start.sign)]
                 if dips.count >= 2, dips[dips.count - 2].sign == start.sign {
@@ -65,7 +68,9 @@ public struct HeadGestureDetector: Sendable {
             }
         } else if abs(dp) > nodThreshold, abs(dy) < shakeThreshold {
             dipStart = (t, dp > 0 ? 1 : -1)
+            dipPeak = abs(dp)
         }
+        if dipStart != nil { dipPeak = max(dipPeak, abs(dp)) }
 
         // Shakes: past the baseline one way, then the other.
         if abs(dy) > shakeThreshold, abs(dp) < nodThreshold * 1.5 {
