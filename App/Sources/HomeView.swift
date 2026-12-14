@@ -92,7 +92,7 @@ struct HomeView: View {
                     Button("Start empty workout", systemImage: "play", action: startEmpty)
                     // A short made-up plan to try the app with (James, 15 Dec): warm-up, ramps, a superset, a timed hold.
                     Button("Start test workout", systemImage: "testtube.2") {
-                        router.pendingPlan = PendingPlan(text: TestPlan.csv(), autoStart: true)
+                        router.pendingPlan = PendingPlan(text: TestPlan.csv())   // through the plan preview, as a real plan
                     }
                 } label: { Image(systemName: "plus") }
                 }

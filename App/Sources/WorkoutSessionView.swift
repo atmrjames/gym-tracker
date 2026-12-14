@@ -240,6 +240,16 @@ struct WorkoutBar: View {
                     } else {
                         RIRPicker(label: "", entry: entry, right: false, tint: .white)
                     }
+                    // The quick notes under the RIR, as on the exercise card (James, 15 Dec).
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack {
+                            ForEach(Session.feedbackTags, id: \.self) { tag in
+                                let on = entry.feedbackTags.contains(tag)
+                                Button(tag) { Session.toggle(tag: tag, entry, context) }
+                                    .buttonStyle(.bordered).tint(on ? Color.white : Color.white.opacity(0.5)).font(.caption)
+                            }
+                        }
+                    }
                 }
                 if Session.awaitingRIR(workout) != nil {
                     EmptyView()
@@ -471,7 +481,8 @@ struct ExerciseHeader: View {
         }
         // A tinted band, so each exercise stands out from the sets, above all inside a superset (James, 15 Dec).
         .padding(.vertical, 8).padding(.horizontal, 10)
-        .background(Color.accentColor.opacity(0.1), in: .rect(cornerRadius: 12))
+        // Grey, so it never looks like the set that's up next, which is tinted (James, 15 Dec).
+        .background(Color(.secondarySystemFill), in: .rect(cornerRadius: 12))
         .task(id: entry.exerciseName) { last = entry.lastTime(excluding: workout) }
         .sheet(isPresented: $pickingRest) {
             DurationPickerSheet(title: "Rest before next exercise", seconds: entry.orderedSets.first { $0.kind == .working }?.restS ?? 0) {
@@ -596,16 +607,6 @@ struct SetRow: View {
                             }
                             // A loaded hold (isometric leg extension) shows its weight, as the Watch does.
                             if showsWeight { NumberEntry(unit: "kg", text: $weight, decimals: true) }
-                            if let total = Double(seconds) ?? self.set.targetDurationS, total > 0 {
-                                // Counts down (after 3, 2, 1) and logs itself at zero.
-                                Button {
-                                    hideKeyboard()
-                                    keep()
-                                    Countdown.shared.start(self.set, seconds: total, in: workout, context)
-                                } label: { Image(systemName: "play.circle.fill").font(.system(size: 30)).foregroundStyle(.orange) }
-                                .frame(minWidth: 44, minHeight: 44)
-                                .accessibilityLabel("Start countdown")
-                            }
                         } else if bySide {
                             VStack(alignment: .leading, spacing: 4) {
                                 HStack(spacing: 6) {
@@ -624,9 +625,19 @@ struct SetRow: View {
                             if showsWeight { NumberEntry(unit: "kg", text: $weight, decimals: true) }
                         }
                         Spacer(minLength: 4)
-                        toggle("forward.end.circle", .secondary, label: "Skip") { Session.skip(self.set, true, context) }
-                            .padding(.trailing, 14)   // well apart from Log
-                        toggle("checkmark.circle", .accentColor, label: "Log") { log() }
+                        // Timer, Skip and Log together at the right edge, evenly spaced (James, 15 Dec).
+                        HStack(spacing: 10) {
+                            if timed, let total = Double(seconds) ?? self.set.targetDurationS, total > 0 {
+                                // Counts down (after 3, 2, 1) and logs itself at zero.
+                                toggle("stopwatch.fill", .orange, label: "Start countdown") {
+                                    hideKeyboard()
+                                    keep()
+                                    Countdown.shared.start(self.set, seconds: total, in: workout, context)
+                                }
+                            }
+                            toggle("forward.end.circle", .secondary, label: "Skip") { Session.skip(self.set, true, context) }
+                            toggle("checkmark.circle", .accentColor, label: "Log") { log() }
+                        }
                     } else {
                         Text(Self.target(self.set))
                     }
@@ -793,12 +804,15 @@ struct DurationPickerSheet: View {
                 Spacer()
                 Button("Done") { done(minutes * 60 + secs); dismiss() }.bold()
             }
+            // m : ss, no unit labels: it's clear what it is and less cramped (James, 15 Dec).
             HStack(spacing: 0) {
-                Picker("Minutes", selection: $minutes) { ForEach(0..<31, id: \.self) { Text("\($0) min").tag($0) } }
+                Picker("Minutes", selection: $minutes) { ForEach(0..<31, id: \.self) { Text("\($0)").tag($0) } }
                     .pickerStyle(.wheel)
-                Picker("Seconds", selection: $secs) { ForEach(Array(stride(from: 0, to: 60, by: 5)), id: \.self) { Text("\($0) s").tag($0) } }
+                Text(":").font(.title2.bold())
+                Picker("Seconds", selection: $secs) { ForEach(Array(stride(from: 0, to: 60, by: 5)), id: \.self) { Text(String(format: "%02d", $0)).tag($0) } }
                     .pickerStyle(.wheel)
             }
+            .font(.title2.monospacedDigit())
             .frame(height: 150)
         }
         .padding()

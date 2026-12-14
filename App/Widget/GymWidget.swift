@@ -158,14 +158,14 @@ struct CycleWidgetView: View {
                 }
                 // The type and its effort in a coloured box, then the recents row's figures (James, 12 Dec).
                 HStack(spacing: 5) {
+                    // Compact: the day first, then the activity (James, 15 Dec).
+                    if compact {
+                        Text(lastLabel(last)).font(.caption2).opacity(0.8).lineLimit(1).minimumScaleFactor(0.7)
+                    }
                     Image(systemName: last.symbol).font(.caption.bold())
                     Text(last.title).font(.subheadline.bold()).lineLimit(1)
                     if let e = last.effort { effortBox(e) }
-                    if compact {
-                        Spacer(minLength: 2)
-                        if last.pr { Image(systemName: "trophy.fill").font(.caption2) }
-                        Text(lastLabel(last)).font(.caption2).opacity(0.8).lineLimit(1).minimumScaleFactor(0.7)
-                    }
+                    if compact && last.pr { Image(systemName: "trophy.fill").font(.caption2) }
                 }
                 stats(last)
                 if detailed, let detail = last.detail { Text(detail).font(.caption2).opacity(0.75).lineLimit(2) }
