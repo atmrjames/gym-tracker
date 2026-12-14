@@ -87,7 +87,15 @@ struct RootView: View {
         // On opening too, so an update's new widget layout shows without waiting for a change (James, 12 Dec).
         .onChange(of: phase) { _, p in
             if p == .background || p == .active { GymActions.syncWidget() }
-            if p == .active { CloudSync.shared.schedule(after: 1) }   // plans Claude sent while the app was closed
+            if p == .active {
+                CloudSync.shared.schedule(after: 1)   // plans Claude sent while the app was closed
+                // Back from overnight: move the cycle and streak on to today without a manual reload (James, 15 Dec).
+                Task {
+                    await ActivityLog.shared.refresh(context.container)
+                    try? await Task.sleep(for: .seconds(2))
+                    await ActivityLog.shared.loadHealth()
+                }
+            }
         }
         .sheet(item: $router.pendingPlan) { PlanImportView(text: $0.text, appendTo: $0.appendTo, autoStart: $0.autoStart, cloudPlanID: $0.cloudPlanID).environment(router) }
         .alert("Can't open that", isPresented: Binding(get: { router.notice != nil }, set: { if !$0 { router.notice = nil } })) {

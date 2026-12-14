@@ -29,6 +29,8 @@ struct WatchSnapshot: Codable, Equatable, Sendable {
     var sets: [WatchSet]
     /// Paused on the iPhone (tap the clock): the Watch pauses its Health session too, so the time doesn't count.
     var paused: Bool? = nil
+    /// A test workout: the Watch discards its Health workout instead of saving it (James, 15 Dec).
+    var test: Bool? = nil
 
     var next: WatchSet? { sets.first { $0.status == .planned } }
     var done: Int { sets.filter { $0.status == .completed }.count }

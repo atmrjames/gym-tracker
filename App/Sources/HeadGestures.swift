@@ -112,7 +112,7 @@ final class HeadGestures: NSObject {
 
     /// Logs the next set as the Live Activity's Log Set button does: at its target, or what's typed in for it.
     private func logNext() {
-        guard let context = AppStore.container?.mainContext, let w = workout(context), w.status == .active else { return }
+        guard let context = AppStore.container?.mainContext, let w = workout(context), w.status == .active, w.pausedAt == nil else { return }
         guard let set = w.nextSet else { say("All sets are done."); return }
         let exercise = set.workoutExercise?.exerciseName ?? ""
         let timed = set.isTimed

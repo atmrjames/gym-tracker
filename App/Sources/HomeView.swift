@@ -37,8 +37,11 @@ struct HomeView: View {
                             NavigationLink(value: w) { WorkoutRow(workout: w) }
                         }
                         .onDelete { offsets in
-                            for i in offsets { context.delete(planned[i]) }
-                            try? context.save()
+                            let doomed = offsets.map { planned[$0] }
+                            Background.delete {
+                                for w in doomed { context.delete(w) }
+                                try? context.save()
+                            }
                         }
                     }
                 }
@@ -87,6 +90,10 @@ struct HomeView: View {
                         path.append(w)
                     }
                     Button("Start empty workout", systemImage: "play", action: startEmpty)
+                    // A short made-up plan to try the app with (James, 15 Dec): warm-up, ramps, a superset, a timed hold.
+                    Button("Start test workout", systemImage: "testtube.2") {
+                        router.pendingPlan = PendingPlan(text: TestPlan.csv())   // through the plan preview, as a real plan
+                    }
                 } label: { Image(systemName: "plus") }
                 }
             }
@@ -101,8 +108,10 @@ struct HomeView: View {
                 guard count == 0, let uid = added else { return }
                 added = nil
                 if let w = try? GymStore(context).workout(uid: uid), (w.blocks ?? []).isEmpty {
-                    context.delete(w)
-                    try? context.save()
+                    Background.delete {
+                        context.delete(w)
+                        try? context.save()
+                    }
                 }
             }
             // A plan started straight from its preview, or a workout started from the widget or Shortcuts.
@@ -448,5 +457,27 @@ struct HeaderLogo: View {
     var body: some View {
         if scheme == .dark { BarbellLogo(height: 22).foregroundStyle(Color.accentColor) }
         else { BarbellLogo(height: 22).foregroundStyle(GymBrand.background) }
+    }
+}
+
+/// A quick plan for trying things out: short rests and holds, so a run-through takes a few minutes.
+enum TestPlan {
+    static func csv(now: Date = .now) -> String {
+        let local = Date.ISO8601FormatStyle(timeZone: .current)   // the default is UTC: yesterday, in a Sydney morning
+        let day = now.formatted(local.year().month().day())
+        let id = "test-" + now.formatted(local.year().month().day().time(includingFractionalSeconds: false)).replacingOccurrences(of: ":", with: "")
+        let head = "FormatVersion,PlanID,WorkoutName,WorkoutDate,EstMinutes,Block,BlockType,RoundNo,Order,Exercise,ExerciseID,WeightMode,SideMode,SetType,SetNo,TargetReps,TargetWeightKg,TargetDurationS,TargetRIR,RestS,Cue,Progression,PlanNote"
+        let rows = [
+            "1,single,1,1,Cycling - Stationary,,,,warmup,1,,,20,,10",
+            "2,single,1,1,Wall Slide Stretch,,bodyweight,bilateral,mobility,1,5,,,,10",
+            "3,single,1,1,Cable Row,,stack,bilateral,ramp,1,6,85,,,15",
+            "3,single,1,1,Cable Row,,stack,bilateral,working,1,10-12,125,,2,20",
+            "3,single,1,1,Cable Row,,stack,bilateral,working,2,10-12,125,,1,20",
+            "4,superset,1,1,Isometric Leg Extension,,stack,bilateral,working,1,,45,15,2,0",
+            "4,superset,1,2,Dead Bug,,bodyweight,eachSide,working,1,10,,,2,20",
+            "4,superset,2,1,Isometric Leg Extension,,stack,bilateral,working,2,,45,15,2,0",
+            "4,superset,2,2,Dead Bug,,bodyweight,eachSide,working,2,10,,,1,0",
+        ]
+        return ([head] + rows.map { "1,\(id),Test workout,\(day),5,\($0),,," }).joined(separator: "\n")
     }
 }

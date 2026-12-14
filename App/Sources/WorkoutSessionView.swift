@@ -22,6 +22,22 @@ struct WorkoutSessionView: View {
         }
     }
 
+    /// Blocks as the list shows them: the leading warm-up singles together, the rest one each.
+    static func sections(_ blocks: [WorkoutBlock]) -> [[WorkoutBlock]] {
+        var out: [[WorkoutBlock]] = []
+        var warming = true
+        for b in blocks {
+            let sets = b.orderedExercises.flatMap(\.orderedSets)
+            let warm = b.kindRaw == BlockType.single.rawValue && !sets.isEmpty
+                && sets.allSatisfy { $0.kind == .warmup || $0.kind == .mobility }
+            if warm && warming, let last = out.last, !last.isEmpty, out.count == 1 { out[0].append(b); continue }
+            if warm && warming && out.isEmpty { out.append([b]); continue }
+            warming = false
+            out.append([b])
+        }
+        return out
+    }
+
     private var session: some View {
         let next = workout.nextSet
         let ramps = workout.carriedRamps
@@ -37,14 +53,20 @@ struct WorkoutSessionView: View {
                 }
             }
             // Ramp-only blocks done inside a superset are drawn inside its card, in the order they're done.
-            ForEach(workout.orderedBlocks.filter { !ramps.hidden.contains($0.persistentModelID) }) { block in
+            // The warm-up and mobility singles at the start share one card, like a superset (James, 15 Dec).
+            ForEach(Self.sections(workout.orderedBlocks.filter { !ramps.hidden.contains($0.persistentModelID) }), id: \.first!.persistentModelID) { blocks in
                 Section {
-                    ForEach(block.orderedExercises) { entry in
-                        ExerciseRows(entry: entry, workout: workout, next: next, active: active,
-                                     extraSets: ramps.extra[entry.persistentModelID] ?? [], rests: rests)
+                    ForEach(blocks) { block in
+                        ForEach(block.orderedExercises) { entry in
+                            ExerciseRows(entry: entry, workout: workout, next: next, active: active,
+                                         extraSets: ramps.extra[entry.persistentModelID] ?? [], rests: rests)
+                                .disabled(workout.pausedAt != nil)   // no changes while paused (James, 15 Dec)
+                        }
                     }
                 } header: {
-                    if block.kindRaw != BlockType.single.rawValue {
+                    if blocks.count > 1 {
+                        Text("Warm-up")
+                    } else if let block = blocks.first, block.kindRaw != BlockType.single.rawValue {
                         Text("\(block.kindRaw.capitalized) · \(block.rounds) round\(block.rounds == 1 ? "" : "s")")
                     }
                 }
@@ -69,7 +91,7 @@ struct WorkoutSessionView: View {
             } else if active, let set = countdown.running(in: workout) {
                 CountdownBanner(set: set, workout: workout)
             } else if active {
-                WorkoutBar(workout: workout)
+                WorkoutBar(workout: workout, end: { confirmEnd = true })
             }
         }
         .scrollDismissesKeyboard(.interactively)
@@ -83,6 +105,7 @@ struct WorkoutSessionView: View {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
                     Button("Edit routine", systemImage: "list.bullet.indent") { editing = true }
+                        .disabled(workout.pausedAt != nil)
                     Button("Paste plan", systemImage: "doc.on.clipboard", action: pastePlan)
                 } label: { Image(systemName: "slider.horizontal.3") }
                 .accessibilityLabel("Change routine")
@@ -185,7 +208,16 @@ struct PausedBanner: View {
 struct WorkoutBar: View {
     let workout: Workout
     var open: (() -> Void)? = nil
+    /// End from the bar once every set is done (James, 15 Dec); nil on Home, where tapping opens the workout.
+    var end: (() -> Void)? = nil
     @Environment(\.modelContext) private var context
+    /// The exercise whose RIR the bar is asking for: kept after the RIR is picked, so quick notes can follow,
+    /// until Done (15 Dec).
+    @State private var heldID: PersistentIdentifier?
+    /// Looked up in the workout each time, so a deleted exercise just drops out.
+    private var held: WorkoutExercise? {
+        heldID.flatMap { id in workout.orderedBlocks.flatMap(\.orderedExercises).first { $0.persistentModelID == id } }
+    }
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { timeline in
@@ -206,7 +238,7 @@ struct WorkoutBar: View {
                             .buttonStyle(.bordered).tint(.white)
                     }
                 }
-                if let entry = Session.awaitingRIR(workout) {
+                if let entry = Session.awaitingRIR(workout) ?? held {
                     // RIR is the next action: it takes up next's place until it's picked.
                     Text("NEXT: RIR FOR \(entry.exerciseName.uppercased())").font(.caption.bold()).opacity(0.85).lineLimit(1)
                     if entry.logsEachSide {
@@ -215,15 +247,34 @@ struct WorkoutBar: View {
                     } else {
                         RIRPicker(label: "", entry: entry, right: false, tint: .white)
                     }
+                    // The quick notes under the RIR, as on the exercise card (James, 15 Dec).
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack {
+                            ForEach(Session.feedbackTags, id: \.self) { tag in
+                                let on = entry.feedbackTags.contains(tag)
+                                Button(tag) { Session.toggle(tag: tag, entry, context) }
+                                    .buttonStyle(.bordered).tint(on ? Color.white : Color.white.opacity(0.5)).font(.caption)
+                            }
+                        }
+                    }
+                    if Session.awaitingRIR(workout) == nil {
+                        Button { heldID = nil } label: {
+                            Text("Done").font(.headline).frame(maxWidth: .infinity).padding(.vertical, 4)
+                        }
+                        .buttonStyle(.borderedProminent).tint(.white).foregroundStyle(Color.green)
+                    }
                 }
-                if Session.awaitingRIR(workout) != nil {
+                if Session.awaitingRIR(workout) != nil || held != nil {
                     EmptyView()
                 } else if let next {
                     HStack(alignment: .center) {
-                        VStack(alignment: .leading, spacing: 0) {
+                        // Name, then the numbers big on their own line, readable from the bench (James, 15 Dec).
+                        VStack(alignment: .leading, spacing: 2) {
                             Text(resting ? "NEXT" : "UP NEXT").font(.caption.bold()).opacity(0.85)
-                            Text(next.workoutExercise?.exerciseName ?? "").font(resting ? .headline : .title3.bold()).lineLimit(1)
-                            Text(SetRow.target(next)).font(resting ? .subheadline : .title3.weight(.semibold)).monospacedDigit().lineLimit(1)
+                            Text(next.workoutExercise?.exerciseName ?? "").font(.headline).lineLimit(1)
+                            Text(SetRow.target(next))
+                                .font(resting ? .title3.weight(.bold) : .system(size: 30, weight: .heavy, design: .rounded))
+                                .monospacedDigit().lineLimit(1).minimumScaleFactor(0.6)
                         }
                         Spacer()
                         Button { Session.logNext(workout, context) } label: {
@@ -232,10 +283,25 @@ struct WorkoutBar: View {
                         }
                         .buttonStyle(.borderedProminent).tint(.white).foregroundStyle(resting ? Color.indigo : Color.green)
                     }
+                } else if let end {
+                    HStack {
+                        Text("All sets done").font(.title3.bold())
+                        Spacer()
+                        Button(action: end) {
+                            Label("End workout", systemImage: "flag.checkered").font(.headline).padding(.horizontal, 6).padding(.vertical, 4)
+                        }
+                        .buttonStyle(.borderedProminent).tint(.white).foregroundStyle(Color.green)
+                    }
                 } else {
                     Text("All sets done. Tap End when you're ready.").font(.headline)
                 }
             }
+            .onChange(of: Session.awaitingRIR(workout)?.persistentModelID) { _, id in
+                if id != nil { heldID = id }
+            }
+            .onChange(of: workout.nextSet?.uid) { _, _ in if Session.awaitingRIR(workout) == nil { heldID = nil } }
+            // Full width whatever it shows, RIR included (James, 15 Dec: it shrank to the picker).
+            .frame(maxWidth: .infinity, alignment: .leading)
             .foregroundStyle(.white)
             .padding(14)
             .background(resting ? Color.indigo : Color.green, in: .rect(cornerRadius: 18))
@@ -365,7 +431,7 @@ struct ExerciseHeader: View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 10) {
                 ExerciseIcon(exercise: entry.exercise, name: entry.exerciseName)
-                Text(entry.exerciseName).font(.title3.bold()).foregroundStyle(.tint).lineLimit(2).minimumScaleFactor(0.8)
+                Text(entry.exerciseName).font(.title2.bold()).foregroundStyle(.tint).lineLimit(2).minimumScaleFactor(0.7)
                 if entry.exercise?.preferenceRaw == ExercisePreference.low.rawValue {
                     Text("Low priority").font(.caption2).padding(.horizontal, 4).background(.quaternary, in: .capsule)
                 }
@@ -395,6 +461,7 @@ struct ExerciseHeader: View {
                     }
                 }
                 Menu {
+                    Button("Add ramp set", systemImage: "stairs") { WorkoutEdit.addSet(to: entry, kind: .ramp, context); LiveWorkout.update(workout) }
                     Button("Add set", systemImage: "plus") { WorkoutEdit.addSet(to: entry, kind: .working, context); LiveWorkout.update(workout) }
                     if workout.status != .completed && entry.orderedSets.contains(where: { $0.status == .planned }) {
                         // Swap for another exercise (James, 12 Dec), e.g. when the machine is taken.
@@ -417,7 +484,6 @@ struct ExerciseHeader: View {
                             Button("Rest before next exercise", systemImage: "timer") { pickingRest = true }
                         }
                     }
-                    Button("Add ramp set", systemImage: "stairs") { WorkoutEdit.addSet(to: entry, kind: .ramp, context); LiveWorkout.update(workout) }
                     Divider()
                     Button("Delete exercise", systemImage: "trash", role: .destructive) { WorkoutEdit.delete(entry, context); LiveWorkout.update(workout) }
                 } label: { Image(systemName: "ellipsis.circle").font(.title3) }
@@ -430,6 +496,10 @@ struct ExerciseHeader: View {
                     .font(.footnote).foregroundStyle(.secondary)
             }
         }
+        // A tinted band, so each exercise stands out from the sets, above all inside a superset (James, 15 Dec).
+        .padding(.vertical, 8).padding(.horizontal, 10)
+        // Grey, so it never looks like the set that's up next, which is tinted (James, 15 Dec).
+        .background(Color(.secondarySystemFill), in: .rect(cornerRadius: 12))
         .task(id: entry.exerciseName) { last = entry.lastTime(excluding: workout) }
         .sheet(isPresented: $pickingRest) {
             DurationPickerSheet(title: "Rest before next exercise", seconds: entry.orderedSets.first { $0.kind == .working }?.restS ?? 0) {
@@ -549,18 +619,11 @@ struct SetRow: View {
                                     .background(Color(.tertiarySystemFill), in: .rect(cornerRadius: 8))
                             }
                             .foregroundStyle(.primary)
+                            .popover(isPresented: $pickingTime) {
+                                DurationPickerSheet(title: "Time", seconds: Int(Double(seconds) ?? 0)) { seconds = String($0) }
+                            }
                             // A loaded hold (isometric leg extension) shows its weight, as the Watch does.
                             if showsWeight { NumberEntry(unit: "kg", text: $weight, decimals: true) }
-                            if let total = Double(seconds) ?? self.set.targetDurationS, total > 0 {
-                                // Counts down (after 3, 2, 1) and logs itself at zero.
-                                Button {
-                                    hideKeyboard()
-                                    keep()
-                                    Countdown.shared.start(self.set, seconds: total, in: workout, context)
-                                } label: { Image(systemName: "play.circle.fill").font(.system(size: 30)).foregroundStyle(.orange) }
-                                .frame(minWidth: 44, minHeight: 44)
-                                .accessibilityLabel("Start countdown")
-                            }
                         } else if bySide {
                             VStack(alignment: .leading, spacing: 4) {
                                 HStack(spacing: 6) {
@@ -579,9 +642,19 @@ struct SetRow: View {
                             if showsWeight { NumberEntry(unit: "kg", text: $weight, decimals: true) }
                         }
                         Spacer(minLength: 4)
-                        toggle("forward.end.circle", .secondary, label: "Skip") { Session.skip(self.set, true, context) }
-                            .padding(.trailing, 14)   // well apart from Log
-                        toggle("checkmark.circle", .accentColor, label: "Log") { log() }
+                        // Timer, Skip and Log together at the right edge, evenly spaced (James, 15 Dec).
+                        HStack(spacing: 10) {
+                            if timed, let total = Double(seconds) ?? self.set.targetDurationS, total > 0 {
+                                // Counts down (after 3, 2, 1) and logs itself at zero.
+                                toggle("stopwatch.fill", .orange, label: "Start countdown") {
+                                    hideKeyboard()
+                                    keep()
+                                    Countdown.shared.start(self.set, seconds: total, in: workout, context)
+                                }
+                            }
+                            toggle("forward.end.circle", .secondary, label: "Skip") { Session.skip(self.set, true, context) }
+                            toggle("checkmark.circle", .accentColor, label: "Log") { log() }
+                        }
                     } else {
                         Text(Self.target(self.set))
                     }
@@ -598,6 +671,15 @@ struct SetRow: View {
                     Label(Fmt.duration(Double(rest)) + " rest", systemImage: "timer")
                         .font(.caption).foregroundStyle(.indigo)
                 }
+                // A small picker beside what it changes, not a sheet from the bottom (James, 15 Dec).
+                .popover(isPresented: $pickingRest) {
+                    DurationPickerSheet(title: self.set.kind == .working ? "Rest after working sets" : "Rest after ramp sets", seconds: rest) { sec in
+                        if let entry = self.set.workoutExercise {
+                            Session.setRest(sec, entry: entry, ramps: self.set.kind != .working, context)
+                            LiveWorkout.update(workout)
+                        }
+                    }
+                }
                 .padding(.leading, 22)
             }
         }
@@ -606,17 +688,6 @@ struct SetRow: View {
         .background(isNext && active ? Color.accentColor.opacity(0.12) : .clear, in: .rect(cornerRadius: 8))
         .onAppear(perform: prefill)
         .onChange(of: [reps, weight, seconds, repsRight, weightRight]) { _, _ in keep() }
-        .sheet(isPresented: $pickingRest) {
-            DurationPickerSheet(title: self.set.kind == .working ? "Rest after working sets" : "Rest after ramp sets", seconds: rest) { sec in
-                if let entry = self.set.workoutExercise {
-                    Session.setRest(sec, entry: entry, ramps: self.set.kind != .working, context)
-                    LiveWorkout.update(workout)
-                }
-            }
-        }
-        .sheet(isPresented: $pickingTime) {
-            DurationPickerSheet(title: "Time", seconds: Int(Double(seconds) ?? 0)) { seconds = String($0) }
-        }
     }
 
     /// What's typed is kept on the planned set, so the floating bar's Log (and the Watch, and the Live
@@ -716,7 +787,8 @@ struct NumberEntry: View {
                     if isFocused { before = text; text = "" }
                     else if text.isEmpty { text = before }
                 }
-            Text(unit).font(.caption2).foregroundStyle(.secondary)
+            // Never squeezed out: a timed, weighted row lost its "kg" (James, 15 Dec).
+            Text(unit).font(.caption2).foregroundStyle(.secondary).fixedSize().layoutPriority(1)
         }
     }
 }
@@ -741,20 +813,28 @@ struct DurationPickerSheet: View {
     }
 
     var body: some View {
-        NavigationStack {
+        VStack(spacing: 4) {
+            HStack {
+                Button("Cancel") { dismiss() }
+                Spacer()
+                Text(title).font(.subheadline.bold()).lineLimit(1).minimumScaleFactor(0.8)
+                Spacer()
+                Button("Done") { done(minutes * 60 + secs); dismiss() }.bold()
+            }
+            // m : ss, no unit labels: it's clear what it is and less cramped (James, 15 Dec).
             HStack(spacing: 0) {
-                Picker("Minutes", selection: $minutes) { ForEach(0..<31, id: \.self) { Text("\($0) min").tag($0) } }
+                Picker("Minutes", selection: $minutes) { ForEach(0..<31, id: \.self) { Text("\($0)").tag($0) } }
                     .pickerStyle(.wheel)
-                Picker("Seconds", selection: $secs) { ForEach(Array(stride(from: 0, to: 60, by: 5)), id: \.self) { Text("\($0) s").tag($0) } }
+                Text(":").font(.title2.bold())
+                Picker("Seconds", selection: $secs) { ForEach(Array(stride(from: 0, to: 60, by: 5)), id: \.self) { Text(String(format: "%02d", $0)).tag($0) } }
                     .pickerStyle(.wheel)
             }
-            .padding(.horizontal)
-            .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
-                ToolbarItem(placement: .confirmationAction) { Button("Done") { done(minutes * 60 + secs); dismiss() } }
-            }
+            .font(.title2.monospacedDigit())
+            .frame(height: 150)
         }
-        .presentationDetents([.height(300)])
+        .padding()
+        .frame(width: 320)
+        .presentationCompactAdaptation(.popover)
+        .presentationDetents([.height(240)])   // when shown as a sheet (from a menu)
     }
 }

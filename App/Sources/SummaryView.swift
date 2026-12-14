@@ -58,6 +58,7 @@ struct SummarySections<Exercises: View>: View {
     @State private var calories: Double?
     @State private var weatherProblem: String?
     @FocusState private var editingNotes: Bool
+    @State private var choosingEffort = false
 
     var body: some View {
         Section {
@@ -105,7 +106,10 @@ struct SummarySections<Exercises: View>: View {
             }
         }
         Section("Heart rate") { HeartRateChart(workout: workout) }
-        Section("Effort") { effort }
+        // The whole row in a light shade of the chosen effort's colour (James, 15 Dec).
+        Section("Effort") {
+            effort.listRowBackground(workout.sessionRPE.map { EffortScale.colour(Int($0)).opacity(0.15) })
+        }
         Section("Notes") {
             // Bound straight to the workout: a List drops and rebuilds rows as they scroll, and a copy in @State
             // was reset from the saved value when the top section came back, losing what was typed (14 Dec).
@@ -134,31 +138,19 @@ struct SummarySections<Exercises: View>: View {
         }
     }
 
-    /// Apple Fitness's effort scale on one line, each number in its band's colour, with the chosen score's label.
+    /// In the style of Apple Fitness's rating (James, 15 Dec): the choice on one row, tap for the full picker.
     private var effort: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 4) {
-                ForEach(1...10, id: \.self) { n in
-                    let chosen = workout.sessionRPE == Double(n)
-                    Button {
-                        workout.sessionRPE = chosen ? nil : Double(n)
-                        try? context.save()
-                        Exporter.shared.schedule()
-                        Task { await HealthWorkout.effortChanged(workout) }
-                        copied = false
-                    } label: {
-                        Text("\(n)").font(.headline.monospacedDigit())
-                            .foregroundStyle(chosen ? .white : EffortScale.colour(n))
-                            .frame(maxWidth: .infinity, minHeight: 34)
-                            .background(EffortScale.colour(n).opacity(chosen ? 1 : 0.18), in: .rect(cornerRadius: 8))
-                    }
+        Button { choosingEffort = true } label: { EffortRow(score: workout.sessionRPE.map { Int($0) }) }
+            .buttonStyle(.plain)
+            .fullScreenCover(isPresented: $choosingEffort) {
+                EffortSheet(initial: workout.sessionRPE.map { Int($0) }) { n in
+                    workout.sessionRPE = n.map(Double.init)
+                    try? context.save()
+                    Exporter.shared.schedule()
+                    Task { await HealthWorkout.effortChanged(workout) }
+                    copied = false
                 }
             }
-            if let rpe = workout.sessionRPE {
-                Text("\(Int(rpe)) · \(EffortScale.label(Int(rpe)))").font(.headline).foregroundStyle(EffortScale.colour(Int(rpe)))
-            }
-        }
-        .buttonStyle(.borderless)
     }
 
     /// The Health workout for the same session, for a run, walk or swim the app only knows from FitBod.

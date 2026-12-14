@@ -133,7 +133,7 @@ final class CloudSync {
         progress = "Applying \(page.changes.count) edit\(page.changes.count == 1 ? "" : "s") from Claude"
         var applied: [AppliedEdit] = []
         for change in page.changes {
-            let (result, name, copy) = try await Background.run(container) { context in
+            let (result, name, copy) = try await Background.write(container) { context in
                 let store = GymStore(context)
                 let name = UUID(uuidString: change.workoutUid).flatMap { try? store.workout(uid: $0)?.name } ?? ""
                 var copy: SyncWorkout?
@@ -142,7 +142,7 @@ final class CloudSync {
             }
             if result == .needsRestore {
                 let doc = try JSONDecoder().decode(SyncWorkout.self, from: try await request("GET", "/api/workouts/\(change.workoutUid)"))
-                try await Background.run(container) { try GymStore($0).restore(doc) }
+                try await Background.write(container) { try GymStore($0).restore(doc) }
             }
             if result != .skipped {
                 applied.append(AppliedEdit(change: change, workoutName: name.isEmpty ? (copy?.name ?? "") : name, appliedAt: .now, deletedCopy: copy))
@@ -229,10 +229,10 @@ final class CloudSync {
         guard let container, !edit.undone else { return nil }
         let inverse = edit.change.inverse
         do {
-            let result = try await Background.run(container) { try GymStore($0).apply(inverse) }
+            let result = try await Background.write(container) { try GymStore($0).apply(inverse) }
             if result == .needsRestore {
                 guard let copy = edit.deletedCopy else { return "This workout can't be put back here." }
-                try await Background.run(container) { try GymStore($0).restore(copy) }
+                try await Background.write(container) { try GymStore($0).restore(copy) }
             } else if result == .skipped {
                 return "That set or workout is no longer here."
             }
