@@ -93,9 +93,10 @@ struct CycleWidgetView: View {
                 VStack(alignment: .leading, spacing: 8) {
                     header
                     CycleDayIcons(s: s, size: 12, labels: true)
-                    Spacer(minLength: 0)
+                    // Straight under the last four days (James, 14 Dec).
                     if let next = s.nextDays { NextDayIcons(days: next, size: 11, labels: true) }
                     else { Text(s.summary).font(.caption2).opacity(0.8).lineLimit(2) }
+                    Spacer(minLength: 0)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 VStack(alignment: .leading, spacing: 6) {

@@ -66,9 +66,9 @@ struct ActivityStyle: Hashable {
     static let gym = ActivityStyle("figure.strengthtraining.traditional", .teal, "Gym")
     static let run = ActivityStyle("figure.run", .orange, "Run")
     /// Runs by intensity (James, 14 Dec): the run icon and orange, darker as it gets harder.
-    static let runZ2 = ActivityStyle("figure.run", .orange, "Z2 run")
-    static let runZ3 = ActivityStyle("figure.run", Color(red: 0.86, green: 0.42, blue: 0.0), "Z3 run")
-    static let runAllOut = ActivityStyle("figure.run", Color(red: 0.66, green: 0.27, blue: 0.0), "All-out run")
+    static let runZ2 = ActivityStyle("figure.run", .orange, "Run Z2")
+    static let runZ3 = ActivityStyle("figure.run", Color(red: 0.86, green: 0.42, blue: 0.0), "Run Z3")
+    static let runAllOut = ActivityStyle("figure.run", Color(red: 0.66, green: 0.27, blue: 0.0), "Run All")
 
     /// As init(kind:name:), with a run shaded by its average heart rate.
     init(activity a: Activity) {
