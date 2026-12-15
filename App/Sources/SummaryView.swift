@@ -144,7 +144,6 @@ struct SummarySections<Exercises: View>: View {
         VStack(alignment: .leading, spacing: 10) {
             if let rpe = workout.sessionRPE, !choosingEffort {
                 Button { withAnimation { choosingEffort = true } } label: { EffortRow(score: Int(rpe)) }.buttonStyle(.plain)
-                Text(EffortBand(Int(rpe)).meaning).font(.footnote).foregroundStyle(.secondary)
             } else {
                 HStack(spacing: 4) {
                     ForEach(1...10, id: \.self) { n in
