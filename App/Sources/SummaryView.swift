@@ -138,19 +138,45 @@ struct SummarySections<Exercises: View>: View {
         }
     }
 
-    /// In the style of Apple Fitness's rating (James, 15 Dec): the choice on one row, tap for the full picker.
+    /// Apple Fitness's scale, colours and descriptions with the app's own numbers (James, 15 Dec): once chosen,
+    /// one row with the score, its band and the bars; tap it to choose again from the 1 to 10 row.
     private var effort: some View {
-        Button { choosingEffort = true } label: { EffortRow(score: workout.sessionRPE.map { Int($0) }) }
-            .buttonStyle(.plain)
-            .fullScreenCover(isPresented: $choosingEffort) {
-                EffortSheet(initial: workout.sessionRPE.map { Int($0) }) { n in
-                    workout.sessionRPE = n.map(Double.init)
-                    try? context.save()
-                    Exporter.shared.schedule()
-                    Task { await HealthWorkout.effortChanged(workout) }
-                    copied = false
+        VStack(alignment: .leading, spacing: 10) {
+            if let rpe = workout.sessionRPE, !choosingEffort {
+                Button { withAnimation { choosingEffort = true } } label: { EffortRow(score: Int(rpe)) }.buttonStyle(.plain)
+                Text(EffortBand(Int(rpe)).meaning).font(.footnote).foregroundStyle(.secondary)
+            } else {
+                HStack(spacing: 4) {
+                    ForEach(1...10, id: \.self) { n in
+                        let chosen = workout.sessionRPE == Double(n)
+                        Button {
+                            workout.sessionRPE = Double(n)
+                            withAnimation { choosingEffort = false }
+                            try? context.save()
+                            Exporter.shared.schedule()
+                            Task { await HealthWorkout.effortChanged(workout) }
+                            copied = false
+                        } label: {
+                            Text("\(n)").font(.headline.monospacedDigit())
+                                .foregroundStyle(chosen ? .white : EffortScale.colour(n))
+                                .frame(maxWidth: .infinity, minHeight: 34)
+                                .background(EffortScale.colour(n).opacity(chosen ? 1 : 0.18), in: .rect(cornerRadius: 8))
+                        }
+                    }
+                }
+                .buttonStyle(.borderless)
+                // What each band means, as in Fitness.
+                VStack(alignment: .leading, spacing: 4) {
+                    ForEach(EffortBand.allCases, id: \.self) { band in
+                        HStack(alignment: .firstTextBaseline, spacing: 6) {
+                            Text("\(band.scores.lowerBound)–\(band.scores.upperBound) \(band.name)").font(.caption.bold())
+                                .foregroundStyle(EffortScale.colour(band.scores.lowerBound))
+                            Text(band.meaning).font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
                 }
             }
+        }
     }
 
     /// The Health workout for the same session, for a run, walk or swim the app only knows from FitBod.

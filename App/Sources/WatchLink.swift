@@ -128,7 +128,7 @@ final class WatchLink: NSObject {
                 label: (s.marker.isEmpty ? "Set" : s.kind.rawValue.capitalized + " set")
                     + " \((siblings.firstIndex { $0 === s } ?? 0) + 1) of \(siblings.count)",
                 target: SetRow.target(s), timed: timed,
-                reps: s.reps ?? s.targetRepsMin ?? (s.status == .planned ? last(entry)?.reps : nil),
+                reps: s.reps ?? s.targetRepsTop ?? (s.status == .planned ? last(entry)?.reps : nil),
                 kg: s.weightKg ?? s.targetWeightKg ?? (s.status == .planned ? last(entry)?.weightKg : nil),
                 seconds: s.durationS ?? s.targetDurationS, restS: rests[s.uid] ?? s.restSeconds,
                 status: WatchSet.Status(rawValue: s.statusRaw) ?? .planned,
@@ -137,7 +137,8 @@ final class WatchLink: NSObject {
         }
         return WatchSnapshot(workoutID: w.uid, name: w.title, startedAt: w.startedAt ?? .now, restEnds: w.restEndsAt,
                              ended: w.status == .completed, sets: sets, paused: w.pausedAt != nil,
-                             test: w.isTest ? true : nil)
+                             test: w.isTest ? true : nil, clockStart: w.clockStart,
+                             pausedElapsed: w.pausedAt != nil ? w.elapsed() : nil)
     }
 }
 
