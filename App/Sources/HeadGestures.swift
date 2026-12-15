@@ -1,4 +1,5 @@
 import AVFoundation
+import UIKit
 import CoreMotion
 import Foundation
 import SwiftData
@@ -116,7 +117,7 @@ final class HeadGestures: NSObject {
         guard let set = w.nextSet else { say("All sets are done."); return }
         let exercise = set.workoutExercise?.exerciseName ?? ""
         let timed = set.isTimed
-        Session.log(set, reps: timed ? nil : (set.reps ?? set.targetRepsMin),
+        Session.log(set, reps: timed ? nil : (set.reps ?? set.targetRepsTop),
                     weightKg: timed ? nil : (set.weightKg ?? set.targetWeightKg),
                     durationS: timed ? (set.durationS ?? set.targetDurationS) : nil, distanceM: nil, in: w, context)
         lastLogged = (set.uid, .now)
@@ -143,6 +144,11 @@ final class HeadGestures: NSObject {
 
     /// Speaks over any music (ducking it), then hands the audio back.
     private func say(_ text: String) {
+        // Vibration only, if the voice is off in Settings (James, 15 Dec).
+        if UserDefaults.standard.bool(forKey: "voice.off") {
+            UINotificationFeedbackGenerator().notificationOccurred(text.lowercased().contains("undo") ? .warning : .success)
+            return
+        }
         let session = AVAudioSession.sharedInstance()
         try? session.setCategory(.playback, mode: .voicePrompt, options: [.duckOthers, .interruptSpokenAudioAndMixWithOthers])
         try? session.setActive(true)

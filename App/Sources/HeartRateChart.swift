@@ -121,7 +121,8 @@ struct HeartRateChart: View {
                             .foregroundStyle(HeartZones.colour(zones.zone(for: current.bpm)))
                         // In a superset the set's own label already names its exercise: no need for the whole pairing too.
                         Text((mark.map { m in (span.map { $0.marks.contains { $0.label.contains(" · ") } } ?? false) ? m.label : (span?.name ?? "") + " · " + m.label }
-                              ?? span?.name ?? "Between exercises") + " · "
+                              ?? span?.name ?? "Between exercises")
+                             + (pauses.contains { $0.contains(current.date) } ? " · Paused" : "") + " · "
                              + current.date.formatted(date: .omitted, time: .shortened))
                             .font(.caption).foregroundStyle(.secondary).lineLimit(3)
                             .fixedSize(horizontal: false, vertical: true)   // wraps, not "…" (James, 15 Dec)
@@ -144,9 +145,6 @@ struct HeartRateChart: View {
                     RectangleMark(xStart: .value("Paused", p.start), xEnd: .value("Resumed", p.end),
                                   yStart: .value("Low", lo), yEnd: .value("High", hi))
                         .foregroundStyle(.gray.opacity(0.3))
-                        .annotation(position: .top, alignment: .leading, spacing: 0) {
-                            Image(systemName: "pause.fill").font(.caption2).foregroundStyle(.secondary)
-                        }
                 }
                 ForEach(segments(points)) { seg in
                     ForEach(seg.points, id: \.date) { p in

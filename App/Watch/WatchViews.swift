@@ -42,6 +42,7 @@ struct ControlsPage: View {
     var body: some View {
         List {
             Section {
+                WorkoutClock(snapshot: snapshot).font(.title2.monospacedDigit().bold())
                 if let hr = workout.heartRate { Label("\(Int(hr))", systemImage: "heart.fill").foregroundStyle(.red).font(.title3) }
                 // Pause and resume beside End, as in the Workout app (James, 14 Dec).
                 if snapshot.paused == true {
@@ -53,6 +54,11 @@ struct ControlsPage: View {
                     .tint(.red)
             }
             UpNextPage.sections(snapshot)
+            // Which build is on the Watch, as in the iPhone's Settings (James, 15 Dec).
+            let built = Bundle.main.executableURL.flatMap {
+                try? $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+            }
+            Text("Build " + (built?.formatted(date: .abbreviated, time: .shortened) ?? "–")).font(.caption2).foregroundStyle(.secondary)
         }
         .confirmationDialog("End the workout?", isPresented: $confirming) {
             Button("End workout", role: .destructive) { askingEffort = true }
@@ -122,6 +128,7 @@ struct RestView: View {
                 HStack(spacing: 4) {
                     Image("Logo").resizable().frame(width: 18, height: 18).clipShape(.rect(cornerRadius: 4))
                     Text("Rest").font(.caption).foregroundStyle(.secondary)
+                    if let s = workout.snapshot { WorkoutClock(snapshot: s).font(.caption.monospacedDigit()) }
                     Spacer()
                     if let hr = workout.heartRate { Label("\(Int(hr))", systemImage: "heart.fill").font(.caption).foregroundStyle(.red) }
                 }
@@ -181,6 +188,8 @@ struct LogSetView: View {
                 HStack(alignment: .firstTextBaseline, spacing: 4) {
                     if let symbol = set.symbol { Image(systemName: symbol).foregroundStyle(.tint) }
                     Text(set.exercise).font(.headline).lineLimit(2)
+                    Spacer(minLength: 2)
+                    if let s = workout.snapshot { WorkoutClock(snapshot: s).font(.caption2.monospacedDigit()).foregroundStyle(.secondary) }
                 }
                 Text(set.label + " · " + set.target).font(.caption2).foregroundStyle(.secondary).lineLimit(2)
                 HStack {
@@ -245,6 +254,18 @@ enum UpNextPage {
                     }
                 }
             }
+        }
+    }
+}
+
+/// The workout's running time, as the iPhone counts it (pauses left out); still while paused (James, 15 Dec).
+struct WorkoutClock: View {
+    let snapshot: WatchSnapshot
+    var body: some View {
+        if let frozen = snapshot.pausedElapsed {
+            Text(Duration.seconds(frozen).formatted(.time(pattern: frozen >= 3600 ? .hourMinuteSecond : .minuteSecond)))
+        } else {
+            Text(snapshot.clockStart ?? snapshot.startedAt, style: .timer)
         }
     }
 }

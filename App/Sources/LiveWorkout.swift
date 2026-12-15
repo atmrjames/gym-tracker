@@ -67,10 +67,7 @@ enum LiveWorkout {
             return .init(setID: nil, exercise: "All sets done", setLabel: "End the workout in the app", target: "",
                          restEnds: w.restEndsAt, then: nil, done: done, total: total)
         }
-        let sets = entry.orderedSets
-        let label = (next.marker.isEmpty ? "Set" : next.kind.rawValue.capitalized + " set")
-            + " \((sets.firstIndex { $0 === next } ?? 0) + 1) of \(sets.count)"
-        return .init(setID: next.uid.uuidString, exercise: entry.exerciseName, setLabel: label,
+        return .init(setID: next.uid.uuidString, exercise: entry.exerciseName, setLabel: next.setLabel,
                      target: SetRow.target(next), restEnds: w.restEndsAt,
                      then: then.map { t in
                          let name = t.workoutExercise?.exerciseName ?? ""
@@ -87,5 +84,13 @@ enum LiveWorkout {
               let workout = set.workoutExercise?.block?.workout else { return }
         guard set.status == .planned, workout.status == .active else { update(workout); return }   // already logged
         Session.logAtTarget(set, in: workout, context)
+    }
+}
+
+extension WorkoutSet {
+    /// "Set 2 of 4", "Ramp set 1 of 2"
+    var setLabel: String {
+        let sets = workoutExercise?.orderedSets ?? []
+        return (marker.isEmpty ? "Set" : kind.rawValue.capitalized + " set") + " \((sets.firstIndex { $0 === self } ?? 0) + 1) of \(sets.count)"
     }
 }

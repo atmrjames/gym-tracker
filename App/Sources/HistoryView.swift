@@ -184,7 +184,7 @@ private struct WorkoutListRows: View {
             }
         }
         var list: [Item] = []
-        for w in workouts {
+        for w in workouts where !PendingDeletes.shared.ids.contains(w.persistentModelID) {
             let k = rows[w.persistentModelID]?.kind ?? .gym
             let start = w.startedAt ?? .distantPast
             let end = w.endedAt ?? start.addingTimeInterval(3600)
@@ -273,7 +273,12 @@ struct ActivityRowLayout: View {
                 }
                 HStack(spacing: 6) {
                     if let date {
-                        Text(date, format: Date.FormatStyle.dateTime.weekday(.abbreviated).day().month().withYear(unlessThisYear: date))
+                        // Today and Yesterday where they apply (James, 15 Dec).
+                        Group {
+                            if Calendar.current.isDateInToday(date) { Text("Today") }
+                            else if Calendar.current.isDateInYesterday(date) { Text("Yesterday") }
+                            else { Text(date, format: Date.FormatStyle.dateTime.weekday(.abbreviated).day().month().withYear(unlessThisYear: date)) }
+                        }
                     } else if let plannedFor {
                         Text(plannedFor)
                     }
@@ -679,6 +684,15 @@ struct WorkoutDetailView: View {
                             .foregroundStyle(set.statusRaw == SetStatus.skipped.rawValue ? AnyShapeStyle(.tertiary)
                                              : set.kind == .working ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary))
                         }
+                        // The RIR and quick notes given for it (James, 15 Dec).
+                        if finished {
+                            let rir = [entry.effortRPE.map { "RIR \(Int(10 - $0))" + (entry.logsEachSide ? " L" : "") },
+                                       entry.effortRPERight.map { "RIR \(Int(10 - $0)) R" }].compactMap { $0 }
+                            let tags = entry.feedbackTags
+                            if !rir.isEmpty || !tags.isEmpty {
+                                Text((rir + tags).joined(separator: " · ")).font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                            }
+                        }
                         if !finished, let e = lines[entry.persistentModelID], let vs = WorkoutSummary.versusLast(e) {
                             Text(vs).font(.caption).foregroundStyle(.secondary)
                         }
@@ -784,6 +798,8 @@ private struct DeleteWorkout: ViewModifier {
             Button("Delete workout", role: .destructive) {
                 workout = nil
                 if fromList {
+                    // Gone from the list at once, even if the delete waits for a sync to finish (James, 15 Dec).
+                    PendingDeletes.shared.ids.insert(w.persistentModelID)
                     // Deleted and saved together, never while a background read is running (15 Dec crash).
                     Background.delete {
                         withAnimation { context.delete(w) }
@@ -809,4 +825,10 @@ private struct DeleteWorkout: ViewModifier {
             Text("\(w.title), \(w.completedSets.count) sets. This can't be undone, and the exports will drop it too.")
         }
     }
+}
+
+/// Workouts deleted but perhaps not yet saved (a delete waits for background reads): hidden from lists meanwhile.
+@MainActor @Observable final class PendingDeletes {
+    static let shared = PendingDeletes()
+    var ids: Set<PersistentIdentifier> = []
 }
