@@ -90,10 +90,13 @@ struct CycleWidgetView: View {
             }
         case .systemMedium:
             HStack(alignment: .top, spacing: 14) {
-                VStack(alignment: .leading, spacing: 8) {
+                // Spread over the full height (James, 14 Dec).
+                VStack(alignment: .leading, spacing: 0) {
                     header
+                    Spacer(minLength: 4)
                     CycleDayIcons(s: s, size: 12, labels: true)
-                    Spacer(minLength: 0)
+                    Spacer(minLength: 4)
+                    // Straight under the last four days (James, 14 Dec).
                     if let next = s.nextDays { NextDayIcons(days: next, size: 11, labels: true) }
                     else { Text(s.summary).font(.caption2).opacity(0.8).lineLimit(2) }
                 }
@@ -102,6 +105,7 @@ struct CycleWidgetView: View {
                     status(detailed: true)
                     Spacer(minLength: 0)
                     if s.hideStart != true { startButton }
+                    else { upNext }   // no Start today: what's next instead (James, 14 Dec)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -110,11 +114,12 @@ struct CycleWidgetView: View {
             VStack(alignment: .leading, spacing: 6) {
                 header
                 CycleDayIcons(s: s, size: 10)
+                // The next four days straight under the last four (James, 14 Dec).
+                if let next = s.nextDays { NextDayIcons(days: next, size: 9) }
                 Spacer(minLength: 0)
                 status(detailed: false)
-                // No Start on a rest day or once today's done: the next days instead (James, 14 Dec).
+                // No Start on a rest day or once today's done (James, 14 Dec).
                 if s.hideStart != true { startButton }
-                else if let next = s.nextDays { NextDayIcons(days: next, size: 9) }
             }
             .foregroundStyle(.white)
         }
@@ -159,6 +164,23 @@ struct CycleWidgetView: View {
                 Text("Next").font(.caption2).opacity(0.8)
                 Text(next).font(.subheadline.bold()).lineLimit(detailed ? 2 : 1)
             }
+        }
+    }
+
+    /// The next planned day and the cycle in a line.
+    @ViewBuilder
+    private var upNext: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            if let d = s.nextDays?.first(where: { $0.symbol != nil && $0.label != "Rest" }), let symbol = d.symbol {
+                HStack(spacing: 4) {
+                    Text("Next").font(.caption2).opacity(0.8)
+                    Image(systemName: symbol).font(.caption.bold())
+                    Text(d.label ?? "").font(.caption.bold()).lineLimit(1)
+                    Text(Calendar.current.isDateInTomorrow(d.date) ? "tomorrow" : d.date.formatted(.dateTime.weekday(.wide)))
+                        .font(.caption).opacity(0.85).lineLimit(1)
+                }
+            }
+            Text(s.summary).font(.caption2).opacity(0.75).lineLimit(2)
         }
     }
 

@@ -198,6 +198,8 @@ struct RecoverySection: View {
 struct RecoveryView: View {
     let log: ActivityLog
     @State private var selected: Muscle?
+    /// List every muscle most fatigued first, instead of by body area (James, 14 Dec).
+    @AppStorage("recovery.byFatigue") private var byFatigue = false
 
     var body: some View {
         let muscles = log.recovery
@@ -224,7 +226,15 @@ struct RecoveryView: View {
                     legend
                 }
             }
-            ForEach(MuscleGroup.allCases, id: \.self) { group in
+            if byFatigue {
+                Section("Most fatigued first") {
+                    ForEach(muscles.sorted { $0.freshness < $1.freshness }, id: \.muscle) { m in
+                        Button { withAnimation(.snappy) { selected = m.muscle } } label: { MuscleRecoveryRow(recovery: m) }
+                            .tint(.primary)
+                    }
+                }
+            }
+            ForEach(byFatigue ? [] : MuscleGroup.allCases, id: \.self) { group in
                 let rows = muscles.filter { MuscleGroup($0.muscle) == group }.sorted { $0.freshness < $1.freshness }
                 if !rows.isEmpty {
                     Section(group.label) {
@@ -242,6 +252,17 @@ struct RecoveryView: View {
         }
         .navigationTitle("Recovery")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .primaryAction) {
+                Menu {
+                    Picker("Sort", selection: $byFatigue.animation()) {
+                        Label("By body area", systemImage: "figure.stand").tag(false)
+                        Label("Most fatigued first", systemImage: "arrow.down.circle").tag(true)
+                    }
+                } label: { Image(systemName: "arrow.up.arrow.down") }
+                .accessibilityLabel("Sort muscles")
+            }
+        }
     }
 
     private var legend: some View {

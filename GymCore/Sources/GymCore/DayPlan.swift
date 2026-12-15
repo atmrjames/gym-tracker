@@ -29,9 +29,9 @@ public enum DayPlan: String, Codable, Sendable, CaseIterable {
         case .golf: "Golf"
         case .other: "Other"
         case .rest: "Rest"
-        case .runZ2: "Z2 run"
-        case .runZ3: "Z3 run"
-        case .runAllOut: "All-out run"
+        case .runZ2: "Run Z2"
+        case .runZ3: "Run Z3"
+        case .runAllOut: "Run All"
         }
     }
 

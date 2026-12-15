@@ -74,6 +74,9 @@ struct RootView: View {
             Exporter.shared.attach(context.container)
             CloudSync.shared.attach(context.container)
             LiveWorkout.resume(context)
+            // Health catch-up after the first few seconds, so it doesn't hold up the screen as the app opens
+            // (James, 14 Dec: unresponsive for a few seconds after opening).
+            try? await Task.sleep(for: .seconds(4))
             await HealthWorkout.retryUnsaved(context)
             await HealthWorkout.backfill(context)
             await ActivityLog.shared.loadHealth()
