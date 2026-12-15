@@ -263,9 +263,15 @@ struct WorkoutClock: View {
     let snapshot: WatchSnapshot
     var body: some View {
         if let frozen = snapshot.pausedElapsed {
-            Text(Duration.seconds(frozen).formatted(.time(pattern: frozen >= 3600 ? .hourMinuteSecond : .minuteSecond)))
+            time(frozen)
         } else {
-            Text(snapshot.clockStart ?? snapshot.startedAt, style: .timer)
+            // Its own width: a timer Text takes all it can and squeezes the exercise name beside it.
+            let start = snapshot.clockStart ?? snapshot.startedAt
+            TimelineView(.periodic(from: start, by: 1)) { t in time(max(0, t.date.timeIntervalSince(start))) }
         }
+    }
+
+    private func time(_ s: Double) -> some View {
+        Text(Duration.seconds(s.rounded(.down)).formatted(.time(pattern: s >= 3600 ? .hourMinuteSecond : .minuteSecond))).fixedSize()
     }
 }
