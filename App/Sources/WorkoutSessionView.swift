@@ -259,8 +259,7 @@ struct WorkoutBar: View {
                     HStack(alignment: .center, spacing: 12) {
                         VStack(alignment: .leading, spacing: 4) {
                             HStack(spacing: 8) {
-                                ExerciseIcon(exercise: next.workoutExercise?.exercise, name: next.workoutExercise?.exerciseName ?? "", size: .headline)
-                                    .foregroundStyle(.white)
+                                ExerciseIcon(exercise: next.workoutExercise?.exercise, name: next.workoutExercise?.exerciseName ?? "", size: .headline, tint: .white)
                                 Text(next.workoutExercise?.exerciseName ?? "").font(.headline).lineLimit(1)
                             }
                             .opacity(resting ? 0.9 : 1)
@@ -322,7 +321,7 @@ struct WorkoutBar: View {
     /// RIR as five even buttons across the bar, the quick notes, then Done once it's picked.
     @ViewBuilder private func rir(_ entry: WorkoutExercise) -> some View {
         HStack(spacing: 8) {
-            ExerciseIcon(exercise: entry.exercise, name: entry.exerciseName, size: .headline).foregroundStyle(.white)
+            ExerciseIcon(exercise: entry.exercise, name: entry.exerciseName, size: .headline, tint: .white)
             Text("RIR · \(entry.exerciseName)").font(.headline).lineLimit(1)
         }
         if entry.logsEachSide {

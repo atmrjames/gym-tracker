@@ -234,12 +234,14 @@ struct ExerciseIcon: View {
     let exercise: Exercise?
     let name: String
     var size: Font = .title3
+    /// Instead of the muscle group's colour, for the floating bar's coloured background.
+    var tint: Color? = nil
 
     var body: some View {
         let c = exercise?.exerciseClass
         Image(systemName: Self.checked(c?.symbol(name: name) ?? "dumbbell.fill"))
             .font(size)
-            .foregroundStyle(exercise?.colour ?? .secondary)
+            .foregroundStyle(tint ?? exercise?.colour ?? .secondary)
             .frame(minWidth: 26)
             .accessibilityLabel(exercise.map { $0.muscleGroup.label } ?? "Exercise")
     }
