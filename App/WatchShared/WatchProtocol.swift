@@ -31,6 +31,9 @@ struct WatchSnapshot: Codable, Equatable, Sendable {
     var paused: Bool? = nil
     /// A test workout: the Watch discards its Health workout instead of saving it (James, 15 Dec).
     var test: Bool? = nil
+    /// The workout clock: started this long ago, less pauses; frozen at `pausedElapsed` while paused.
+    var clockStart: Date? = nil
+    var pausedElapsed: Double? = nil
 
     var next: WatchSet? { sets.first { $0.status == .planned } }
     var done: Int { sets.filter { $0.status == .completed }.count }
