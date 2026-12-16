@@ -103,6 +103,7 @@ struct HomeView: View {
             }
             .navigationDestination(for: Workout.self) { WorkoutPage(workout: $0, startEditing: $0.uid == added) }
             .navigationDestination(for: Activity.self) { HealthActivityView(activity: $0) }
+            .navigationDestination(for: Exercise.self) { ExerciseDetailView(exercise: $0) }
             .navigationDestination(for: RecoverySection.Route.self) { _ in RecoveryView(log: activity) }
             .onChange(of: path.count) { _, count in
                 // A past workout added and left without any exercises isn't kept.

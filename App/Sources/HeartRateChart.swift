@@ -158,6 +158,14 @@ struct HeartRateChart: View {
                                   yStart: .value("Low", lo), yEnd: .value("High", hi))
                         .foregroundStyle(s.colour.opacity(span?.id == s.id ? 0.28 : 0.12))
                 }
+                // Each timed set's countdown as a band along the foot of the chart (James, 15 Dec).
+                ForEach(spans) { s in
+                    ForEach(s.marks.filter { $0.timerStart != nil }) { m in
+                        RectangleMark(xStart: .value("Timer", m.timerStart!), xEnd: .value("Done", m.time),
+                                      yStart: .value("Low", lo), yEnd: .value("Band", lo + 6))
+                            .foregroundStyle(s.colour.opacity(0.7))
+                    }
+                }
                 ForEach(Array(pauses.enumerated()), id: \.offset) { _, p in
                     RectangleMark(xStart: .value("Paused", p.start), xEnd: .value("Resumed", p.end),
                                   yStart: .value("Low", lo), yEnd: .value("High", hi))
