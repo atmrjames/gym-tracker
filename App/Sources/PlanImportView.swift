@@ -20,6 +20,8 @@ final class AppRouter {
     /// One router, so Shortcuts actions and the widget can open things too.
     static let shared = AppRouter()
     var pendingPlan: PendingPlan?
+    /// A plan that can't be saved as it is: the preview shows why.
+    var previewPlan: PendingPlan?
     var notice: String?
     /// A workout for Home to open (a plan started straight from its preview).
     var openWorkout: UUID?
@@ -291,5 +293,195 @@ struct ExercisePicker: View {
         .searchable(text: $search)
         .navigationTitle(title)
         .task { if self.library.exercises.isEmpty { loaded = try? GymStore(context).library() } }
+    }
+}
+
+/// One workout screen (James, 15 Dec): a plan goes straight into a workout and opens on the workout page, with
+/// Start in the floating bar. What used to need the preview (a weight the equipment doesn't have, an exercise
+/// that's new, other warnings) shows as a banner at the top of the workout to fix there. Only a plan that can't
+/// be read at all still opens the preview, to show why.
+@MainActor
+enum PlanLoader {
+    /// Something to fix or know about in a workout that came from a plan, kept until it's dealt with.
+    struct Issue: Codable, Hashable, Identifiable {
+        enum Kind: String, Codable { case load, unknown, note }
+        var kind: Kind
+        var exercise: String = ""
+        var kg: Double? = nil
+        var lower: Double? = nil
+        var higher: Double? = nil
+        var text: String = ""
+        var id: String { "\(kind.rawValue)|\(exercise)|\(kg ?? -1)|\(text)" }
+    }
+
+    /// Returns false when the plan needs the preview (it can't be saved as it is).
+    static func handle(_ pending: PendingPlan, router: AppRouter, _ context: ModelContext) -> Bool {
+        let store = GymStore(context)
+        var library = (try? store.library()) ?? ExerciseLibrary()
+        let parsed = PlanParser.parse(pending.text, library: library)
+        guard let plan = parsed.plan, parsed.canSave else { return false }
+        let record = WorkoutRecord(plan: plan)
+        do {
+            if pending.appendTo == nil, let existing = try store.workout(uid: record.id), existing.statusRaw != WorkoutStatus.planned.rawValue {
+                // Already started or done: open it rather than replace it.
+                if let id = pending.cloudPlanID { CloudSync.shared.mark(planID: id, "imported") }
+                router.openWorkout = existing.uid
+                return true
+            }
+            var issues: [Issue] = PlanReview.loadProblems(plan, library: library).map {
+                Issue(kind: .load, exercise: $0.exercise, kg: $0.kg, lower: $0.lower, higher: $0.higher, text: $0.equipment)
+            }
+            // One fix per exercise and weight, however many sets share it.
+            issues = Array(Set(issues)).sorted { $0.exercise < $1.exercise }
+            for name in PlanReview.unknownExercises(plan, library: library) {
+                library.add(PlanReview.newExercise(name, in: plan))
+                issues.append(Issue(kind: .unknown, exercise: name))
+            }
+            for w in parsed.warnings where !(w.message.contains("isn't available on") || w.message.contains("isn't in your library")) {
+                issues.append(Issue(kind: .note, text: w.description))
+            }
+            try store.upsert(library: library)
+            let target: Workout
+            if let appendTo = pending.appendTo {
+                guard let w = try store.workout(uid: appendTo) else { router.notice = "That workout is no longer here."; return true }
+                try store.append(record, to: w)
+                LiveWorkout.update(w)
+                Exporter.shared.schedule()
+                target = w
+            } else {
+                try store.savePlan(record)
+                if let id = pending.cloudPlanID { CloudSync.shared.mark(planID: id, "imported") }
+                guard let w = try store.workout(uid: record.id) else { return true }
+                target = w
+            }
+            set(issues + self.issues(for: target.uid), for: target.uid)
+            // Start now (Claude's card, a widget, Shortcuts) starts at once when there's nothing to fix.
+            if pending.autoStart, issues.allSatisfy({ $0.kind == .note }), target.statusRaw == WorkoutStatus.planned.rawValue {
+                Session.start(target, context)
+            }
+            if pending.appendTo == nil { router.openWorkout = target.uid }
+        } catch {
+            router.notice = "Couldn't save the plan: \(error.localizedDescription)"
+        }
+        return true
+    }
+
+    // Kept by workout in UserDefaults, so the banner survives the app being closed.
+    private static let key = "plan.issues"
+
+    static func issues(for uid: UUID) -> [Issue] {
+        guard let data = UserDefaults.standard.data(forKey: key),
+              let all = try? JSONDecoder().decode([String: [Issue]].self, from: data) else { return [] }
+        return all[uid.uuidString] ?? []
+    }
+
+    static func set(_ issues: [Issue], for uid: UUID) {
+        var all = (UserDefaults.standard.data(forKey: key).flatMap { try? JSONDecoder().decode([String: [Issue]].self, from: $0) }) ?? [:]
+        var seen = Set<String>()
+        let unique = issues.filter { seen.insert($0.id).inserted }
+        all[uid.uuidString] = unique.isEmpty ? nil : unique
+        UserDefaults.standard.set(try? JSONEncoder().encode(all), forKey: key)
+        PlanIssueStore.shared.version += 1
+    }
+}
+
+/// Tells the banner to redraw when issues change.
+@MainActor @Observable final class PlanIssueStore {
+    static let shared = PlanIssueStore()
+    var version = 0
+}
+
+/// The plan's problems at the top of the workout, each fixed in place (James, 15 Dec: a banner, not a screen).
+struct PlanIssuesBanner: View {
+    let workout: Workout
+    @Environment(\.modelContext) private var context
+    @State private var store = PlanIssueStore.shared
+    @State private var matching: PlanLoader.Issue?
+    @State private var library = ExerciseLibrary()
+
+    var body: some View {
+        let _ = store.version
+        let issues = PlanLoader.issues(for: workout.uid)
+        if !issues.isEmpty {
+            Section {
+                ForEach(issues) { issue in
+                    switch issue.kind {
+                    case .load:
+                        VStack(alignment: .leading, spacing: 6) {
+                            Label("\(issue.exercise): \(Fmt.kg(issue.kg ?? 0)) isn't on \(issue.text)", systemImage: "scalemass")
+                                .font(.callout)
+                            HStack {
+                                if let lower = issue.lower { Button("Use \(Fmt.kg(lower))") { use(lower, issue) } }
+                                if let higher = issue.higher { Button("Use \(Fmt.kg(higher))") { use(higher, issue) } }
+                                Button("Keep") { drop(issue) }.tint(.secondary)
+                            }
+                            .buttonStyle(.bordered).font(.subheadline.weight(.semibold))
+                        }
+                    case .unknown:
+                        VStack(alignment: .leading, spacing: 6) {
+                            Label("\(issue.exercise) is new to the app", systemImage: "questionmark.circle").font(.callout)
+                            HStack {
+                                Button("Match one I have") { matching = issue }
+                                Button("Keep as new") { drop(issue) }.tint(.secondary)
+                            }
+                            .buttonStyle(.bordered).font(.subheadline.weight(.semibold))
+                        }
+                    case .note:
+                        HStack(alignment: .top) {
+                            Label(issue.text, systemImage: "exclamationmark.triangle").font(.footnote).foregroundStyle(.secondary)
+                            Spacer()
+                            Button { drop(issue) } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.tertiary) }
+                        }
+                    }
+                }
+            } header: {
+                Label("Check the plan", systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+            }
+            .buttonStyle(.borderless)
+            .sheet(item: $matching) { issue in
+                NavigationStack {
+                    ExercisePicker(title: issue.exercise, library: library) { match(issue, to: $0) }
+                }
+                .task { library = (try? GymStore(context).library()) ?? ExerciseLibrary() }
+            }
+        }
+    }
+
+    private var entries: [WorkoutExercise] { workout.orderedBlocks.flatMap(\.orderedExercises) }
+
+    private func drop(_ issue: PlanLoader.Issue) {
+        withAnimation { PlanLoader.set(PlanLoader.issues(for: workout.uid).filter { $0 != issue }, for: workout.uid) }
+    }
+
+    /// The chosen weight for every planned set of that exercise at the missing weight.
+    private func use(_ kg: Double, _ issue: PlanLoader.Issue) {
+        for e in entries where e.exerciseName == issue.exercise {
+            for s in e.orderedSets where s.status == .planned && s.targetWeightKg == issue.kg {
+                s.targetWeightKg = kg
+                if s.weightKg == issue.kg { s.weightKg = kg }
+            }
+        }
+        try? context.save()
+        LiveWorkout.update(workout)
+        drop(issue)
+    }
+
+    /// The new name becomes an alias of the chosen exercise, which takes its place; the stand-in made for it goes.
+    private func match(_ issue: PlanLoader.Issue, to name: String) {
+        let store = GymStore(context)
+        if var lib = try? store.library(), var ref = lib.match(name) {
+            ref.aliases.append(issue.exercise)
+            lib.upsert(ref)
+            try? store.upsert(library: lib)
+        }
+        for e in entries where e.exerciseName == issue.exercise { WorkoutEdit.swap(e, to: name, context) }
+        let gone = issue.exercise
+        var d = FetchDescriptor<Exercise>(predicate: #Predicate { $0.name == gone })
+        d.fetchLimit = 1
+        if let stand = try? context.fetch(d).first, (stand.uses ?? []).isEmpty {
+            Background.delete { context.delete(stand); try? context.save() }
+        }
+        LiveWorkout.update(workout)
+        drop(issue)
     }
 }

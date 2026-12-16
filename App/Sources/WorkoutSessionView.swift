@@ -10,6 +10,7 @@ struct WorkoutSessionView: View {
     @Environment(AppRouter.self) private var router
     @State private var confirmEnd = false
     @State private var editing = false
+    @State private var renaming = ""
     @State private var scrollRequest = 0
     @State private var keyboardUp = false
     @State private var countdown = Countdown.shared
@@ -48,10 +49,11 @@ struct WorkoutSessionView: View {
         // Worked out once here, not in every set row (each one walked the whole plan; 14 Dec freeze).
         let rests = workout.restsAfter()
         return ScrollViewReader { proxy in List {
+            PlanIssuesBanner(workout: workout)
             if workout.orderedBlocks.isEmpty {
                 Section {
                     Button("Paste plan", systemImage: "doc.on.clipboard", action: pastePlan)
-                    Button("Add exercises", systemImage: "plus.circle") { editing = true }
+                    Button("Add exercises", systemImage: "plus.circle") { addingExercise = true }
                 } footer: {
                     Text("Copy the plan's CSV from ChatGPT, or build the workout as you go.")
                 }
@@ -99,11 +101,7 @@ struct WorkoutSessionView: View {
         // The rest timer floats above the list, so starting or ending a rest never shifts what you're looking at.
         .safeAreaInset(edge: .bottom) {
             if workout.status == .planned {
-                Button { Session.start(workout, context) } label: {
-                    Label("Start workout", systemImage: "play.fill").font(.headline).frame(maxWidth: .infinity).padding(.vertical, 6)
-                }
-                .buttonStyle(.borderedProminent)
-                .padding(.horizontal).padding(.bottom, 4)
+                if !keyboardUp { PlannedBar(workout: workout) }
             } else if active, workout.pausedAt != nil {
                 PausedBanner(workout: workout)
             } else if active, let set = countdown.running(in: workout) {
@@ -126,10 +124,12 @@ struct WorkoutSessionView: View {
                 Button("Done") { hideKeyboard() }.buttonStyle(.borderedProminent).bold()
             }
             ToolbarItem(placement: .topBarTrailing) {
+                // Everything else is edited in place on this page (James, 15 Dec: one workout screen).
                 Menu {
-                    Button("Edit routine", systemImage: "list.bullet.indent") { editing = true }
+                    Button("Rename workout", systemImage: "pencil") { renaming = workout.name; editing = true }
+                    Button("Add exercise", systemImage: "plus.circle") { addingExercise = true }
                     Button("Paste plan", systemImage: "doc.on.clipboard", action: pastePlan)
-                } label: { Image(systemName: "slider.horizontal.3") }
+                } label: { Image(systemName: "ellipsis.circle") }
                 .accessibilityLabel("Change routine")
             }
             if active, let start = workout.startedAt {
@@ -178,13 +178,10 @@ struct WorkoutSessionView: View {
             }
             .task { library = (try? GymStore(context).library()) ?? ExerciseLibrary() }
         }
-        .sheet(isPresented: $editing) {
-            NavigationStack {
-                WorkoutEditForm(workout: workout)
-                    .navigationTitle("Routine")
-                    .navigationBarTitleDisplayMode(.inline)
-                    .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { editing = false } } }
-            }
+        .alert("Rename workout", isPresented: $editing) {
+            TextField("Name", text: $renaming)
+            Button("Save") { if !renaming.trimmingCharacters(in: .whitespaces).isEmpty { workout.name = renaming; try? context.save(); LiveWorkout.update(workout) } }
+            Button("Cancel", role: .cancel) {}
         }
     }
 
@@ -205,6 +202,38 @@ struct WorkoutSessionView: View {
     private func pastePlan() {
         if let text = UIPasteboard.general.string { router.pendingPlan = PendingPlan(text: text, appendTo: workout.uid) }
         else { router.notice = "The clipboard has no text. Copy the plan's CSV from ChatGPT first." }
+    }
+}
+
+/// A planned workout's floating bar: what it is at a glance and Start (James, 15 Dec: Start in the bar).
+struct PlannedBar: View {
+    let workout: Workout
+    @Environment(\.modelContext) private var context
+
+    var body: some View {
+        let entries = workout.orderedBlocks.flatMap(\.orderedExercises)
+        let working = entries.flatMap(\.orderedSets).filter { $0.kind == .working }.count
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(workout.title).font(.headline).lineLimit(1)
+                Text(["\(entries.count) exercises", "\(working) sets", workout.estimatedMinutes.map { "~\($0) min" }]
+                    .compactMap { $0 }.joined(separator: " · "))
+                    .font(.subheadline).opacity(0.85)
+            }
+            Spacer(minLength: 4)
+            Button { Session.start(workout, context) } label: {
+                Label("Start", systemImage: "play.fill").font(.title3.bold()).padding(.horizontal, 18).padding(.vertical, 14)
+            }
+            .buttonStyle(BarButtonStyle(colour: .green))
+            .disabled(entries.isEmpty)
+        }
+        .foregroundStyle(.white)
+        .padding(.horizontal, 18).padding(.vertical, 16)
+        .background(Color.green.opacity(0.72), in: .rect(cornerRadius: 24))
+        .glassEffect(.regular.tint(Color.green.opacity(0.5)), in: .rect(cornerRadius: 24))
+        .shadow(color: .black.opacity(0.2), radius: 8, y: 2)
+        .padding(.horizontal)
+        .padding(.bottom, 4)
     }
 }
 
@@ -524,6 +553,9 @@ struct ExerciseRows: View {
             && entry.orderedSets.contains(where: { $0.status == .completed }) {
             ExerciseFeedback(entry: entry)
         }
+        if let note = entry.notes {
+            Label(note, systemImage: "note.text").font(.footnote).foregroundStyle(.secondary)
+        }
     }
 }
 
@@ -534,6 +566,8 @@ struct ExerciseHeader: View {
     @State private var showInfo = false
     @State private var swapping = false
     @State private var pickingRest = false
+    @State private var noting = false
+    @State private var noteText = ""
     @State private var library = ExerciseLibrary()
     /// Last time's working sets: looked up once when the row appears, not on every redraw while scrolling.
     @State private var last: (date: Date?, sets: [WorkoutSet]) = (nil, [])
@@ -580,6 +614,8 @@ struct ExerciseHeader: View {
                 Menu {
                     Button("Add ramp set", systemImage: "stairs") { WorkoutEdit.addSet(to: entry, kind: .ramp, context); LiveWorkout.update(workout) }
                     Button("Add set", systemImage: "plus") { WorkoutEdit.addSet(to: entry, kind: .working, context); LiveWorkout.update(workout) }
+                    // A note for this exercise, shown under it and gathered in the summary (James, 15 Dec).
+                    Button(entry.notes == nil ? "Add note" : "Edit note", systemImage: "note.text") { noteText = entry.notes ?? ""; noting = true }
                     if workout.status != .completed && entry.orderedSets.contains(where: { $0.status == .planned }) {
                         // Swap for another exercise (James, 12 Dec), e.g. when the machine is taken.
                         Button("Swap exercise", systemImage: "arrow.triangle.2.circlepath") { swapping = true }
@@ -618,6 +654,16 @@ struct ExerciseHeader: View {
         // Grey, so it never looks like the set that's up next, which is tinted (James, 15 Dec).
         .background(Color(.secondarySystemFill), in: .rect(cornerRadius: 12))
         .task(id: entry.exerciseName) { last = entry.lastTime(excluding: workout) }
+        .alert(entry.exerciseName, isPresented: $noting) {
+            TextField("Note", text: $noteText)
+            Button("Save") {
+                let t = noteText.trimmingCharacters(in: .whitespacesAndNewlines)
+                entry.notes = t.isEmpty ? nil : t
+                try? context.save()
+                Exporter.shared.schedule()
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { Text("A note for this exercise. It's added to the summary.") }
         .sheet(isPresented: $pickingRest) {
             DurationPickerSheet(title: "Rest before next exercise", seconds: entry.orderedSets.first { $0.kind == .working }?.restS ?? 0, maxSeconds: Limits.restS) {
                 Session.setRest($0, entry: entry, ramps: false, context); LiveWorkout.update(workout)
@@ -756,7 +802,8 @@ struct SetRow: View {
                     Spacer()
                     toggle("forward.end.circle.fill", .orange, label: "Skipped, tap to undo") { Session.skip(self.set, false, context) }
                 case .planned:
-                    if active {
+                    // A planned workout is edited right here before it starts (James, 15 Dec).
+                    if active || workout.status == .planned {
                         if timed {
                             // A proper time picker rather than typed seconds (James, 14 Dec).
                             Button { pickingTime = true } label: {
@@ -795,7 +842,7 @@ struct SetRow: View {
                         }
                         Spacer(minLength: 4)
                         // Timer, Skip and Log together at the right edge, evenly spaced (James, 15 Dec).
-                        HStack(spacing: 10) {
+                        if active { HStack(spacing: 10) {
                             if timed, let total = Double(seconds) ?? self.set.targetDurationS, total > 0 {
                                 // Counts down (after 3, 2, 1) and logs itself at zero.
                                 toggle("stopwatch.fill", .orange, label: "Start countdown") {
@@ -806,14 +853,14 @@ struct SetRow: View {
                             }
                             toggle("forward.end.circle", .secondary, label: "Skip") { Session.skip(self.set, true, context) }
                             toggle("checkmark.circle", .accentColor, label: "Log") { log() }
-                        }
+                        } }
                     } else {
                         Text(Self.target(self.set))
                     }
                 }
             }
             // Only what the boxes don't already show: a rep range, the RIR, or a target you've moved away from.
-            if self.set.status == .planned && active, let extra = extraTarget {
+            if self.set.status == .planned && workout.status != .completed, let extra = extraTarget {
                 Text(extra).font(.caption2).foregroundStyle(.secondary).padding(.leading, 22).lineLimit(2)
             }
             // Rest after this set, so the plan's pacing is visible at a glance.
