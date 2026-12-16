@@ -13,6 +13,8 @@ struct WorkoutSessionView: View {
     @State private var scrollRequest = 0
     @State private var keyboardUp = false
     @State private var countdown = Countdown.shared
+    @State private var addingExercise = false
+    @State private var library = ExerciseLibrary()
 
     private var active: Bool { workout.status == .active }
 
@@ -72,6 +74,16 @@ struct WorkoutSessionView: View {
                     }
                 }
             }
+            // A + at the foot of the list adds an exercise at the end (James, 16 Dec).
+            if !workout.orderedBlocks.isEmpty {
+                Section {
+                    Button { addingExercise = true } label: {
+                        Label("Add exercise", systemImage: "plus.circle.fill").font(.headline)
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                    }
+                }
+                .listRowBackground(Color.clear)
+            }
         }
         // Logging from the floating bar (or AirPods, Watch) keeps the list on the set that's up next.
         .onChange(of: next?.uid) { _, uid in
@@ -110,7 +122,8 @@ struct WorkoutSessionView: View {
         .toolbar {
             ToolbarItemGroup(placement: .keyboard) {
                 Spacer()
-                Button("Done") { hideKeyboard() }
+                // In the app's accent colour, so it's easy to find (James, 16 Dec).
+                Button("Done") { hideKeyboard() }.buttonStyle(.borderedProminent).bold()
             }
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
@@ -156,6 +169,15 @@ struct WorkoutSessionView: View {
                 }
             }
         }
+        .sheet(isPresented: $addingExercise) {
+            NavigationStack {
+                ExercisePicker(title: "Add exercise", library: library) {
+                    WorkoutEdit.addExercise($0, to: workout, context)
+                    LiveWorkout.update(workout)
+                }
+            }
+            .task { library = (try? GymStore(context).library()) ?? ExerciseLibrary() }
+        }
         .sheet(isPresented: $editing) {
             NavigationStack {
                 WorkoutEditForm(workout: workout)
@@ -190,6 +212,7 @@ struct WorkoutSessionView: View {
 struct PausedBanner: View {
     let workout: Workout
     @Environment(\.modelContext) private var context
+    @State private var nudge = PauseNudge.shared
 
     var body: some View {
         HStack {
@@ -205,8 +228,36 @@ struct PausedBanner: View {
         .padding(14)
         .background(Color.gray, in: .rect(cornerRadius: 18))
         .shadow(color: .black.opacity(0.25), radius: 8, y: 2)
+        // Shakes and swells when a set is logged while paused, so it's clear why nothing happened (James, 16 Dec).
+        .keyframeAnimator(initialValue: Nudge(), trigger: nudge.count) { content, v in
+            content.offset(x: v.x).scaleEffect(v.scale)
+        } keyframes: { _ in
+            KeyframeTrack(\.x) {
+                CubicKeyframe(-14, duration: 0.07); CubicKeyframe(14, duration: 0.1)
+                CubicKeyframe(-9, duration: 0.09); CubicKeyframe(9, duration: 0.09); CubicKeyframe(0, duration: 0.08)
+            }
+            KeyframeTrack(\.scale) {
+                SpringKeyframe(1.05, duration: 0.18); SpringKeyframe(1, duration: 0.3)
+            }
+        }
         .padding(.horizontal)
         .padding(.bottom, 4)
+    }
+
+    struct Nudge { var x = 0.0; var scale = 1.0 }
+}
+
+/// The floating bars' main button: white with the bar's colour, darkened, for the label, so it reads in
+/// bright light (James, 16 Dec: the label all but vanished on white).
+struct BarButtonStyle: ButtonStyle {
+    let colour: Color
+    @Environment(\.isEnabled) private var enabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .foregroundStyle(colour.mix(with: .black, by: 0.45))
+            .background(Color.white.opacity(configuration.isPressed ? 0.75 : 1), in: .capsule)
+            .opacity(enabled ? 1 : 0.5)
     }
 }
 
@@ -263,18 +314,24 @@ struct WorkoutBar: View {
                                 Text(next.workoutExercise?.exerciseName ?? "").font(.headline).lineLimit(1)
                             }
                             .opacity(resting ? 0.9 : 1)
-                            Text(SetRow.target(next))
-                                .font(resting ? .title2.weight(.bold) : .system(size: 32, weight: .heavy, design: .rounded))
-                                .monospacedDigit().lineLimit(1).minimumScaleFactor(0.6)
+                            // The RIR target smaller than the reps, weight or time (James, 16 Dec).
+                            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                                Text(SetRow.target(next, rir: false))
+                                    .font(resting ? .title2.weight(.bold) : .system(size: 32, weight: .heavy, design: .rounded))
+                                    .lineLimit(1).minimumScaleFactor(0.6)
+                                if let rir = next.targetRIR {
+                                    Text("RIR \(rir)").font(.subheadline.bold()).opacity(0.85).fixedSize()
+                                }
+                            }
+                            .monospacedDigit()
                             Text(next.setLabel).font(.caption.bold()).opacity(0.8)
                         }
                         Spacer(minLength: 4)
                         Button { Session.logNext(workout, context) } label: {
                             Label(next.isTimed ? "Start" : "Log", systemImage: next.isTimed ? "stopwatch.fill" : "checkmark")
-                                .font(.title3.bold()).padding(.horizontal, 8).padding(.vertical, 10)
+                                .font(.title3.bold()).padding(.horizontal, 18).padding(.vertical, 14)
                         }
-                        .buttonStyle(.borderedProminent).tint(.white).foregroundStyle(colour)
-                        .disabled(workout.pausedAt != nil)
+                        .buttonStyle(BarButtonStyle(colour: colour))
                     }
                 } else if let end {
                     HStack {
@@ -282,9 +339,9 @@ struct WorkoutBar: View {
                         Spacer()
                         // The confirmation opens from this button, not the top bar's End (James, 15 Dec).
                         Button { confirmEnd = true } label: {
-                            Label("End workout", systemImage: "flag.checkered").font(.headline).padding(.horizontal, 6).padding(.vertical, 6)
+                            Label("End workout", systemImage: "flag.checkered").font(.headline).padding(.horizontal, 14).padding(.vertical, 10)
                         }
-                        .buttonStyle(.borderedProminent).tint(.white).foregroundStyle(Color.green)
+                        .buttonStyle(BarButtonStyle(colour: .green))
                         .confirmationDialog("End workout?", isPresented: $confirmEnd, titleVisibility: .visible) {
                             Button("End workout", role: .destructive, action: end)
                             Button("Go back and fill in", role: .cancel) {}
@@ -324,17 +381,22 @@ struct WorkoutBar: View {
             ExerciseIcon(exercise: entry.exercise, name: entry.exerciseName, size: .headline, tint: .white)
             Text("RIR · \(entry.exerciseName)").font(.headline).lineLimit(1)
         }
+        // Once picked, the RIR leaves the bar (it shows in the list); picking a quick note closes the bar
+        // (James, 16 Dec). More notes can be added in the list.
         if entry.logsEachSide {
-            rirButtons(entry, right: false, label: "L")
-            rirButtons(entry, right: true, label: "R")
-        } else {
+            if entry.effortRPE == nil { rirButtons(entry, right: false, label: "L") }
+            if entry.effortRPERight == nil { rirButtons(entry, right: true, label: "R") }
+        } else if entry.effortRPE == nil {
             rirButtons(entry, right: false, label: nil)
         }
         ScrollView(.horizontal, showsIndicators: false) {
             HStack {
                 ForEach(Session.feedbackTags, id: \.self) { tag in
                     let on = entry.feedbackTags.contains(tag)
-                    Button { Session.toggle(tag: tag, entry, context) } label: {
+                    Button {
+                        Session.toggle(tag: tag, entry, context)
+                        if Session.awaitingRIR(workout) == nil { heldID = nil }
+                    } label: {
                         Text(tag).font(.subheadline.weight(.semibold)).padding(.horizontal, 12).padding(.vertical, 7)
                             .foregroundStyle(on ? Color.green : .white)
                             .background(on ? Color.white : Color.white.opacity(0.2), in: .capsule)
@@ -344,9 +406,9 @@ struct WorkoutBar: View {
         }
         if Session.awaitingRIR(workout) == nil {
             Button { heldID = nil } label: {
-                Text("Done").font(.headline).frame(maxWidth: .infinity).padding(.vertical, 6)
+                Text("Done").font(.headline).frame(maxWidth: .infinity).padding(.vertical, 10)
             }
-            .buttonStyle(.borderedProminent).tint(.white).foregroundStyle(Color.green)
+            .buttonStyle(BarButtonStyle(colour: .green))
         }
     }
 
@@ -374,17 +436,18 @@ struct CountdownBanner: View {
     @State private var countdown = Countdown.shared
 
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 1)) { timeline in
-            let remaining = max(0, (countdown.ends ?? .now).timeIntervalSince(timeline.date))
-            let leadIn = (countdown.started ?? .distantPast).timeIntervalSince(timeline.date)
+        // Read against the clock now, not the last tick, so tapping the 3, 2, 1 switches at once (James, 16 Dec).
+        TimelineView(.periodic(from: .now, by: 0.25)) { _ in
+            let now = Date.now
+            let remaining = countdown.remaining(at: now) ?? 0
+            let leadIn = (countdown.started ?? .distantPast).timeIntervalSince(now)
             if leadIn > 0 {
-                // 3, 2, 1: tap to start straight away.
+                // 3, 2, 1: tap to start straight away (no label needed, James 16 Dec).
                 HStack {
                     Text(set.workoutExercise?.exerciseName.uppercased() ?? "TIMED SET").font(.caption.bold()).opacity(0.85).lineLimit(1)
                     Spacer()
                     Text("\(Int(leadIn.rounded(.up)))").font(.system(size: 56, weight: .heavy, design: .rounded).monospacedDigit())
                     Spacer()
-                    Text("Tap to start").font(.caption.bold()).opacity(0.85)
                 }
                 .foregroundStyle(.white)
                 .padding(14)
@@ -401,7 +464,7 @@ struct CountdownBanner: View {
                 Spacer()
                 Button { countdown.cancel() } label: { Text("Discard").font(.headline).padding(.horizontal, 4) }
                     .buttonStyle(.bordered).tint(.white)
-                Button { countdown.finish() } label: { Text("Log now").font(.headline).padding(.horizontal, 4) }
+                Button { countdown.finish() } label: { Text("Log").font(.headline).padding(.horizontal, 4) }
                     .buttonStyle(.bordered).tint(.white)
             }
             .foregroundStyle(.white)
@@ -498,27 +561,20 @@ struct ExerciseHeader: View {
                     .accessibilityLabel(entry.logsEachSide ? "Logging each side separately" : "Log each side separately")
                 }
                 if hasInfo {
-                    Button { var t = Transaction(); t.disablesAnimations = true; withTransaction(t) { showInfo = true } } label: {
+                    Button { showInfo = true } label: {
                         Image(systemName: "info.circle").font(.title3).foregroundStyle(precaution != nil ? Color.orange : Color.accentColor)
                     }
                     .accessibilityLabel("Tips and precautions")
-                    .fullScreenCover(isPresented: $showInfo) {
-                        // A card in the middle of the screen, only as big as its text (James, 15 Dec).
-                        ZStack {
-                            Color.black.opacity(0.35).ignoresSafeArea().onTapGesture { showInfo = false }
-                            VStack(alignment: .leading, spacing: 14) {
-                                HStack {
-                                    Text(entry.exerciseName).font(.headline)
-                                    Spacer()
-                                    Button { showInfo = false } label: { Image(systemName: "xmark.circle.fill").font(.title2).foregroundStyle(.secondary) }
-                                }
-                                ScrollView { info(precaution) }.scrollBounceBehavior(.basedOnSize).frame(maxHeight: 420).fixedSize(horizontal: false, vertical: true)
-                            }
-                            .padding(22)
-                            .background(.regularMaterial, in: .rect(cornerRadius: 24))
-                            .padding(24)
+                    // A system popover from the button, only as big as its text: it grows out smoothly where the
+                    // full-screen card stuttered (James, 16 Dec).
+                    .popover(isPresented: $showInfo) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(entry.exerciseName).font(.headline).padding([.horizontal, .top])
+                            ScrollView { info(precaution) }.scrollBounceBehavior(.basedOnSize).frame(maxHeight: 420)
+                                .fixedSize(horizontal: false, vertical: true)
                         }
-                        .presentationBackground(.clear)
+                        .frame(width: 330)
+                        .presentationCompactAdaptation(.popover)
                     }
                 }
                 Menu {
@@ -563,7 +619,7 @@ struct ExerciseHeader: View {
         .background(Color(.secondarySystemFill), in: .rect(cornerRadius: 12))
         .task(id: entry.exerciseName) { last = entry.lastTime(excluding: workout) }
         .sheet(isPresented: $pickingRest) {
-            DurationPickerSheet(title: "Rest before next exercise", seconds: entry.orderedSets.first { $0.kind == .working }?.restS ?? 0) {
+            DurationPickerSheet(title: "Rest before next exercise", seconds: entry.orderedSets.first { $0.kind == .working }?.restS ?? 0, maxSeconds: Limits.restS) {
                 Session.setRest($0, entry: entry, ramps: false, context); LiveWorkout.update(workout)
             }
         }
@@ -589,6 +645,8 @@ struct ExerciseHeader: View {
 struct ExerciseFeedback: View {
     let entry: WorkoutExercise
     @Environment(\.modelContext) private var context
+    /// Once picked, only the chosen notes show; tap one to see the rest again (James, 16 Dec).
+    @State private var tagsOpen = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -601,12 +659,23 @@ struct ExerciseFeedback: View {
                     RIRPicker(label: "RIR", entry: entry, right: false)
                 }
             }
+            let chosen = Session.feedbackTags.filter { entry.feedbackTags.contains($0) }
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack {
-                    ForEach(Session.feedbackTags, id: \.self) { tag in
-                        let on = entry.feedbackTags.contains(tag)
-                        Button(tag) { Session.toggle(tag: tag, entry, context) }
+                    if chosen.isEmpty || tagsOpen {
+                        ForEach(Session.feedbackTags, id: \.self) { tag in
+                            let on = entry.feedbackTags.contains(tag)
+                            Button(tag) {
+                                Session.toggle(tag: tag, entry, context)
+                                withAnimation(.snappy) { tagsOpen = false }
+                            }
                             .buttonStyle(.bordered).tint(on ? Color.accentColor : Color.gray).font(.caption)
+                        }
+                    } else {
+                        ForEach(chosen, id: \.self) { tag in
+                            Button(tag) { withAnimation(.snappy) { tagsOpen = true } }
+                                .buttonStyle(.bordered).tint(Color.accentColor).font(.caption)
+                        }
                     }
                 }
             }
@@ -621,15 +690,25 @@ struct RIRPicker: View {
     let right: Bool
     var tint: Color = .accentColor
     @Environment(\.modelContext) private var context
+    /// Once picked, only the chosen RIR shows; tap it to choose again (James, 16 Dec).
+    @State private var open = false
 
     var body: some View {
-        let stored = right ? entry.effortRPERight : entry.effortRPE
+        let stored = (right ? entry.effortRPERight : entry.effortRPE).map { Int(10 - $0) }
         HStack {
             Text(label).font(.caption).frame(minWidth: 30, alignment: .leading)
-            ForEach(0...4, id: \.self) { rir in
-                let chosen = stored.map { Int(10 - $0) } == rir
-                Button("\(rir)\(rir == 4 ? "+" : "")") { Session.setEffort(rir: chosen ? nil : rir, right: right, entry, context) }
+            if let stored, !open {
+                Button(stored == 4 ? "4+" : "\(stored)") { withAnimation(.snappy) { open = true } }
+                    .buttonStyle(.bordered).tint(tint)
+            } else {
+                ForEach(0...4, id: \.self) { rir in
+                    let chosen = stored == rir
+                    Button("\(rir)\(rir == 4 ? "+" : "")") {
+                        Session.setEffort(rir: chosen ? nil : rir, right: right, entry, context)
+                        withAnimation(.snappy) { open = false }
+                    }
                     .buttonStyle(.bordered).tint(chosen ? tint : Color.gray)
+                }
             }
         }
     }
@@ -682,9 +761,10 @@ struct SetRow: View {
                             // A proper time picker rather than typed seconds (James, 14 Dec).
                             Button { pickingTime = true } label: {
                                 // Counts down here too while it runs (James, 15 Dec).
-                                TimelineView(.periodic(from: .now, by: 1)) { t in
-                                    let live = countdown.setID == self.set.uid ? countdown.ends.map { max(0, $0.timeIntervalSince(t.date)) } : nil
-                                    Text(Fmt.duration(live ?? Double(seconds) ?? 0)).font(.title2.monospacedDigit().weight(.bold))
+                                // Starts at the set's own length once the 3, 2, 1 is over, not 3 s above it (James, 16 Dec).
+                                TimelineView(.periodic(from: .now, by: countdown.setID == self.set.uid ? 0.25 : 3600)) { _ in
+                                    let live = countdown.setID == self.set.uid ? countdown.remaining() : nil
+                                    Text(Fmt.duration((live ?? Double(seconds) ?? 0).rounded(.up))).font(.title2.monospacedDigit().weight(.bold))
                                         .foregroundStyle(live == nil ? Color.primary : Color.orange)
                                         .frame(minWidth: 80, minHeight: 40)
                                         .background(Color(.tertiarySystemFill), in: .rect(cornerRadius: 8))
@@ -692,7 +772,7 @@ struct SetRow: View {
                             }
                             .foregroundStyle(.primary)
                             .popover(isPresented: $pickingTime) {
-                                DurationPickerSheet(title: "Time", seconds: Int(Double(seconds) ?? 0)) { seconds = String($0) }
+                                DurationPickerSheet(title: "Time", seconds: Int(Double(seconds) ?? 0), maxSeconds: Limits.durationS) { seconds = String($0) }
                             }
                             // A loaded hold (isometric leg extension) shows its weight, as the Watch does.
                             if showsWeight { NumberEntry(unit: "kg", text: $weight, decimals: true) }
@@ -749,7 +829,7 @@ struct SetRow: View {
                 }
                 // A small picker beside what it changes, not a sheet from the bottom (James, 15 Dec).
                 .popover(isPresented: $pickingRest) {
-                    DurationPickerSheet(title: self.set.kind == .working ? "Rest after working sets" : "Rest after ramp sets", seconds: rest) { sec in
+                    DurationPickerSheet(title: self.set.kind == .working ? "Rest after working sets" : "Rest after ramp sets", seconds: rest, maxSeconds: Limits.restS) { sec in
                         if let entry = self.set.workoutExercise {
                             Session.setRest(sec, entry: entry, ramps: self.set.kind != .working, context)
                             LiveWorkout.update(workout)
@@ -783,9 +863,12 @@ struct SetRow: View {
     }
 
     private func toggle(_ symbol: String, _ colour: Color, label: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) { Image(systemName: symbol).font(.system(size: 30)).foregroundStyle(colour) }
+        Button {
+            // Edits are allowed while paused, logging isn't: say so rather than ignore the tap (James, 16 Dec).
+            if workout.pausedAt != nil { PauseNudge.shared.nudge() } else { action() }
+        } label: { Image(systemName: symbol).font(.system(size: 30)).foregroundStyle(colour) }
             .frame(minWidth: 44, minHeight: 44)
-            .disabled(!active || workout.pausedAt != nil)   // edits allowed while paused, logging isn't
+            .disabled(!active)
             .accessibilityLabel(label)
     }
 
@@ -831,24 +914,34 @@ struct SetRow: View {
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
-    static func target(_ s: WorkoutSet) -> String {
+    static func target(_ s: WorkoutSet, rir: Bool = true) -> String {
         var parts: [String] = []
         if let lo = s.targetRepsMin { parts.append(lo == (s.targetRepsMax ?? lo) ? "\(lo) reps" : "\(lo)-\(s.targetRepsMax!) reps") }
         if let kg = s.targetWeightKg { parts.append(Fmt.kg(kg)) }
         if let d = s.targetDurationS { parts.append(Fmt.duration(d)) }
-        if let rir = s.targetRIR { parts.append("RIR \(rir)") }
+        if rir, let r = s.targetRIR { parts.append("RIR \(r)") }
         return parts.isEmpty ? s.summary : parts.joined(separator: " · ")
     }
 }
 
 /// A small number box. Tapping it starts a fresh number (the old one shows faintly until you type), so there's
-/// nothing to delete first; leaving it empty keeps the old value. Number pad for whole numbers.
+/// nothing to delete first; leaving it empty keeps the old value. Number pad for whole numbers. Tapping away
+/// puts the keyboard away and keeps the number (KeyboardDismisser). Capped at a sensible most (James, 16 Dec).
 struct NumberEntry: View {
     let unit: String
     @Binding var text: String
     let decimals: Bool
     @FocusState private var focused: Bool
     @State private var before = ""
+
+    private var most: Double {
+        switch unit {
+        case "reps": Double(Limits.reps)
+        case "kg": Limits.weightKg
+        case "s": Double(Limits.durationS)
+        default: 9999
+        }
+    }
 
     var body: some View {
         HStack(spacing: 2) {
@@ -863,6 +956,12 @@ struct NumberEntry: View {
                     if isFocused { before = text; text = "" }
                     else if text.isEmpty { text = before }
                 }
+                .onChange(of: text) { _, new in
+                    if let n = Double(new.replacingOccurrences(of: ",", with: ".")), n > most {
+                        text = most == most.rounded() ? String(Int(most)) : String(most)
+                        UINotificationFeedbackGenerator().notificationOccurred(.warning)
+                    }
+                }
             // Never squeezed out: a timed, weighted row lost its "kg" (James, 15 Dec).
             Text(unit).font(.caption2).foregroundStyle(.secondary).fixedSize().layoutPriority(1)
         }
@@ -873,89 +972,106 @@ struct NumberEntry: View {
     UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
 }
 
-/// Minutes and seconds on wheels, for rests and timed sets (James, 14 Dec).
+/// Minutes and seconds on wheels (m : ss), for rests and timed sets.
+struct DurationWheels: View {
+    @Binding var seconds: Int
+    var step = 5
+    var maxSeconds = Limits.durationS
+
+    var body: some View {
+        HStack(spacing: 0) {
+            Picker("Minutes", selection: Binding(get: { seconds / 60 }, set: { seconds = min(maxSeconds, $0 * 60 + seconds % 60) })) {
+                ForEach(0...(maxSeconds / 60), id: \.self) { Text("\($0)").tag($0) }
+            }
+            .pickerStyle(.wheel)
+            Text(":").font(.title2.bold())
+            Picker("Seconds", selection: Binding(get: { seconds % 60 / step * step }, set: { seconds = min(maxSeconds, seconds / 60 * 60 + $0) })) {
+                ForEach(Array(stride(from: 0, to: 60, by: step)), id: \.self) { Text(String(format: "%02d", $0)).tag($0) }
+            }
+            .pickerStyle(.wheel)
+        }
+        .font(.title2.monospacedDigit())
+        .frame(height: 120)
+    }
+}
+
+/// Minutes and seconds on wheels, for rests and timed sets (James, 14 Dec). No Done or Cancel: whatever the
+/// wheels show is kept when the popover closes, by tapping away (James, 16 Dec).
 struct DurationPickerSheet: View {
     let title: String
     let done: (Int) -> Void
-    @State private var minutes: Int
-    @State private var secs: Int
-    @Environment(\.dismiss) private var dismiss
+    let maxSeconds: Int
+    private let initial: Int
+    @State private var seconds: Int
 
-    init(title: String, seconds: Int, done: @escaping (Int) -> Void) {
+    init(title: String, seconds: Int, maxSeconds: Int = Limits.durationS, done: @escaping (Int) -> Void) {
         self.title = title
         self.done = done
-        _minutes = State(initialValue: seconds / 60)
-        _secs = State(initialValue: seconds % 60 / 5 * 5)
+        self.maxSeconds = maxSeconds
+        let snapped = min(maxSeconds, seconds / 5 * 5)
+        initial = snapped
+        _seconds = State(initialValue: snapped)
     }
 
     var body: some View {
         VStack(spacing: 4) {
-            HStack {
-                Button("Cancel") { dismiss() }
-                Spacer()
-                Text(title).font(.subheadline.bold()).lineLimit(1).minimumScaleFactor(0.8)
-                Spacer()
-                Button("Done") { done(minutes * 60 + secs); dismiss() }.bold()
-            }
-            // m : ss, no unit labels: it's clear what it is and less cramped (James, 15 Dec).
-            HStack(spacing: 0) {
-                Picker("Minutes", selection: $minutes) { ForEach(0..<31, id: \.self) { Text("\($0)").tag($0) } }
-                    .pickerStyle(.wheel)
-                Text(":").font(.title2.bold())
-                Picker("Seconds", selection: $secs) { ForEach(Array(stride(from: 0, to: 60, by: 5)), id: \.self) { Text(String(format: "%02d", $0)).tag($0) } }
-                    .pickerStyle(.wheel)
-            }
-            .font(.title2.monospacedDigit())
-            .frame(height: 120)
+            Text(title).font(.subheadline.bold()).lineLimit(1).minimumScaleFactor(0.8)
+            DurationWheels(seconds: $seconds, maxSeconds: maxSeconds)
         }
         .padding(20)
         .frame(width: 250)
         .presentationCompactAdaptation(.popover)
-        .presentationDetents([.height(240)])   // when shown as a sheet (from a menu)
+        .presentationDetents([.height(220)])   // when shown as a sheet (from a menu)
+        .onDisappear { if seconds != initial { done(seconds) } }
     }
 }
 
 /// Corrects a logged set's reps, weight or time, nothing else: when it was logged, the rest and what's next stay.
+/// Kept when the popover closes by tapping away; a timed set gets the time wheels (James, 16 Dec).
 struct LoggedSetEditor: View {
     let set: WorkoutSet
     let workout: Workout
     @Environment(\.modelContext) private var context
-    @Environment(\.dismiss) private var dismiss
     @State private var reps = ""
     @State private var weight = ""
-    @State private var seconds = ""
+    @State private var seconds = 0
 
     var body: some View {
         VStack(spacing: 12) {
             Text(set.workoutExercise?.exerciseName ?? "Set").font(.headline)
+            if set.isTimed {
+                DurationWheels(seconds: $seconds, step: 1)
+            }
             HStack(spacing: 8) {
-                if set.isTimed {
-                    NumberEntry(unit: "s", text: $seconds, decimals: false)
-                } else {
+                if !set.isTimed {
                     NumberEntry(unit: "reps", text: $reps, decimals: false)
                 }
                 if set.weightKg != nil || set.targetWeightKg != nil || !set.isTimed { NumberEntry(unit: "kg", text: $weight, decimals: true) }
-            }
-            HStack {
-                Button("Cancel") { dismiss() }
-                Spacer()
-                Button("Save") { save(); dismiss() }.bold()
             }
         }
         .padding(16)
         .frame(width: 280)
         .presentationCompactAdaptation(.popover)
+        .toolbar {
+            ToolbarItemGroup(placement: .keyboard) {
+                Spacer()
+                Button("Done") { hideKeyboard() }.buttonStyle(.borderedProminent).bold()
+            }
+        }
         .onAppear {
             reps = set.reps.map(String.init) ?? ""
             weight = set.weightKg.map { $0 == $0.rounded() ? String(Int($0)) : String($0) } ?? ""
-            seconds = set.durationS.map { String(Int($0)) } ?? ""
+            seconds = Int(set.durationS ?? 0)
         }
+        .onDisappear(perform: save)
     }
 
     private func save() {
-        if let r = Int(reps) { set.reps = r }
-        if let kg = Double(weight.replacingOccurrences(of: ",", with: ".")) { set.weightKg = kg }
-        if let s = Double(seconds) { set.durationS = s }
+        var changed = false
+        if let r = Int(reps), r != set.reps { set.reps = r; changed = true }
+        if let kg = Double(weight.replacingOccurrences(of: ",", with: ".")), kg != set.weightKg { set.weightKg = kg; changed = true }
+        if set.isTimed, seconds > 0, Double(seconds) != set.durationS { set.durationS = Double(seconds); changed = true }
+        guard changed else { return }
         try? context.save()
         LiveWorkout.update(workout)
     }

@@ -222,16 +222,25 @@ enum WorkoutEdit {
     }
 
     /// The exercise just before this one's block, when this is the first in its block: "Superset with previous".
+    /// Never a warm-up, either way round (James, 16 Dec).
     static func previousEntry(_ entry: WorkoutExercise) -> WorkoutExercise? {
-        guard let block = entry.block, entry === block.orderedExercises.first, let blocks = block.workout?.orderedBlocks,
-              let i = blocks.firstIndex(where: { $0 === block }), i > 0 else { return nil }
-        return blocks[i - 1].orderedExercises.last
+        guard !isWarmUp(entry), let block = entry.block, entry === block.orderedExercises.first, let blocks = block.workout?.orderedBlocks,
+              let i = blocks.firstIndex(where: { $0 === block }), i > 0,
+              let previous = blocks[i - 1].orderedExercises.last, !isWarmUp(previous) else { return nil }
+        return previous
     }
 
     static func canSupersetWithNext(_ entry: WorkoutExercise) -> Bool {
-        guard let block = entry.block, let blocks = block.workout?.orderedBlocks,
+        guard !isWarmUp(entry), let block = entry.block, let blocks = block.workout?.orderedBlocks,
               let i = blocks.firstIndex(where: { $0 === block }) else { return false }
         return entry === block.orderedExercises.last && blocks.indices.contains(i + 1)
+            && !blocks[i + 1].orderedExercises.contains(where: isWarmUp)
+    }
+
+    /// Only warm-up or mobility sets: these stay on their own and are never supersetted (James, 16 Dec).
+    static func isWarmUp(_ entry: WorkoutExercise) -> Bool {
+        let sets = entry.orderedSets
+        return !sets.isEmpty && sets.allSatisfy { $0.kind == .warmup || $0.kind == .mobility }
     }
 
     /// Kind, rounds and round numbers after a change: a block of one exercise is single (round 1); in a superset
@@ -397,8 +406,24 @@ struct NumberField: View {
         .onChange(of: text) { _, new in
             guard new != shown else { return }   // only the rounded display: leave the stored value as it is
             let cleaned = new.replacingOccurrences(of: ",", with: ".").trimmingCharacters(in: .whitespaces)
-            if let v = Double(cleaned) { value = v }
+            if let v = Double(cleaned) {
+                if v > most {   // sensible ceilings (James, 16 Dec)
+                    text = Self.format(digits)(most)
+                    UINotificationFeedbackGenerator().notificationOccurred(.warning)
+                    return
+                }
+                value = v
+            }
         }
+    }
+
+    private var most: Double {
+        let l = label.lowercased()
+        if l.contains("reps") { return Double(Limits.reps) }
+        if l.contains("kg") { return Limits.weightKg }
+        if l.contains("time") { return Double(Limits.durationS) }
+        if l == "rir" { return 10 }
+        return .greatestFiniteMagnitude
     }
 
     static func format(_ digits: Int) -> (Double) -> String {
