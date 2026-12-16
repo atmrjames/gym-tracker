@@ -52,9 +52,7 @@ struct HealthDetails {
         guard let route = try? await HKSampleQueryDescriptor(predicates: [.workoutRoute(HKQuery.predicateForObjects(from: w))],
                                                              sortDescriptors: [], limit: 1).result(for: store).first else { return nil }
         do {
-            for try await batch in HKWorkoutRouteQueryDescriptor(route).results(for: store) {
-                if let first = batch.locations.first { return first }
-            }
+            for try await location in HKWorkoutRouteQueryDescriptor(route).results(for: store) { return location }
         } catch {}
         return nil
     }
@@ -67,7 +65,7 @@ struct HealthDetails {
         func stroke(_ laps: [HKWorkoutEvent]) -> String? {
             let styles = laps.compactMap { ($0.metadata?[HKMetadataKeySwimmingStrokeStyle] as? NSNumber).flatMap { HKSwimmingStrokeStyle(rawValue: $0.intValue) } }
             let counts = Dictionary(styles.map { ($0, 1) }, uniquingKeysWith: +)
-            return counts.max { $0.value < $1.value }.map { name($0.key) }
+            return counts.max { $0.value < $1.value }.flatMap { name($0.key) }
         }
         let sets = segments.map { seg -> SwimSet in
             let inside = laps.filter { seg.dateInterval.contains($0.dateInterval.start) }
