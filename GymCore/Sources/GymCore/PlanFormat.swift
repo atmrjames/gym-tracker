@@ -15,6 +15,7 @@ public enum PlanFormat {
         r.append("Block numbers the blocks 1, 2, 3… in order. BlockType: \(blockTypes).")
         r.append("Single blocks hold one exercise, and every row has RoundNo 1 and Order 1.")
         r.append("Superset and circuit blocks: RoundNo counts the rounds (1, 2, 3…); Order is the exercise's place within the round (1, 2…). Every round lists every exercise, in the same Order.")
+        r.append("Warm-up and mobility exercises always go in their own single blocks, never in a superset or circuit.")
         r.append("SetType: \(setTypes). SetNo counts separately for each exercise and SetType within a block: ramps 1, 2 then working 1, 2, 3.")
         r.append("Ramp sets for a superset exercise go in their own single block just before the superset. The app moves them into the superset and lines them up so every exercise's ramps finish in the same round, then its working sets likewise (the exercise with most sets starts, the others join).")
         r.append("WeightMode: \(weightModes) (perSide = the weight of one dumbbell or kettlebell, one in each hand). SideMode: \(sideModes) (eachSide = all reps on one side, then the other; TargetReps is per side). They're independent: Standing Leg Curl is stack + eachSide.")

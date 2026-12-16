@@ -950,6 +950,8 @@ struct SetRow: View {
         .padding(6)
         .background(isNext && active ? Color.accentColor.opacity(0.12) : .clear, in: .rect(cornerRadius: 8))
         .onAppear(perform: prefill)
+        // A weight chosen in the "Check the plan" banner shows here too, or Log would record the old one.
+        .onChange(of: self.set.targetWeightKg) { if self.set.status == .planned { prefill() } }
         .onChange(of: [reps, weight, seconds, repsRight, weightRight]) { _, _ in keep() }
         // Another set's change reached this one (change one, change all): show it, unless it's being typed in.
         .onChange(of: [self.set.reps.map(Double.init), self.set.weightKg, self.set.durationS]) { _, _ in

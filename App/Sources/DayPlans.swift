@@ -109,11 +109,30 @@ enum PlanReminder {
     static var enabled: Bool { UserDefaults.standard.object(forKey: enabledKey) as? Bool ?? true }
     static var minutes: Int { UserDefaults.standard.object(forKey: timeKey) as? Int ?? defaultMinutes }
 
+    /// Notification calls wait on a system service, which can take long enough to freeze the app as it opens, so
+    /// they're made here, off the main thread, one reschedule after another.
+    private static let queue = DispatchQueue(label: "plan-reminder", qos: .utility)
+    private struct Reminder: Sendable { var id: String; var body: String; var when: DateComponents }
+
     static func reschedule() {
-        let center = UNUserNotificationCenter.current()
+        let reminders = enabled ? upcoming() : []
         let ids = (0..<8).map { prefix + String($0) }
-        center.removePendingNotificationRequests(withIdentifiers: ids)
-        guard enabled else { return }
+        queue.async {
+            let center = UNUserNotificationCenter.current()
+            center.removePendingNotificationRequests(withIdentifiers: ids)
+            for r in reminders {
+                let content = UNMutableNotificationContent()
+                content.title = "Plan your next few days"
+                content.body = r.body
+                content.sound = .default
+                center.add(UNNotificationRequest(identifier: r.id, content: content,
+                                                 trigger: UNCalendarNotificationTrigger(dateMatching: r.when, repeats: false)))
+            }
+        }
+    }
+
+    private static func upcoming() -> [Reminder] {
+        var out: [Reminder] = []
         let cal = Calendar.current
         let today = cal.startOfDay(for: .now)
         let plans = PlanStore.shared.plans
@@ -126,13 +145,10 @@ enum PlanReminder {
             let before = cal.date(byAdding: .day, value: -1, to: day)!
             let beforeEmpty = plans[DayPlan.key(before)] == nil && (before >= today || marks[before] == nil)
             guard nothingAhead || beforeEmpty else { continue }
-            let content = UNMutableNotificationContent()
-            content.title = "Plan your next few days"
-            content.body = nothingAhead ? "Nothing's planned for the next four days." : "Yesterday has nothing logged or planned. Set it, then plan ahead."
-            content.sound = .default
+            let body = nothingAhead ? "Nothing's planned for the next four days." : "Yesterday has nothing logged or planned. Set it, then plan ahead."
             let when = cal.dateComponents([.year, .month, .day, .hour, .minute], from: fire)
-            center.add(UNNotificationRequest(identifier: prefix + String(i), content: content,
-                                             trigger: UNCalendarNotificationTrigger(dateMatching: when, repeats: false)))
+            out.append(Reminder(id: prefix + String(i), body: body, when: when))
         }
+        return out
     }
 }
