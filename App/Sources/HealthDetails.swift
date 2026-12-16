@@ -33,8 +33,9 @@ struct HealthDetails {
     /// Read access for these comes on top of what the app already asked for; iOS asks once, only for the new ones.
     @MainActor static func load(_ id: UUID) async -> HealthDetails {
         var out = HealthDetails()
+        // Routes must be asked for with workouts, their parent type, or HealthKit throws (17 Dec crash).
         let read: Set<HKObjectType> = [
-            HKSeriesType.workoutRoute(), HKQuantityType(.waterTemperature),
+            HKObjectType.workoutType(), HKSeriesType.workoutRoute(), HKQuantityType(.waterTemperature),
             HKQuantityType(.distanceSwimming), HKQuantityType(.swimmingStrokeCount),
         ]
         try? await store.requestAuthorization(toShare: Set<HKSampleType>(), read: read)
