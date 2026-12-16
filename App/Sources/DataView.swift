@@ -1,5 +1,6 @@
 import SwiftUI
 import SwiftData
+import PhotosUI
 import UniformTypeIdentifiers
 import GymCore
 import GymStore
@@ -181,10 +182,17 @@ struct EquipmentBadge: View {
     let item: GymEquipment
     var size: CGFloat = 36
     var body: some View {
-        Image(systemName: ExerciseIcon.checked(item.symbol))
-            .font(.system(size: size * 0.48, weight: .semibold)).foregroundStyle(item.colour)
-            .frame(width: size, height: size)
-            .background(item.colour.opacity(0.18), in: .rect(cornerRadius: size * 0.28))
+        // His own photo of it when there is one (James, 16 Dec), else its symbol.
+        if let data = item.photo, let image = UIImage(data: data) {
+            Image(uiImage: image).resizable().scaledToFill()
+                .frame(width: size, height: size)
+                .clipShape(.rect(cornerRadius: size * 0.28))
+        } else {
+            Image(systemName: ExerciseIcon.checked(item.symbol))
+                .font(.system(size: size * 0.48, weight: .semibold)).foregroundStyle(item.colour)
+                .frame(width: size, height: size)
+                .background(item.colour.opacity(0.18), in: .rect(cornerRadius: size * 0.28))
+        }
     }
 }
 
@@ -192,6 +200,8 @@ struct EquipmentBadge: View {
 struct EquipmentDetailView: View {
     let item: GymEquipment
     @State private var activity = ActivityLog.shared
+    @Environment(\.modelContext) private var context
+    @State private var picked: PhotosPickerItem?
 
     var body: some View {
         let exercises = (item.exercises ?? []).sorted { $0.name < $1.name }
@@ -210,6 +220,29 @@ struct EquipmentDetailView: View {
                     }
                 }
                 .padding(.vertical, 4)
+            }
+            // A photo of it at his gym, to recognise the machine (James, 16 Dec).
+            Section {
+                if let data = item.photo, let image = UIImage(data: data) {
+                    Image(uiImage: image).resizable().scaledToFit().clipShape(.rect(cornerRadius: 12))
+                        .frame(maxWidth: .infinity)
+                }
+                PhotosPicker(selection: $picked, matching: .images) {
+                    Label(item.photo == nil ? "Add photo" : "Change photo", systemImage: "photo.badge.plus")
+                }
+                if item.photo != nil {
+                    Button("Remove photo", systemImage: "trash", role: .destructive) { item.photo = nil; try? context.save() }
+                }
+            } header: { Text("Photo") }
+            .onChange(of: picked) { _, new in
+                guard let new else { return }
+                Task {
+                    if let data = try? await new.loadTransferable(type: Data.self), let jpeg = Self.shrink(data) {
+                        item.photo = jpeg
+                        try? context.save()
+                    }
+                    picked = nil
+                }
             }
             if !item.availableKg.isEmpty {
                 Section("Weights") {
@@ -245,6 +278,17 @@ struct EquipmentDetailView: View {
         }
         .navigationTitle(item.name)
         .navigationBarTitleDisplayMode(.inline)
+    }
+
+    /// At most 1200 px on the long side, JPEG: a phone photo is 5 MB or more otherwise.
+    static func shrink(_ data: Data) -> Data? {
+        guard let image = UIImage(data: data) else { return nil }
+        let scale = min(1, 1200 / max(image.size.width, image.size.height))
+        let size = CGSize(width: image.size.width * scale, height: image.size.height * scale)
+        let format = UIGraphicsImageRendererFormat.default()
+        format.scale = 1
+        return UIGraphicsImageRenderer(size: size, format: format).image { _ in image.draw(in: CGRect(origin: .zero, size: size)) }
+            .jpegData(compressionQuality: 0.8)
     }
 }
 
