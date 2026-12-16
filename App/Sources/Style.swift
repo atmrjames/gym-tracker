@@ -135,7 +135,7 @@ struct ActivityStyle: Hashable {
     static let filters: [(label: String, kind: Activity.Kind)] =
         [("Gym", .gym), ("Runs", .run), ("Walks", .walk), ("Swims", .swim), ("Football", .football), ("Golf", .golf), ("Other", .other)]
 
-    private init(_ symbol: String, _ colour: Color, _ tag: String) { self.symbol = symbol; self.colour = colour; self.tag = tag }
+    init(_ symbol: String, _ colour: Color, _ tag: String) { self.symbol = symbol; self.colour = colour; self.tag = tag }
 }
 
 /// The type's symbol in a tinted rounded square, as Fitness shows workouts.
