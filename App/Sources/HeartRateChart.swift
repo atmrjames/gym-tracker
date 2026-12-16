@@ -80,19 +80,31 @@ struct HeartRateChart: View {
         }
     }
 
-    /// Contiguous runs in one zone, each sharing its first point with the run before so the line has no gaps.
+    /// Contiguous runs in one zone. Where the line crosses a zone's edge a point is added exactly on it and shared
+    /// by both runs, so the colour always changes at the same bpm, going up or down (James, 16 Dec: it changed
+    /// lower on the way up than on the way down).
     private struct Segment: Identifiable { var id: Int; var zone: Int; var points: [HeartRate.Reading] }
 
     private func segments(_ points: [HeartRate.Reading]) -> [Segment] {
         var out: [Segment] = []
         for p in points {
             let z = zones.zone(for: p.bpm)
-            if let last = out.last, last.zone == z {
-                out[out.count - 1].points.append(p)
-            } else {
-                let joint = out.last?.points.last
-                out.append(Segment(id: out.count, zone: z, points: (joint.map { [$0] } ?? []) + [p]))
+            guard let last = out.last, let prev = last.points.last else {
+                out.append(Segment(id: 0, zone: z, points: [p])); continue
             }
+            if last.zone == z { out[out.count - 1].points.append(p); continue }
+            var zone = last.zone
+            while zone != z {
+                let up = z > zone
+                // The edge between zone n and n + 1 is halfway between n's top and the next whole bpm.
+                let edge = Double(zones.tops[(up ? zone : zone - 1) - 1]) + 0.5
+                let f = p.bpm == prev.bpm ? 0 : min(1, max(0, (edge - prev.bpm) / (p.bpm - prev.bpm)))
+                let cross = HeartRate.Reading(date: prev.date.addingTimeInterval(f * p.date.timeIntervalSince(prev.date)), bpm: edge)
+                out[out.count - 1].points.append(cross)
+                zone += up ? 1 : -1
+                out.append(Segment(id: out.count, zone: zone, points: [cross]))
+            }
+            out[out.count - 1].points.append(p)
         }
         return out
     }
@@ -123,9 +135,10 @@ struct HeartRateChart: View {
                         let paused = pauses.contains { $0.contains(current.date) }
                         // Paused first, with its icon (James, 15 Dec).
                         ((paused ? Text("\(Image(systemName: "pause.fill")) Paused · ") : Text(""))
-                         + Text((mark.map { m in (span.map { $0.marks.contains { $0.label.contains(" · ") } } ?? false) ? m.label : (span?.name ?? "") + " · " + m.label }
-                              ?? span?.name ?? "Between exercises")
-                             + " · " + current.date.formatted(date: .omitted, time: .shortened)))
+                         // A run, walk or swim has no exercises, so just the time (James, 16 Dec).
+                         + Text(((mark.map { m in (span.map { $0.marks.contains { $0.label.contains(" · ") } } ?? false) ? m.label : (span?.name ?? "") + " · " + m.label }
+                              ?? span?.name ?? (workout == nil ? nil : "Between exercises")).map { $0 + " · " } ?? "")
+                             + current.date.formatted(date: .omitted, time: .shortened)))
                             .font(.caption).foregroundStyle(.secondary).lineLimit(3)
                             .fixedSize(horizontal: false, vertical: true)   // wraps, not "…" (James, 15 Dec)
                     }
@@ -155,7 +168,7 @@ struct HeartRateChart: View {
                         LineMark(x: .value("Time", p.date), y: .value("bpm", p.bpm), series: .value("Segment", seg.id))
                             .foregroundStyle(HeartZones.colour(seg.zone))
                             .lineStyle(StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round))
-                            .interpolationMethod(.catmullRom)
+                            .interpolationMethod(.monotone)   // never overshoots a zone edge
                     }
                 }
                 // Each set where it was logged, along the foot of the chart: ramps hollow, working sets filled.

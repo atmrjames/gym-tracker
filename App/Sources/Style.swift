@@ -236,14 +236,21 @@ struct ExerciseIcon: View {
     var size: Font = .title3
     /// Instead of the muscle group's colour, for the floating bar's coloured background.
     var tint: Color? = nil
+    /// A fixed box the symbol is fitted into, so wide symbols line up with narrow ones in a column (James, 16 Dec).
+    var box: CGFloat? = nil
 
     var body: some View {
         let c = exercise?.exerciseClass
-        Image(systemName: Self.checked(c?.symbol(name: name) ?? "dumbbell.fill"))
-            .font(size)
-            .foregroundStyle(tint ?? exercise?.colour ?? .secondary)
-            .frame(minWidth: 26)
-            .accessibilityLabel(exercise.map { $0.muscleGroup.label } ?? "Exercise")
+        let image = Image(systemName: Self.checked(c?.symbol(name: name) ?? "dumbbell.fill"))
+        Group {
+            if let box {
+                image.resizable().scaledToFit().frame(width: box, height: box * 0.8)
+            } else {
+                image.font(size).frame(minWidth: 26)
+            }
+        }
+        .foregroundStyle(tint ?? exercise?.colour ?? .secondary)
+        .accessibilityLabel(exercise.map { $0.muscleGroup.label } ?? "Exercise")
     }
 
     /// A symbol this iOS doesn't have would draw nothing: fall back to the dumbbell.

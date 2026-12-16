@@ -55,9 +55,55 @@ public enum Recovery {
     struct Hit { var date: Date; var load: [Muscle: Double]; var exercises: [Muscle: [String: Double]] }
 
     public static func compute(_ workouts: [WorkoutRecord], library: ExerciseLibrary, now: Date = .now) -> [MuscleRecovery] {
+        let hits = hits(workouts, library: library, from: now.addingTimeInterval(-window), to: now)
+        return Muscle.allCases.map { m in
+            var load = 0.0
+            for h in hits { if let l = h.load[m] { load += l * exp(-now.timeIntervalSince(h.date) / 3600 / tau(m)) } }
+            let last = hits.first { $0.load[m] != nil }
+            let freshness = max(0, min(1, 1 - load / capacity(m)))
+            let readyLoad = (1 - readyLevel) * capacity(m)
+            let readyAt = load > readyLoad ? now.addingTimeInterval(tau(m) * log(load / readyLoad) * 3600) : nil
+            return MuscleRecovery(muscle: m, freshness: freshness, load: load, lastTrained: last?.date,
+                                  lastSets: last?.load[m] ?? 0,
+                                  lastExercises: (last?.exercises[m] ?? [:]).sorted { $0.value > $1.value }.map(\.key),
+                                  readyAt: readyAt)
+        }
+    }
+
+    /// One muscle's freshness over a period, sampled every `step`, with the workouts that loaded it
+    /// (James, 16 Dec: a fatigue chart over time per muscle). Pass workouts from a week before `from` on, so the
+    /// first days carry what came before.
+    public static func history(_ workouts: [WorkoutRecord], library: ExerciseLibrary, muscle m: Muscle,
+                               from: Date, to: Date, step: TimeInterval = 3 * 3600) -> FatigueHistory {
+        let hits = hits(workouts, library: library, from: from.addingTimeInterval(-window), to: to)
+            .filter { $0.load[m] != nil }.sorted { $0.date < $1.date }
+        var points: [FatigueHistory.Point] = []
+        var t = from
+        func freshness(at t: Date) -> Double {
+            var load = 0.0
+            for h in hits where h.date <= t { load += h.load[m]! * exp(-t.timeIntervalSince(h.date) / 3600 / tau(m)) }
+            return max(0, min(1, 1 - load / capacity(m)))
+        }
+        while t <= to {
+            points.append(.init(date: t, freshness: freshness(at: t)))
+            t.addTimeInterval(step)
+        }
+        // The low point straight after each workout, so the chart's dips are sharp rather than smeared.
+        for h in hits where h.date >= from && h.date <= to {
+            points.append(.init(date: h.date.addingTimeInterval(-1), freshness: freshness(at: h.date.addingTimeInterval(-1))))
+            points.append(.init(date: h.date, freshness: freshness(at: h.date)))
+        }
+        if points.last.map({ $0.date < to }) ?? true { points.append(.init(date: to, freshness: freshness(at: to))) }
+        points.sort { $0.date < $1.date }
+        let marks = hits.filter { $0.date >= from && $0.date <= to }.map { FatigueHistory.Workout(date: $0.date, sets: $0.load[m]!) }
+        return FatigueHistory(points: points, workouts: marks)
+    }
+
+    /// Each completed workout's load per muscle between two dates, newest first.
+    static func hits(_ workouts: [WorkoutRecord], library: ExerciseLibrary, from: Date, to now: Date) -> [Hit] {
         var hits: [Hit] = []
         for w in workouts where w.status == .completed {
-            guard let start = w.startedAt, start <= now, now.timeIntervalSince(start) < window else { continue }
+            guard let start = w.startedAt, start <= now, start > from else { continue }
             var hit = Hit(date: start, load: [:], exercises: [:])
             for e in w.blocks.flatMap(\.exercises) {
                 guard let ref = library.match(e.exercise) else { continue }
@@ -85,18 +131,7 @@ public enum Recovery {
             if !hit.load.isEmpty { hits.append(hit) }
         }
         hits.sort { $0.date > $1.date }
-        return Muscle.allCases.map { m in
-            var load = 0.0
-            for h in hits { if let l = h.load[m] { load += l * exp(-now.timeIntervalSince(h.date) / 3600 / tau(m)) } }
-            let last = hits.first { $0.load[m] != nil }
-            let freshness = max(0, min(1, 1 - load / capacity(m)))
-            let readyLoad = (1 - readyLevel) * capacity(m)
-            let readyAt = load > readyLoad ? now.addingTimeInterval(tau(m) * log(load / readyLoad) * 3600) : nil
-            return MuscleRecovery(muscle: m, freshness: freshness, load: load, lastTrained: last?.date,
-                                  lastSets: last?.load[m] ?? 0,
-                                  lastExercises: (last?.exercises[m] ?? [:]).sorted { $0.value > $1.value }.map(\.key),
-                                  readyAt: readyAt)
-        }
+        return hits
     }
 
     /// Freshness of a group: its least recovered muscle, so "Shoulders 50%" means at least one head is that tired.
@@ -120,4 +155,12 @@ public enum Recovery {
         out.append("- Ready (90%+): " + (ready.isEmpty ? "none" : ready.joined(separator: ", ")) + ".")
         return out
     }
+}
+
+/// A muscle's freshness over time, and the workouts that loaded it.
+public struct FatigueHistory: Sendable, Equatable {
+    public struct Point: Sendable, Equatable { public var date: Date; public var freshness: Double }
+    public struct Workout: Sendable, Equatable { public var date: Date; public var sets: Double }
+    public var points: [Point]
+    public var workouts: [Workout]
 }

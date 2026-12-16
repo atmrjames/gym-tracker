@@ -215,6 +215,15 @@ final class CloudSync {
         return plans.first { $0.workoutDate == String(today) } ?? plans.first { $0.workoutDate == nil }
     }
 
+    /// The next plan to show on Home (James, 16 Dec): today's, else the soonest dated one from today on, else an
+    /// undated one. Past-dated plans are left for Start's own offer logic.
+    func nextPlan() -> SyncPlanOffer? {
+        let today = String(SyncDate.string(.now)!.prefix(10))
+        if let p = plans.first(where: { $0.workoutDate == today }) { return p }
+        if let p = plans.filter({ ($0.workoutDate ?? "") > today }).min(by: { $0.workoutDate! < $1.workoutDate! }) { return p }
+        return plans.first { $0.workoutDate == nil }
+    }
+
     /// The plan was imported (or dismissed) here: the Worker stops offering it.
     func mark(planID: String, _ status: String) {
         plans.removeAll { $0.planId == planID }

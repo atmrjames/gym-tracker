@@ -162,8 +162,11 @@ struct ExerciseDetailView: View {
                         .font(.system(size: 40)).foregroundStyle(colour)
                         .frame(width: 64, height: 64)
                         .background(colour.opacity(0.15), in: .rect(cornerRadius: 16))
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(exercise.muscleGroup.label).font(.title3.bold()).foregroundStyle(colour)
+                    // The exercise first and biggest; its muscle group a small coloured tag above it, as on a
+                    // Health workout's page (James, 16 Dec).
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(exercise.muscleGroup.label.uppercased()).font(.caption.weight(.heavy)).foregroundStyle(colour)
+                        Text(exercise.name).font(.title2.bold()).lineLimit(2).minimumScaleFactor(0.8)
                         Text(c.label + " · " + Fmt.muscles(exercise.primaryMuscles)).font(.subheadline).foregroundStyle(.secondary)
                         if !progress.sessions.isEmpty {
                             Text("Done \(progress.sessions.count) time\(progress.sessions.count == 1 ? "" : "s")").font(.subheadline).foregroundStyle(.secondary)
@@ -234,18 +237,53 @@ struct ExerciseDetailView: View {
             if points.isEmpty {
                 Text("Nothing in this period.").font(.caption).foregroundStyle(.secondary).frame(height: 160)
             } else {
-                Chart(points, id: \.date) { p in
-                    LineMark(x: .value("Date", p.date), y: .value(chosen.rawValue, p.value))
-                    PointMark(x: .value("Date", p.date), y: .value(chosen.rawValue, p.value)).symbolSize(20)
+                let trend = Self.trend(points.map { ($0.date, $0.value) })
+                Chart {
+                    ForEach(points, id: \.date) { p in
+                        LineMark(x: .value("Date", p.date), y: .value(chosen.rawValue, p.value), series: .value("Series", "Sessions"))
+                        PointMark(x: .value("Date", p.date), y: .value(chosen.rawValue, p.value)).symbolSize(20)
+                    }
+                    // A straight best-fit line over the period (James, 16 Dec).
+                    if let trend {
+                        ForEach([trend.from, trend.to], id: \.date) { t in
+                            LineMark(x: .value("Date", t.date), y: .value(chosen.rawValue, t.value), series: .value("Series", "Trend"))
+                                .foregroundStyle(.orange)
+                                .lineStyle(StrokeStyle(lineWidth: 2, dash: [5, 4]))
+                        }
+                    }
                 }
                 .chartYScale(domain: .automatic(includesZero: false))
                 .frame(height: 160)
             }
             Picker("Period", selection: $range) { ForEach(Range.allCases, id: \.self) { Text($0.rawValue) } }
                 .pickerStyle(.segmented)
-            Text(unit(chosen)).font(.caption2).foregroundStyle(.secondary)
+            HStack {
+                Text(unit(chosen))
+                Spacer()
+                if let trend = Self.trend(points.map { ($0.date, $0.value) }) {
+                    let perMonth = trend.slopePerDay * 30.4
+                    Label(String(format: "Trend %@%.1f a month", perMonth >= 0 ? "+" : "−", abs(perMonth)), systemImage: "line.diagonal")
+                        .foregroundStyle(.orange)
+                }
+            }
+            .font(.caption2).foregroundStyle(.secondary)
         }
         .padding(.vertical, 4)
+    }
+
+    /// Least-squares line through the points: its ends at the first and last date. Needs three sessions.
+    static func trend(_ points: [(date: Date, value: Double)]) -> (from: (date: Date, value: Double), to: (date: Date, value: Double), slopePerDay: Double)? {
+        guard points.count >= 3, let first = points.first?.date, let last = points.last?.date, last > first else { return nil }
+        let xs = points.map { $0.date.timeIntervalSince(first) / 86_400 }
+        let ys = points.map(\.value)
+        let n = Double(points.count)
+        let mx = xs.reduce(0, +) / n, my = ys.reduce(0, +) / n
+        let sxx = zip(xs, xs).map { ($0 - mx) * ($1 - mx) }.reduce(0, +)
+        guard sxx > 0 else { return nil }
+        let slope = zip(xs, ys).map { ($0 - mx) * ($1 - my) }.reduce(0, +) / sxx
+        let at = { (x: Double) in my + slope * (x - mx) }
+        let span = last.timeIntervalSince(first) / 86_400
+        return (from: (date: first, value: at(0)), to: (date: last, value: at(span)), slopePerDay: slope)
     }
 
     @ViewBuilder private func records(_ progress: ExerciseProgress) -> some View {
