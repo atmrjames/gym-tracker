@@ -287,7 +287,8 @@ struct ExercisePicker: View {
 
     var body: some View {
         let library = loaded ?? self.library
-        List(library.exercises.filter { search.isEmpty || $0.name.localizedCaseInsensitiveContains(search) }, id: \.name) { e in
+        // Alternative names count (James, 15 Dec): "chest press" finds Machine Bench Press.
+        List(library.exercises.filter { search.isEmpty || ExerciseSearch.matches(search, name: $0.name, aliases: $0.aliases) }, id: \.name) { e in
             Button(e.name) { choose(e.name); dismiss() }
         }
         .searchable(text: $search)
