@@ -6,6 +6,7 @@ import GymStore
 import UniformTypeIdentifiers
 
 struct HomeView: View {
+    @State private var countdown = Countdown.shared
     @Environment(AppRouter.self) private var router
     @Environment(\.modelContext) private var context
     @State private var pickingFile = false
@@ -51,7 +52,12 @@ struct HomeView: View {
             // Start floats at the bottom of Home, over the list (James, 12 Dec).
             .safeAreaBar(edge: .bottom) {
                 // Away from the workout screen, the same floating bar as in it (James, 14 Dec); tap it to go back.
-                if let live = inProgress.first, live.status == .active {
+                // Paused and a running countdown show here too, as on the workout page: it kept offering Start.
+                if let live = inProgress.first, live.status == .active, live.pausedAt != nil {
+                    PausedBanner(workout: live)
+                } else if let live = inProgress.first, live.status == .active, let set = countdown.running(in: live) {
+                    CountdownBanner(set: set, workout: live)
+                } else if let live = inProgress.first, live.status == .active {
                     WorkoutBar(workout: live, open: startTapped)
                 } else {
                     StartBar(live: inProgress.first, start: startTapped)
