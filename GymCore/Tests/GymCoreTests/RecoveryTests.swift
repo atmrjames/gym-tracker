@@ -29,6 +29,19 @@ import Testing
         Dictionary(uniqueKeysWithValues: Recovery.compute(w, library: library, now: now).map { ($0.muscle, $0) })
     }
 
+    @Test func historyDipsAtEachWorkoutAndRecovers() {
+        let w = [workout(hoursAgo: 24 * 9, [("Chest Press", 6, 8)]), workout(hoursAgo: 48, [("Chest Press", 6, 8)])]
+        let h = Recovery.history(w, library: library, muscle: .chest, from: now.addingTimeInterval(-7 * 86_400), to: now)
+        // The workout 9 days back is before the chart but still weighs on its first hours.
+        #expect(h.workouts.count == 1 && h.workouts[0].sets == 6)
+        #expect(h.points.first!.freshness > 0.8 && h.points.first!.freshness < 0.95)
+        let dip = h.points.first { $0.date == now.addingTimeInterval(-48 * 3600) }!
+        #expect(abs(dip.freshness - 0.4) < 0.01)
+        #expect(h.points.last!.date == now)
+        #expect(abs(h.points.last!.freshness - recovery(w)[.chest]!.freshness) < 0.001)
+        #expect(zip(h.points, h.points.dropFirst()).allSatisfy { $0.date <= $1.date })
+    }
+
     @Test func hardSetsFadeOverTwoDays() {
         let fresh = recovery([workout(hoursAgo: 0, [("Chest Press", 6, 8)])])
         #expect(fresh[.chest]!.percent == 40)                 // ramps don't count

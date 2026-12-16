@@ -1,5 +1,7 @@
 import SwiftUI
+import Charts
 import GymCore
+import GymStore
 
 // Muscle recovery map (James, 12 Dec): how fresh each muscle is from the last week's sets (GymCore Recovery).
 
@@ -197,7 +199,10 @@ struct RecoverySection: View {
 /// The full map: tap a muscle for when it's ready and what tired it.
 struct RecoveryView: View {
     let log: ActivityLog
+    @Environment(\.modelContext) private var context
     @State private var selected: Muscle?
+    /// The selected muscle's last four weeks (James, 16 Dec).
+    @State private var history: FatigueHistory?
     /// List every muscle most fatigued first, instead of by body area (James, 14 Dec).
     @AppStorage("recovery.byFatigue") private var byFatigue = false
 
@@ -222,6 +227,7 @@ struct RecoveryView: View {
                 .sensoryFeedback(.selection, trigger: selected)
                 if let m = selected.flatMap({ byMuscle[$0] }) {
                     MuscleRecoveryRow(recovery: m, detailed: true)
+                    if let history { FatigueChart(history: history) }
                 } else {
                     legend
                 }
@@ -248,6 +254,16 @@ struct RecoveryView: View {
             Section {
                 Text("Worked out from the last 7 days of working sets. Primary muscles count a full set, secondary half; easy sets (more than 3 reps in reserve) and cardio machines count less. Large muscles take about 2 days to recover, small ones about a day and a half.")
                     .font(.footnote).foregroundStyle(.secondary)
+            }
+        }
+        .task(id: selected) {
+            history = nil
+            guard let m = selected else { return }
+            let to = Date.now, from = to.addingTimeInterval(-28 * 86_400)
+            history = try? await Background.run(context.container) { ctx in
+                let store = GymStore(ctx)
+                return Recovery.history(try store.completedRecords(since: from.addingTimeInterval(-Recovery.window)),
+                                        library: try store.library(), muscle: m, from: from, to: to)
             }
         }
         .navigationTitle("Recovery")
@@ -307,5 +323,40 @@ struct MuscleRecoveryRow: View {
             }
         }
         .padding(.vertical, 2)
+    }
+}
+
+/// A muscle's recovery over the last four weeks: the line dips at each workout that worked it (marked along the
+/// top) and climbs back towards 100% (James, 16 Dec).
+struct FatigueChart: View {
+    let history: FatigueHistory
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Last 4 weeks").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            Chart {
+                RuleMark(y: .value("Ready", Recovery.readyLevel * 100))
+                    .foregroundStyle(.green.opacity(0.5)).lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 3]))
+                ForEach(history.workouts, id: \.date) { w in
+                    RuleMark(x: .value("Workout", w.date)).foregroundStyle(.secondary.opacity(0.25))
+                    PointMark(x: .value("Workout", w.date), y: .value("Recovery", 104))
+                        .symbol(.circle).symbolSize(20 + 6 * min(w.sets, 10))
+                        .foregroundStyle(ActivityStyle.gym.colour)
+                }
+                ForEach(history.points, id: \.date) { p in
+                    AreaMark(x: .value("Time", p.date), y: .value("Recovery", p.freshness * 100))
+                        .foregroundStyle(LinearGradient(colors: [.orange.opacity(0.25), .green.opacity(0.05)], startPoint: .bottom, endPoint: .top))
+                    LineMark(x: .value("Time", p.date), y: .value("Recovery", p.freshness * 100))
+                        .foregroundStyle(.orange)
+                        .lineStyle(StrokeStyle(lineWidth: 2))
+                }
+            }
+            .chartYScale(domain: 0...108)
+            .chartYAxis { AxisMarks(values: [0, 50, 100]) { v in AxisGridLine(); AxisValueLabel { Text("\(v.as(Int.self) ?? 0)%") } } }
+            .chartXAxis { AxisMarks(values: .stride(by: .day, count: 7)) { _ in AxisGridLine(); AxisValueLabel(format: .dateTime.day().month()) } }
+            .frame(height: 150)
+            Text("Dots mark workouts that worked it; bigger means more sets.").font(.caption2).foregroundStyle(.secondary)
+        }
+        .padding(.vertical, 4)
     }
 }

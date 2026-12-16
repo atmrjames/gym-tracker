@@ -368,15 +368,20 @@ struct HealthActivityView: View {
                     }
                 }
                 if let c = activity.calories { stat("Active calories", "flame.fill", "\(Int(c.rounded())) kcal") }
-                if let e = activity.effort {
-                    let n = Int(e.rounded())
-                    stat("Effort", "gauge.with.dots.needle.67percent", "\(n) · \(EffortScale.label(n))" + (activity.effortEstimated ? " (estimated)" : ""))
-                }
                 if let t = activity.temperatureC {
                     stat("Weather", "thermometer.medium", WorkoutSummary.weatherText(temperatureC: t, humidity: activity.humidity, condition: activity.weatherCondition))
                 }
             }
             Section("Heart rate") { HeartRateChart(start: activity.date, end: activity.end) }
+            // The same effort row as a gym workout's, in the same place (James, 16 Dec).
+            if let e = activity.effort {
+                let n = Int(e.rounded())
+                Section {
+                    EffortRow(score: n).listRowBackground(EffortScale.colour(n).opacity(0.15))
+                } header: { Text("Effort") } footer: {
+                    if activity.effortEstimated { Text("Estimated by Apple Watch.") }
+                }
+            }
         }
         .navigationTitle(activity.date.formatted(.dateTime.day().month().year()))
         .navigationBarTitleDisplayMode(.inline)
@@ -482,12 +487,28 @@ struct MonthCalendar: View {
         ForEach(lights, id: \.self) { legend(Circle().stroke($0.colour, lineWidth: 1.5), $0.tag) }
     }
 
+    @ViewBuilder
     private func dayCell(_ day: Date) -> some View {
-        let mark = marks[day]
         let isSelected = selected.map { cal.isDate($0, inSameDayAs: day) } ?? false
-        return Button {
-            selected = isSelected ? nil : day
-        } label: {
+        if isSelected && day >= cal.startOfDay(for: .now) {
+            // Today or later, already selected: a second tap opens what to plan for it (James, 16 Dec).
+            Menu {
+                DayPlanMenuItems(day: day)
+            } label: { dayLabel(day, isSelected: true) }
+            .buttonStyle(.plain)
+        } else {
+            Button {
+                selected = isSelected ? nil : day
+            } label: { dayLabel(day, isSelected: isSelected) }
+            .buttonStyle(.plain)
+            // Today and later days can be picked to plan them.
+            .disabled(marks[day] == nil && day < cal.startOfDay(for: .now))
+        }
+    }
+
+    private func dayLabel(_ day: Date, isSelected: Bool) -> some View {
+        let mark = marks[day]
+        return Group {
             Text("\(cal.component(.day, from: day))")
                 .font(cal.isDateInToday(day) ? .callout.monospacedDigit().weight(.heavy) : .callout.monospacedDigit())
                 .frame(maxWidth: .infinity, minHeight: 32)
@@ -527,9 +548,6 @@ struct MonthCalendar: View {
                     }
                 }
         }
-        .buttonStyle(.plain)
-        // Today and later days can be picked to plan them.
-        .disabled(mark == nil && day < cal.startOfDay(for: .now))
     }
 
     private func legend(_ dot: some View, _ text: String) -> some View {
@@ -657,9 +675,12 @@ struct WorkoutDetailView: View {
                 // A superset's time sits in its heading (James, 15 Dec); a single exercise's on its own line.
                 let firstID = grouped ? nil : block.orderedExercises.first?.persistentModelID
                 ForEach(block.orderedExercises) { entry in
+                    // Two columns (James, 16 Dec): icon and set letters centred in a narrow gutter; the name, sets,
+                    // RIR and notes all start on one line beside it.
                     VStack(alignment: .leading, spacing: 4) {
-                        HStack(spacing: 6) {
-                            ExerciseIcon(exercise: entry.exercise, name: entry.exerciseName, size: .body)
+                        HStack(spacing: Self.gap) {
+                            ExerciseIcon(exercise: entry.exercise, name: entry.exerciseName, box: Self.gutter)
+                                .frame(width: Self.gutter)
                             Text(entry.exerciseName).font(.headline)
                             if entry.persistentModelID == firstID, let t = times[block.persistentModelID] {
                                 Spacer()
@@ -667,8 +688,8 @@ struct WorkoutDetailView: View {
                             }
                         }
                         ForEach((ramps.extra[entry.persistentModelID] ?? []) + entry.orderedSets) { set in
-                            HStack {
-                                Text(set.marker).font(.caption.bold()).frame(width: 16)
+                            HStack(spacing: Self.gap) {
+                                Text(set.marker).font(.caption.bold()).frame(width: Self.gutter)
                                 Text(set.summary.isEmpty ? "–" : set.summary)
                                 if Self.isRecord(set, entry.exerciseName, records) {
                                     Image(systemName: "trophy.fill").font(.caption).foregroundStyle(.orange)
@@ -691,10 +712,11 @@ struct WorkoutDetailView: View {
                             let tags = entry.feedbackTags
                             if !rir.isEmpty || !tags.isEmpty {
                                 Text((rir + tags).joined(separator: " · ")).font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                                    .padding(.leading, Self.gutter + Self.gap)
                             }
                         }
                         if !finished, let e = lines[entry.persistentModelID], let vs = WorkoutSummary.versusLast(e) {
-                            Text(vs).font(.caption).foregroundStyle(.secondary)
+                            Text(vs).font(.caption).foregroundStyle(.secondary).padding(.leading, Self.gutter + Self.gap)
                         }
                     }
                 }
@@ -709,6 +731,10 @@ struct WorkoutDetailView: View {
             }
         }
     }
+
+    /// The summary's left column (icon, set letters) and the gap to the text column.
+    static let gutter: CGFloat = 24
+    static let gap: CGFloat = 10
 
     /// The set that set a record this workout: the heaviest load, or the most reps at a load.
     static func isRecord(_ set: WorkoutSet, _ name: String, _ records: [WorkoutSummary.Record]) -> Bool {
