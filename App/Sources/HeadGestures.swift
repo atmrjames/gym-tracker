@@ -146,7 +146,10 @@ final class HeadGestures: NSObject {
     private func say(_ text: String) {
         // Vibration only, if the voice is off in Settings (James, 15 Dec).
         if UserDefaults.standard.bool(forKey: "voice.off") {
-            UINotificationFeedbackGenerator().notificationOccurred(text.lowercased().contains("undo") ? .warning : .success)
+            let ok = !text.lowercased().contains("undo")
+            UINotificationFeedbackGenerator().notificationOccurred(ok ? .success : .warning)
+            // The phone may be locked in a pocket: the Watch taps too (James, 15 Dec).
+            WatchLink.shared.buzz(success: ok)
             return
         }
         let session = AVAudioSession.sharedInstance()

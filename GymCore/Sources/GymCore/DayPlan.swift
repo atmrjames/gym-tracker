@@ -6,6 +6,14 @@ public enum DayPlan: String, Codable, Sendable, CaseIterable {
     case gym, run, swim, walk, football, golf, other, rest
     /// Runs by intensity (James, 14 Dec): zone 2, zone 3, or all out. Plain `run` stays for older plans.
     case runZ2 = "run-z2", runZ3 = "run-z3", runAllOut = "run-all-out"
+    /// Days off for a reason (James, 15 Dec), in their own submenu: count as rest.
+    case breakDay = "break", injured, sick, holiday, busy
+
+    /// The reasons submenu.
+    public static let reasons: [DayPlan] = [.breakDay, .injured, .sick, .holiday, .busy]
+
+    /// Rest, or a day off for a reason.
+    public var isRestLike: Bool { self == .rest || Self.reasons.contains(self) }
 
     /// What the calendar offers.
     public static let offered: [DayPlan] = [.gym, .runZ2, .runZ3, .runAllOut, .swim, .walk, .football, .golf, .other, .rest]
@@ -32,11 +40,16 @@ public enum DayPlan: String, Codable, Sendable, CaseIterable {
         case .runZ2: "Run Z2"
         case .runZ3: "Run Z3"
         case .runAllOut: "Run All"
+        case .breakDay: "Break"
+        case .injured: "Injured"
+        case .sick: "Sick"
+        case .holiday: "Holiday"
+        case .busy: "Busy"
         }
     }
 
     /// Whether the day would count as active for the 3-on/1-off cycle (a walk might not; golf never does).
-    public var active: Bool { self != .rest && self != .golf && self != .walk }
+    public var active: Bool { !isRestLike && self != .golf && self != .walk }
 
     public static func key(_ date: Date, calendar: Calendar = .current) -> String {
         let c = calendar.dateComponents([.year, .month, .day], from: date)
