@@ -119,6 +119,15 @@ func fixture(_ name: String) throws -> String {
         #expect(r.issues.isEmpty)
     }
 
+    @Test func warmUpInASupersetIsFlaggedButStillSaves() {
+        let r = PlanParser.parse(plan([
+            "1,superset,1,1,Hammer Curls,,,warmup,1,12,,,,0,,,",
+            "1,superset,1,2,Dead Bug,,,working,1,10,,,,90,,,",
+        ]))
+        #expect(r.canSave)
+        #expect(r.warnings.filter { $0.message.contains("warm-up in superset block 1") }.count == 1)
+    }
+
     @Test func supersetRoundOrderMustMatchRowOrder() {
         let r = PlanParser.parse(plan([
             "1,superset,1,1,Hammer Curls,,,working,1,12,,,,0,,,",
