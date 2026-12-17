@@ -85,6 +85,11 @@ enum WorkoutEdit {
         context.insert(entry)
         entry.block = block
         entry.cue = stretch.cue + (stretch.eachSide ? " Each side." : "")
+        // Linked to the library, so it has its icon and history.
+        let name = stretch.name
+        var d = FetchDescriptor<Exercise>(predicate: #Predicate { $0.name == name })
+        d.fetchLimit = 1
+        entry.exercise = try? context.fetch(d).first
         let s = WorkoutSet(uid: UUID(), order: 0)
         context.insert(s)
         s.workoutExercise = entry
