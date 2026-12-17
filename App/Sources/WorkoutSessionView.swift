@@ -282,7 +282,7 @@ struct PlannedBar: View {
     @Environment(\.modelContext) private var context
 
     var body: some View {
-        let entries = workout.orderedBlocks.flatMap(\.orderedExercises)
+        let entries = workout.workingEntries   // as Home's card counts them: warm-ups left out
         let working = entries.flatMap(\.orderedSets).filter { $0.kind == .working }.count
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {

@@ -21,6 +21,18 @@ struct ExerciseInfoSheet: View {
         let e = entry.exercise
         NavigationStack {
             List {
+                // The exercise's icon and name at the top, as on its own page (James, 18 Dec).
+                Section {
+                    HStack(spacing: 14) {
+                        ExerciseIcon(exercise: e, name: entry.exerciseName, box: 46)
+                            .frame(width: 64, height: 64)
+                            .background((e?.colour ?? .secondary).opacity(0.15), in: .rect(cornerRadius: 14))
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(entry.exerciseName).font(.title3.bold())
+                            if let e { Text(e.muscleGroup.label).font(.subheadline).foregroundStyle(.secondary) }
+                        }
+                    }
+                }
                 if part == .all {
                     if let p = e?.precautions {
                         Section("Take care") { Label(p, systemImage: "exclamationmark.triangle").foregroundStyle(.orange) }

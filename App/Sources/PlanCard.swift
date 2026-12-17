@@ -102,17 +102,25 @@ struct NextPlanSection: View {
     }
 }
 
-/// What a planned workout amounts to: how long, how much, and which muscles. Working sets only: warm-ups and
-/// ramps aren't what it's about.
+/// What a planned workout amounts to: how long, and each exercise's working sets in order (James, 18 Dec: the
+/// exercises, not the muscles). Warm-ups fold into one line and don't count as exercises, here and in the bar.
 struct PlanGlance {
+    struct Item: Identifiable {
+        var id: Int
+        var name: String
+        var exercise: Exercise?
+        /// "3 × 12 × 65 kg", "2 × 0:30 × 45 kg".
+        var detail: String
+        /// Items sharing a superset block share this.
+        var superset: Int?
+    }
+
     var name = "Next workout"
     var minutes: Int?
-    var exercises = 0
+    var items: [Item] = []
+    var warmUps = 0
     var sets = 0
-    /// Working sets per muscle group, most first.
-    var groups: [(group: MuscleGroup, sets: Int)] = []
-    /// The muscles worked, for the body map, each in its exercise's group colour.
-    var muscles: [Muscle: MuscleGroup] = [:]
+    var exercises: Int { items.count }
 
     init(_ offer: SyncPlanOffer, library: [Exercise]) {
         if let n = offer.name { name = n }
@@ -122,29 +130,59 @@ struct PlanGlance {
         for e in library { byName[ExerciseLibrary.key(e.name)] = e }
         name = plan.workoutName
         minutes = plan.estMinutes
-        count(plan.rows.filter { $0.setType == .working }.map { ($0.exercise, byName[ExerciseLibrary.key($0.exercise)]) })
+        // Each exercise once per block, in the order it first appears.
+        var seen: [(block: Int, key: String)] = [], warm = Set<String>()
+        for r in plan.rows {
+            let key = ExerciseLibrary.key(r.exercise)
+            if r.setType == .warmup || r.setType == .mobility { warm.insert(key); continue }
+            guard r.setType == .working, !seen.contains(where: { $0 == (r.block, key) }) else { continue }
+            seen.append((r.block, key))
+        }
+        warmUps = warm.count
+        for (i, s) in seen.enumerated() {
+            let rows = plan.rows.filter { $0.block == s.block && ExerciseLibrary.key($0.exercise) == s.key && $0.setType == .working }
+            let first = rows[0]
+            sets += rows.count
+            items.append(Item(id: i, name: first.exercise, exercise: byName[s.key],
+                              detail: Self.detail(rows.map { ($0.targetReps?.max ?? $0.targetReps?.min, $0.targetWeightKg, $0.targetDurationS) }),
+                              superset: first.blockType == .single ? nil : first.block))
+        }
     }
 
     @MainActor init(_ workout: Workout) {
         name = workout.title
         minutes = Estimates.shared.minutesLeft(workout) ?? workout.estimatedMinutes   // the plan's own goes stale once edited
-        count(workout.orderedBlocks.flatMap(\.orderedExercises).flatMap { e in
-            e.orderedSets.filter { $0.kind == .working }.map { _ in (e.exerciseName, e.exercise) }
-        })
+        warmUps = workout.orderedBlocks.flatMap(\.orderedExercises).filter(WorkoutEdit.isWarmUp).count
+        for (bi, block) in workout.orderedBlocks.enumerated() {
+            for e in workout.workingEntries.filter({ $0.block === block }) {
+                let working = e.orderedSets.filter { $0.kind == .working }
+                sets += working.count
+                items.append(Item(id: items.count, name: e.exerciseName, exercise: e.exercise,
+                                  detail: Self.detail(working.map { ($0.targetRepsMax ?? $0.targetRepsMin, $0.targetWeightKg, $0.targetDurationS) }),
+                                  superset: block.orderedExercises.count > 1 ? bi : nil))
+            }
+        }
     }
 
-    private mutating func count(_ working: [(name: String, exercise: Exercise?)]) {
-        sets = working.count
-        exercises = Set(working.map { ExerciseLibrary.key($0.name) }).count
-        var order: [MuscleGroup] = [], counts: [MuscleGroup: Int] = [:]
-        for e in working.compactMap(\.exercise) {
-            let group = e.muscleGroup
-            if counts[group] == nil { order.append(group) }
-            counts[group, default: 0] += 1
-            for m in e.primaryMuscles.compactMap(Muscle.init(rawValue:)) where muscles[m] == nil { muscles[m] = group }
+    /// The sets as the workout page writes them: "3 × 12 × 65 kg", or "2 × 12 · 1 × 10" when they differ.
+    static func detail(_ sets: [(reps: Int?, kg: Double?, secs: Double?)]) -> String {
+        var runs: [(text: String, count: Int)] = []
+        for s in sets {
+            var what = ""
+            if let secs = s.secs, secs > 0 { what = Fmt.duration(secs) } else if let reps = s.reps { what = (s.kg ?? 0) > 0 ? "\(reps)" : "\(reps) reps" }
+            if let kg = s.kg, kg > 0 { what += (what.isEmpty ? "" : " × ") + Fmt.kg(kg) }
+            if what.isEmpty { what = "set" }
+            if runs.last?.text == what { runs[runs.count - 1].count += 1 } else { runs.append((what, 1)) }
         }
-        groups = order.enumerated().sorted { (counts[$0.element]!, -$0.offset) > (counts[$1.element]!, -$1.offset) }
-            .map { ($0.element, counts[$0.element]!) }
+        return runs.map { $0.count > 1 ? "\($0.count) × \($0.text)" : $0.text }.joined(separator: " · ")
+    }
+}
+
+extension Workout {
+    /// The exercises that make the workout: ones with working sets, warm-ups and stretches left out. Counted the
+    /// same on Home's card and in the planned bar (James, 18 Dec: one said 6, the other 13).
+    @MainActor var workingEntries: [WorkoutExercise] {
+        orderedBlocks.flatMap(\.orderedExercises).filter { e in !WorkoutEdit.isWarmUp(e) && e.orderedSets.contains { $0.kind == .working } }
     }
 }
 
@@ -165,30 +203,7 @@ struct PlanCard: View {
                 stat("\(summary.exercises)", summary.exercises == 1 ? "exercise" : "exercises")
                 stat("\(summary.sets)", summary.sets == 1 ? "set" : "sets")
             }
-            if !summary.groups.isEmpty {
-                HStack(alignment: .center, spacing: 16) {
-                    VStack(alignment: .leading, spacing: 8) {
-                        ForEach(summary.groups, id: \.group) { g in
-                            HStack(spacing: 8) {
-                                Circle().fill(g.group.colour).frame(width: 10, height: 10)
-                                Text(g.group.label).font(.subheadline.weight(.semibold))
-                                Spacer(minLength: 4)
-                                Text("\(g.sets) set\(g.sets == 1 ? "" : "s")").font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
-                            }
-                            .accessibilityElement(children: .combine)
-                        }
-                    }
-                    if !summary.muscles.isEmpty {
-                        HStack(spacing: 8) {
-                            ForEach([BodyMap.Side.front, .back], id: \.self) { side in
-                                BodyMap(side: side, freshness: [:], colour: { summary.muscles[$0]?.colour ?? Color.gray.opacity(0.15) })
-                            }
-                        }
-                        .frame(height: 130)
-                        .accessibilityHidden(true)
-                    }
-                }
-            }
+            breakdown
             if let note, !note.isEmpty { noteRow(note) }
             HStack(spacing: 10) {
                 Button(action: view) {
@@ -205,6 +220,48 @@ struct PlanCard: View {
             .font(.headline).controlSize(.large)
         }
         .padding(.vertical, 6)
+    }
+
+    /// Warm-ups as one line, then each exercise with its sets; a superset's exercises joined by a bar at the side.
+    private var breakdown: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if summary.warmUps > 0 {
+                row(icon: AnyView(Image(systemName: "figure.flexibility").font(.title3).foregroundStyle(MuscleGroup.mobility.colour)),
+                    name: "Warm-up", detail: "\(summary.warmUps) exercise\(summary.warmUps == 1 ? "" : "s")")
+            }
+            ForEach(runs, id: \.first!.id) { run in
+                VStack(alignment: .leading, spacing: 10) {
+                    ForEach(run) { item in
+                        row(icon: AnyView(ExerciseIcon(exercise: item.exercise, name: item.name, box: 26)), name: item.name, detail: item.detail)
+                    }
+                }
+                .padding(.leading, run.count > 1 ? 10 : 0)
+                .overlay(alignment: .leading) {
+                    if run.count > 1 { Capsule().fill(.tint).frame(width: 3).accessibilityLabel("Superset") }
+                }
+            }
+        }
+    }
+
+    /// The items split into supersets and singles, in order.
+    private var runs: [[PlanGlance.Item]] {
+        var out: [[PlanGlance.Item]] = []
+        for item in summary.items {
+            if let s = item.superset, let last = out.last?.last, last.superset == s { out[out.count - 1].append(item) }
+            else { out.append([item]) }
+        }
+        return out
+    }
+
+    private func row(icon: AnyView, name: String, detail: String) -> some View {
+        HStack(spacing: 12) {
+            icon.frame(width: 28)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(name).font(.subheadline.weight(.semibold)).lineLimit(1)
+                Text(detail).font(.footnote.monospacedDigit()).foregroundStyle(.secondary).lineLimit(1)
+            }
+        }
+        .accessibilityElement(children: .combine)
     }
 
     private func stat(_ value: String, _ label: String) -> some View {
