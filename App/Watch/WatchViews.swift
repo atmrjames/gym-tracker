@@ -104,6 +104,8 @@ struct SetPage: View {
                 Button { workout.resume() } label: { Label("Resume", systemImage: "play.fill") }
                     .tint(.green).handGestureShortcut(.primaryAction)
             }
+        } else if let c = snapshot.countdown, c.ends > now, snapshot.next?.id == c.set {
+            CountdownPage(workout: workout, countdown: c, name: snapshot.next?.exercise ?? "")
         } else if let ends = snapshot.restEnds, ends > now {
             RestView(workout: workout, ends: ends, next: snapshot.next)
         } else if let set = snapshot.next {
@@ -206,6 +208,11 @@ struct LogSetView: View {
                         Button { nudge(1) } label: { Image(systemName: "plus") }
                     }
                 }
+                if set.timed {
+                    // The countdown runs on the iPhone and shows on both (James, 15 Dec).
+                    Button { workout.startCountdown(set) } label: { Label("Start timer", systemImage: "stopwatch.fill") }
+                        .tint(.orange)
+                }
                 HStack {
                     Button { workout.log(set, reps: set.timed ? nil : Int(reps), kg: set.timed ? nil : kg, seconds: set.timed ? seconds : nil) }
                         label: { Label("Log", systemImage: "checkmark") }
@@ -273,5 +280,42 @@ struct WorkoutClock: View {
 
     private func time(_ s: Double) -> some View {
         Text(Duration.seconds(s.rounded(.down)).formatted(.time(pattern: s >= 3600 ? .hourMinuteSecond : .minuteSecond))).fixedSize()
+    }
+}
+
+/// A timed set counting down (started on either device): 3, 2, 1, then the time left, with Log and Discard.
+struct CountdownPage: View {
+    let workout: WatchWorkout
+    let countdown: WatchCountdown
+    let name: String
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 0.25)) { context in
+            let now = context.date
+            VStack(spacing: 6) {
+                Text(name).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                if now < countdown.starts {
+                    Text("\(Int(countdown.starts.timeIntervalSince(now).rounded(.up)))")
+                        .font(.system(size: 50, weight: .heavy, design: .rounded).monospacedDigit()).foregroundStyle(.orange)
+                } else {
+                    Text(timerInterval: now...max(now, countdown.ends), countsDown: true, showsHours: false)
+                        .font(.system(size: 40, weight: .semibold, design: .rounded).monospacedDigit()).foregroundStyle(.orange)
+                }
+                HStack {
+                    Button("Discard") { workout.stopCountdown(log: false) }
+                    Button("Log") { workout.stopCountdown(log: true) }.tint(.green).handGestureShortcut(.primaryAction)
+                }
+            }
+        }
+        .task(id: countdown.starts) {
+            // A tap at each second of the 3, 2, 1 and at the start, as on the iPhone.
+            var t = Date.now
+            while t < countdown.starts {
+                WKInterfaceDevice.current().play(.click)
+                try? await Task.sleep(for: .seconds(1)); t = .now
+                if Task.isCancelled { return }
+            }
+            WKInterfaceDevice.current().play(.start)
+        }
     }
 }

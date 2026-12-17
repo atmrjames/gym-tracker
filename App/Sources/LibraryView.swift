@@ -9,6 +9,8 @@ struct LibraryView: View {
     @State private var search = ""
     @AppStorage("library.sort") private var sort = Sort.used
     @State private var muscle: Muscle?
+    /// Opened filtered to a muscle, from the recovery map (James, 15 Dec).
+    init(muscle: Muscle? = nil) { _muscle = State(initialValue: muscle) }
     @State private var region: ExerciseClass.Region?
     @State private var pattern: ExerciseClass.Pattern?
     @State private var activity = ActivityLog.shared
@@ -30,7 +32,7 @@ struct LibraryView: View {
         var list = exercises
         if !search.isEmpty {
             list = list.filter { e in
-                ([e.name] + e.aliases).contains { $0.localizedCaseInsensitiveContains(search) }
+                ExerciseSearch.matches(search, name: e.name, aliases: e.aliases)
                     || Fmt.muscles(e.primaryMuscles).localizedCaseInsensitiveContains(search)
             }
         }

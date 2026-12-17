@@ -359,6 +359,7 @@ final class Countdown {
     func startNow() {
         guard let pending, let started, started > .now else { return }
         start(pending.set, seconds: seconds, leadIn: 0, in: pending.workout, pending.context)
+        LiveWorkout.update(pending.workout)   // the Watch's countdown skips its 3, 2, 1 too
     }
 
     func finish(_ id: UUID? = nil) {
