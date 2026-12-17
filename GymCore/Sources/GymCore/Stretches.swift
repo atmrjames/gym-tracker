@@ -1,0 +1,108 @@
+import Foundation
+
+/// General warm-up stretches and mobility drills (James, 15 Dec: warm-up stretches for parts of the body, kept
+/// fairly general; picked automatically for the day's muscles, and added by hand too).
+public struct Stretch: Sendable, Equatable, Identifiable {
+    public var name: String
+    public var muscles: [Muscle]
+    public var seconds: Int
+    public var eachSide: Bool
+    public var cue: String
+    public var id: String { name }
+}
+
+public enum Stretches {
+    public static let all: [Stretch] = [
+        .init(name: "Arm circles", muscles: [.frontDelts, .sideDelts, .rotatorCuff], seconds: 30, eachSide: false,
+              cue: "Small to big circles, forwards then backwards."),
+        .init(name: "Wall slides", muscles: [.upperBack, .rearDelts, .rotatorCuff, .traps], seconds: 30, eachSide: false,
+              cue: "Back and arms against the wall, slide up and down slowly."),
+        .init(name: "Doorway chest stretch", muscles: [.chest, .frontDelts, .biceps], seconds: 30, eachSide: true,
+              cue: "Forearm on the frame at shoulder height, step through gently."),
+        .init(name: "Cross-body shoulder stretch", muscles: [.rearDelts, .upperBack], seconds: 30, eachSide: true,
+              cue: "Pull the arm across the chest, shoulder down."),
+        .init(name: "Overhead triceps stretch", muscles: [.triceps, .lats], seconds: 30, eachSide: true,
+              cue: "Hand down the back, ease the elbow back with the other hand."),
+        .init(name: "Kneeling lat stretch", muscles: [.lats, .upperBack], seconds: 30, eachSide: false,
+              cue: "Hands on a bench, sit the hips back, chest down."),
+        .init(name: "Cat-cow", muscles: [.lowerBack, .upperBack, .abs], seconds: 30, eachSide: false,
+              cue: "On all fours, round then arch the back with the breath."),
+        .init(name: "Thoracic rotations", muscles: [.upperBack, .obliques, .chest], seconds: 30, eachSide: true,
+              cue: "On your side, knees bent, open the top arm across to the floor."),
+        .init(name: "Wrist circles", muscles: [.forearms], seconds: 20, eachSide: false,
+              cue: "Fingers laced, circle both ways."),
+        .init(name: "Leg swings, front to back", muscles: [.hamstrings, .hipFlexors, .glutes], seconds: 30, eachSide: true,
+              cue: "Hold something, swing relaxed and a little higher each time."),
+        .init(name: "Leg swings, side to side", muscles: [.adductors, .abductors], seconds: 30, eachSide: true,
+              cue: "Face a wall, swing across the body and out."),
+        .init(name: "World's greatest stretch", muscles: [.hipFlexors, .hamstrings, .glutes, .upperBack], seconds: 30, eachSide: true,
+              cue: "Lunge, elbow to the instep, rotate the arm up."),
+        .init(name: "Half-kneeling hip flexor stretch", muscles: [.hipFlexors, .quads], seconds: 30, eachSide: true,
+              cue: "Squeeze the back glute, shift forward a little."),
+        .init(name: "Bodyweight squats", muscles: [.quads, .glutes, .adductors], seconds: 30, eachSide: false,
+              cue: "Slow and deep, knees out over the toes."),
+        .init(name: "Glute bridges", muscles: [.glutes, .hamstrings, .lowerBack], seconds: 30, eachSide: false,
+              cue: "Drive through the heels, pause at the top."),
+        .init(name: "Inchworms", muscles: [.hamstrings, .abs, .frontDelts, .chest], seconds: 30, eachSide: false,
+              cue: "Walk the hands out to a plank and back."),
+        .init(name: "Ankle rocks", muscles: [.calves], seconds: 30, eachSide: true,
+              cue: "Knee forward over the toes, heel down."),
+        .init(name: "Dead bugs", muscles: [.abs, .obliques, .hipFlexors], seconds: 30, eachSide: false,
+              cue: "Low back flat, opposite arm and leg out slowly."),
+        .init(name: "Biceps wall stretch", muscles: [.biceps, .chest, .forearms], seconds: 30, eachSide: true,
+              cue: "Palm on the wall behind you, turn away gently."),
+        .init(name: "Shoulder shrugs and neck rolls", muscles: [.traps], seconds: 20, eachSide: false,
+              cue: "Shrug and roll back, then slow half circles with the head."),
+    ]
+
+    public static func named(_ name: String) -> Stretch? { all.first { $0.name.caseInsensitiveCompare(name) == .orderedSame } }
+
+    /// Picks stretches that cover the day's muscles (weight: how much each is worked), the most-worked first and
+    /// each muscle counted once; a general back drill starts every list.
+    public static func pick(for muscles: [Muscle: Double], count: Int = 5) -> [Stretch] {
+        var left = muscles
+        var chosen: [Stretch] = []
+        while chosen.count < count {
+            let best = all.filter { s in !chosen.contains(s) }
+                .map { s in (s, s.muscles.reduce(0) { $0 + (left[$1] ?? 0) }) }
+                .max { $0.1 < $1.1 }
+            guard let (s, score) = best, score > 0 else { break }
+            chosen.append(s)
+            for m in s.muscles { left[m] = (left[m] ?? 0) * 0.2 }
+        }
+        if let general = named("Cat-cow"), !chosen.contains(general) { chosen.insert(general, at: 0); if chosen.count > count { chosen.removeLast() } }
+        return chosen
+    }
+
+    /// The muscles a workout works, from its working sets: primary 1, secondary 0.5.
+    public static func muscles(of w: WorkoutRecord, library: ExerciseLibrary) -> [Muscle: Double] {
+        var out: [Muscle: Double] = [:]
+        for e in w.blocks.flatMap(\.exercises) {
+            guard let ref = library.match(e.exercise) else { continue }
+            let n = Double(e.sets.filter { $0.kind == .working }.count)
+            for m in ref.primaryMuscles { out[m, default: 0] += n }
+            for m in ref.secondaryMuscles { out[m, default: 0] += n * 0.5 }
+        }
+        return out
+    }
+
+    /// The plan with warm-up stretches in front, one timed mobility set each, unless it already has a warm-up.
+    public static func withWarmUp(_ w: WorkoutRecord, library: ExerciseLibrary) -> WorkoutRecord {
+        let sets = w.allSets
+        guard !sets.contains(where: { $0.kind == .warmup || $0.kind == .mobility }) else { return w }
+        let picked = pick(for: muscles(of: w, library: library))
+        guard !picked.isEmpty else { return w }
+        var out = w
+        let blocks = picked.map { s in
+            let set = SetRecord(id: StableID.make((w.planID ?? w.id.uuidString) + "|stretch|" + s.name), roundNo: 1, kind: .mobility,
+                                targetDurationS: Double(s.eachSide ? s.seconds * 2 : s.seconds), restS: 0, status: .planned)
+            return BlockRecord(kind: .single, rounds: 1, exercises: [ExerciseEntry(exercise: s.name, cue: s.cue + (s.eachSide ? " Each side." : ""), sets: [set])])
+        }
+        out.blocks = blocks + w.blocks.map { b in
+            var b = b
+            b.linkedTo = b.linkedTo.map { $0 + blocks.count }
+            return b
+        }
+        return out
+    }
+}

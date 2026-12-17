@@ -151,6 +151,11 @@ struct WorkoutSessionView: View {
                     Button("Rename workout", systemImage: "pencil") { renaming = workout.name; editing = true }
                     Button("Add exercise", systemImage: "plus.circle") { addingExercise = true }
                     Button("Paste plan", systemImage: "doc.on.clipboard", action: pastePlan)
+                    Menu("Add stretch", systemImage: "figure.flexibility") {
+                        ForEach(Stretches.all) { s in
+                            Button(s.name) { WorkoutEdit.addStretch(s, to: workout, context); LiveWorkout.update(workout) }
+                        }
+                    }
                     Divider()
                     Toggle(isOn: $compact.animation()) { Label("Compact view", systemImage: "rectangle.compress.vertical") }
                     Toggle(isOn: $timeline.animation()) { Label("Order as done", systemImage: "clock.arrow.circlepath") }

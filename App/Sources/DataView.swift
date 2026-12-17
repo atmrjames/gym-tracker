@@ -26,6 +26,7 @@ struct DataView: View {
     @State private var path = NavigationPath()
     @State private var activity = ActivityLog.shared
     @AppStorage("shortcut.start") private var startShortcut = ""
+    @AppStorage("stretches.auto") private var autoStretches = true
     @State private var backfilling = false
     @State private var backfillReport: String?
     @AppStorage("shortcut.end") private var endShortcut = ""
@@ -97,6 +98,11 @@ struct DataView: View {
                 }
                 ClaudeSection()
                 PlanReminderSection()
+                Section {
+                    Toggle(isOn: $autoStretches) { Label("Add warm-up stretches to plans", systemImage: "figure.flexibility") }
+                } footer: {
+                    Text("Picked for the day's muscles, in front of a plan that has no warm-up of its own. Add more from a workout's ⋯ menu.")
+                }
                 AirPodsSection()
                 Section {
                     TextField("Shortcut to run at the start", text: $startShortcut)
