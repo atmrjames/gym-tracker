@@ -11,8 +11,8 @@ import GymStore
 final class ActivityLog {
     static let shared = ActivityLog()
 
-    private(set) var gym: [Activity] = [] { didSet { recompute() } }
-    private(set) var health: [Activity] = [] { didSet { recompute() } }
+    private(set) var gym: [Activity] = [] { didSet { changed(from: oldValue, to: gym) } }
+    private(set) var health: [Activity] = [] { didSet { changed(from: oldValue, to: health) } }
     private(set) var healthProblem: String?
     var healthConnected: Bool {
         didSet { UserDefaults.standard.set(healthConnected, forKey: "health.connected") }
@@ -42,6 +42,11 @@ final class ActivityLog {
     /// ActivityLog.shared while it is still being made, and that crashes (dispatch_once locked recursively).
     @ObservationIgnored private var ready = false
 
+    /// The same days again (most launches) leave everything as it is, unless the day has moved on.
+    private func changed(from old: [Activity], to new: [Activity]) {
+        if old != new || !Calendar.current.isDateInToday(computedOn) { recompute() }
+    }
+
     private func recompute() {
         guard ready else { return }
         computedOn = .now
@@ -66,7 +71,7 @@ final class ActivityLog {
 
     /// The last gym and Health days, kept on disk so the calendar and streak open as they were instead of filling
     /// in over the first few seconds while the background build and Health catch up.
-    private struct Cache: Codable { var gym: [Activity]; var health: [Activity] }
+    private struct Cache: Codable, Sendable { var gym: [Activity]; var health: [Activity] }
     private static var cacheURL: URL { URL.applicationSupportDirectory.appending(path: "activity-cache.json") }
 
     private static func loadCache() -> Cache? {
@@ -74,10 +79,15 @@ final class ActivityLog {
         return try? JSONDecoder().decode(Cache.self, from: data)
     }
 
+    /// Written off the main thread, one save after another so the newest is the one kept.
+    private static let cacheQueue = DispatchQueue(label: "activity-cache", qos: .utility)
     private static func saveCache(_ cache: Cache) {
-        guard let data = try? JSONEncoder().encode(cache) else { return }
-        try? FileManager.default.createDirectory(at: .applicationSupportDirectory, withIntermediateDirectories: true)
-        try? data.write(to: cacheURL, options: .atomic)
+        let url = cacheURL
+        cacheQueue.async {
+            guard let data = try? JSONEncoder().encode(cache) else { return }
+            try? FileManager.default.createDirectory(at: .applicationSupportDirectory, withIntermediateDirectories: true)
+            try? data.write(to: url, options: .atomic)
+        }
     }
     /// What the context pack gets: nil when Health isn't connected.
     var cardio: [Activity]? { healthConnected ? health : nil }
@@ -107,7 +117,10 @@ final class ActivityLog {
             return
         }
         builtFor = key
-        if let built = try? await Background.run(container, ActivityBuilder.build) { gym = built.days; usage = built.usage; rows = built.rows }
+        if let built = try? await Background.run(container, ActivityBuilder.build) {
+            gym = built.days; usage = built.usage; rows = built.rows
+            GymActions.syncWidget()   // an edit can change the last workout's details without changing the days
+        }
     }
 
     func refreshRecovery(_ container: ModelContainer) async {
@@ -139,6 +152,17 @@ final class ActivityLog {
     /// Workouts from the last year. If read access was denied, Health returns nothing (it never says it was
     /// denied), so the cycle falls back to gym days.
     func loadHealth() async {
+        // Opening the app asks twice (launch, and becoming active): the second waits for the first's answer.
+        if let loadingHealth { await loadingHealth.value; return }
+        let task = Task { await readHealth() }
+        loadingHealth = task
+        await task.value
+        loadingHealth = nil
+    }
+
+    @ObservationIgnored private var loadingHealth: Task<Void, Never>?
+
+    private func readHealth() async {
         guard healthConnected, HKHealthStore.isHealthDataAvailable() else { return }
         let since = Calendar.current.date(byAdding: .year, value: -1, to: .now)!
         let descriptor = HKSampleQueryDescriptor(
@@ -147,14 +171,18 @@ final class ActivityLog {
         do {
             let workouts = try await descriptor.result(for: store)
             // The app's own workouts (and FitBod's copies of them in Health) are already gym days.
-            let list = workouts.filter { Activity(health: $0).kind != .gym }
-            health = list.map(Activity.init(health:))
+            let list = await Task.detached {
+                workouts.map { (workout: $0, activity: Activity(health: $0)) }.filter { $0.activity.kind != .gym }
+            }.value
+            // What's already known about each (effort, weather, heart rate) stays up while it's looked up again.
+            let known = Dictionary(health.compactMap { a in a.healthID.map { ($0, a) } }, uniquingKeysWith: { a, _ in a })
+            health = list.map { item in item.activity.healthID.flatMap { known[$0] } ?? item.activity }
             healthProblem = nil
             // Then each one's effort (as Fitness shows it) and weather, which take a query each.
             var enriched: [Activity] = []
             var hrCache = UserDefaults.standard.dictionary(forKey: "health.hrCache") as? [String: [Double]] ?? [:]
-            for w in list {
-                var a = Activity(health: w)
+            for (w, base) in list {
+                var a = base
                 if let e = await HealthWorkout.effort(for: w) { a.effort = e.score; a.effortEstimated = e.estimated }
                 if let weather = HealthWeather(w) {
                     a.temperatureC = weather.temperatureC
