@@ -163,8 +163,15 @@ struct ExerciseDetailView: View {
                     let colour = exercise.colour
                     // Tap to pick another symbol (James, 14 Dec: custom symbols).
                     Button { pickingSymbol = true } label: {
-                        Image(systemName: ExerciseIcon.checked(exercise.symbol ?? c.symbol(name: exercise.name)))
-                            .font(.system(size: 40)).foregroundStyle(colour)
+                        Group {
+                            if exercise.symbol == nil, let glyph = ExerciseGlyph.named(exercise.name) {
+                                ExerciseGlyphView(glyph: glyph).frame(width: 46, height: 46)
+                            } else {
+                                Image(systemName: ExerciseIcon.checked(exercise.symbol ?? c.symbol(name: exercise.name)))
+                                    .font(.system(size: 40))
+                            }
+                        }
+                        .foregroundStyle(colour)
                             .frame(width: 64, height: 64)
                             .background(colour.opacity(0.15), in: .rect(cornerRadius: 16))
                     }
