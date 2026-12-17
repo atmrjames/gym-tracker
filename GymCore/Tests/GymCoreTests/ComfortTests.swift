@@ -12,3 +12,10 @@ import Foundation
         #expect(Comfort.dewPoint(temperatureC: 20, humidity: 0).isFinite)
     }
 }
+
+@Suite struct StretchSearchTests {
+    @Test func foundByWhatTheyAre() {
+        for q in ["stretch", "mobility", "warm up", "warm-up"] { #expect(Stretches.all.allSatisfy { $0.matches(q) }, "\(q)") }
+        #expect(Stretches.all.filter { $0.matches("cat") }.map(\.name) == ["Cat-cow"])
+    }
+}

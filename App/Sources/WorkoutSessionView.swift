@@ -22,6 +22,8 @@ struct WorkoutSessionView: View {
     @AppStorage("workout.timeline") private var timeline = false
     @State private var connectingMachine = false
     @State private var focusing = false
+    /// Where the floating bar is, for full screen to grow out of.
+    @State private var barFrame = CGRect.zero
     @State private var reorder = Reorder()
     @Environment(\.dismiss) private var dismiss
 
@@ -76,16 +78,12 @@ struct WorkoutSessionView: View {
                     id: \.first!.persistentModelID) { blocks in
                 let current = blocks.contains { $0 === next?.workoutExercise?.block }
                 Section {
-                    if compact && !current && blocks.count > 1 {
-                        // The warm-up as one summary line (James, 17 Dec).
-                        WarmUpSummary(blocks: blocks)
-                    } else {
-                        ForEach(blocks) { block in
-                            ForEach(block.orderedExercises) { entry in
-                                ExerciseRows(entry: entry, workout: workout, next: next, active: active,
-                                             extraSets: ramps.extra[entry.persistentModelID] ?? [], rests: rests,
-                                             compact: compact && !current)
-                            }
+                    ForEach(blocks) { block in
+                        ForEach(block.orderedExercises) { entry in
+                            // Warm-ups and stretches fold even while they're on (James, 17 Dec); the bar logs them.
+                            ExerciseRows(entry: entry, workout: workout, next: next, active: active,
+                                         extraSets: ramps.extra[entry.persistentModelID] ?? [], rests: rests,
+                                         compact: compact && (!current || WorkoutEdit.isWarmUp(entry)))
                         }
                     }
                 } header: {
@@ -124,23 +122,31 @@ struct WorkoutSessionView: View {
         }
         // Exercise headers dragged to a new place (James, 15 and 17 Dec), over a list of just the headers.
         .environment(\.reorder, reorder)
-        .overlay { if reorder.dragging != nil { ReorderPanel(reorder: reorder).transition(.opacity) } }
-        .animation(.easeOut(duration: 0.15), value: reorder.dragging != nil)
         // The rest timer floats above the list, so starting or ending a rest never shifts what you're looking at.
         .safeAreaInset(edge: .bottom) {
             if workout.status == .planned {
                 if !keyboardUp { PlannedBar(workout: workout) }
-            } else if active, workout.pausedAt != nil {
-                PausedBanner(workout: workout)
-            } else if active, let set = countdown.running(in: workout) {
-                CountdownBanner(set: set, workout: workout)
-            } else if active {
-                if !keyboardUp {   // stays under the keyboard rather than riding up with it (James, 15 Dec)
-                    WorkoutBar(workout: workout, open: { scrollRequest += 1 }, end: { Session.end(workout, context) }, endReminder: endReminder,
-                               expand: { focusing = true })
+            } else if active, !keyboardUp || workout.pausedAt != nil || countdown.running(in: workout) != nil {
+                // Whatever the bar shows (paused, a timed set, a rest, a set), swiping it up grows it to fill the
+                // screen (James, 17 Dec). It stays under the keyboard rather than riding up with it (James, 15 Dec).
+                Group {
+                    if workout.pausedAt != nil {
+                        PausedBanner(workout: workout)
+                    } else if let set = countdown.running(in: workout) {
+                        CountdownBanner(set: set, workout: workout)
+                    } else {
+                        WorkoutBar(workout: workout, open: { scrollRequest += 1 }, end: { Session.end(workout, context) }, endReminder: endReminder)
+                    }
                 }
+                .overlay(alignment: .top) { Capsule().fill(.white.opacity(0.5)).frame(width: 36, height: 5).padding(.top, 6).allowsHitTesting(false) }
+                .simultaneousGesture(DragGesture(minimumDistance: 15).onEnded { v in if v.translation.height < -40 { expand() } })
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { barFrame = $0 }
+                .opacity(focusing ? 0 : 1)
             }
         }
+        // After the bar, so it covers that too and has the whole screen.
+        .overlay { if reorder.dragging != nil { ReorderPanel(reorder: reorder).transition(.opacity) } }
+        .animation(.easeOut(duration: 0.15), value: reorder.dragging != nil)
         .scrollDismissesKeyboard(.interactively)
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in keyboardUp = true }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in keyboardUp = false }
@@ -152,7 +158,7 @@ struct WorkoutSessionView: View {
                 // In the app's accent colour, so it's easy to find (James, 16 Dec).
                 Button("Done") { hideKeyboard() }.buttonStyle(.borderedProminent).bold()
             }
-            ToolbarItem(placement: active ? .topBarLeading : .topBarTrailing) {   // beside Back, so the clock sits centred between it and End (James, 17 Dec)
+            ToolbarItem(placement: .topBarTrailing) {   // always on the right (James, 17 Dec)
                 // Everything else is edited in place on this page (James, 15 Dec: one workout screen).
                 Menu {
                     if workout.status == .planned {
@@ -165,6 +171,7 @@ struct WorkoutSessionView: View {
                     Button(MachineLink.shared.isConnected ? "Machine: \(MachineLink.shared.connectedName ?? "")" : "Connect machine",
                            systemImage: "antenna.radiowaves.left.and.right") { connectingMachine = true }
                     Divider()
+                    if active { Button("Full screen", systemImage: "arrow.up.left.and.arrow.down.right") { expand() } }
                     Toggle(isOn: $compact.animation(.smooth(duration: 0.25))) { Label("Compact view", systemImage: "rectangle.compress.vertical") }
                     Toggle(isOn: $timeline.animation(.smooth(duration: 0.25))) { Label("Timeline order", systemImage: "list.number") }
                 } label: { Image(systemName: "ellipsis.circle") }
@@ -172,7 +179,9 @@ struct WorkoutSessionView: View {
             }
             if active, let start = workout.startedAt {
                 ToolbarItem(placement: .principal) {
-                    HStack(spacing: 10) {
+                    // The heart rate under the time, so it's narrow enough to sit centred with the menu and End both
+                    // on the right (James, 17 Dec).
+                    VStack(spacing: 0) {
                         // A timer Text takes all the width it's offered, which squeezed the heart rate to "…".
                         // Tap the clock to pause or resume (James, 14 Dec).
                         Menu {
@@ -192,7 +201,7 @@ struct WorkoutSessionView: View {
                             .font(.headline)
                         }
                         .accessibilityLabel(workout.pausedAt == nil ? "Workout time, tap to pause" : "Paused, tap to resume")
-                        if let hr = WatchLink.shared.heartRate { HeartRateBadge(bpm: hr).fixedSize().layoutPriority(1) }
+                        if let hr = WatchLink.shared.heartRate { HeartRateBadge(bpm: hr, small: true).fixedSize().layoutPriority(1) }
                     }
                 }
                 ToolbarItem(placement: .confirmationAction) {
@@ -209,7 +218,10 @@ struct WorkoutSessionView: View {
         }
         .safeAreaInset(edge: .top, spacing: 0) { MachineStrip() }
         .fullScreenCover(isPresented: $focusing) {
-            FocusView(workout: workout, end: { focusing = false; Session.end(workout, context) }, endReminder: endReminder)
+            FocusView(workout: workout, bar: barFrame.insetBy(dx: 16, dy: 2), endReminder: endReminder,
+                      close: { instantly { focusing = false } },
+                      end: { instantly { focusing = false }; Session.end(workout, context) })
+                .presentationBackground(.clear)
         }
         .sheet(isPresented: $connectingMachine) { NavigationStack { MachinePicker() } }
         .sheet(isPresented: $addingExercise) {
@@ -227,6 +239,15 @@ struct WorkoutSessionView: View {
             Button("Cancel", role: .cancel) {}
         }
     }
+
+    /// The cover itself comes and goes unseen; FocusView draws the bar growing and shrinking.
+    private func instantly(_ change: () -> Void) {
+        var t = Transaction()
+        t.disablesAnimations = true
+        withTransaction(t, change)
+    }
+
+    private func expand() { hideKeyboard(); instantly { focusing = true } }
 
     /// What's still missing before ending (James, 14 Dec): sets not logged and exercises with no RIR.
     private var endReminder: String {
@@ -346,8 +367,6 @@ struct WorkoutBar: View {
     var end: (() -> Void)? = nil
     /// What's still missing, shown in the End confirmation (which opens from the bar's own button).
     var endReminder: String = ""
-    /// Swipe up on the bar for the full-screen view (James, 14 and 17 Dec); nil where there's none.
-    var expand: (() -> Void)? = nil
     @Environment(\.modelContext) private var context
     /// The exercise whose RIR the bar is asking for: kept after the RIR is picked, so quick notes can follow,
     /// until Done (15 Dec).
@@ -382,7 +401,7 @@ struct WorkoutBar: View {
                     }
                 }
                 if let entry = rirEntry {
-                    rir(entry)
+                    RIRPanel(entry: entry, workout: workout) { heldID = nil }
                 } else if let next {
                     // Icon and name, the numbers big on their own line, and Log: readable from the bench (James, 15 Dec).
                     HStack(alignment: .center, spacing: 12) {
@@ -449,12 +468,6 @@ struct WorkoutBar: View {
             .shadow(color: .black.opacity(0.2), radius: 8, y: 2)
             .contentShape(.rect)
             .onTapGesture { open?() }
-            .overlay(alignment: .top) {
-                if expand != nil { Capsule().fill(.white.opacity(0.5)).frame(width: 36, height: 5).padding(.top, 6) }
-            }
-            .simultaneousGesture(DragGesture(minimumDistance: 15).onEnded { v in
-                if v.translation.height < -40 { expand?() }
-            })
         }
         .buttonStyle(.borderless)
         .padding(.horizontal)
@@ -465,9 +478,21 @@ struct WorkoutBar: View {
         Button(action: action) { Text(title).font(.headline).padding(.horizontal, 2).padding(.vertical, 4) }
             .buttonStyle(.bordered).tint(.white)
     }
+}
 
-    /// RIR as five even buttons across the bar, the quick notes, then Done once it's picked.
-    @ViewBuilder private func rir(_ entry: WorkoutExercise) -> some View {
+/// RIR as five even buttons, the quick notes, then Done once it's picked: in the floating bar and full screen.
+struct RIRPanel: View {
+    let entry: WorkoutExercise
+    let workout: Workout
+    /// Nothing more to ask: back to the next set.
+    let close: () -> Void
+    @Environment(\.modelContext) private var context
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) { rows }
+    }
+
+    @ViewBuilder private var rows: some View {
         HStack(spacing: 8) {
             ExerciseIcon(exercise: entry.exercise, name: entry.exerciseName, size: .headline, tint: .white)
             Text("RIR · \(entry.exerciseName)").font(.headline).lineLimit(1)
@@ -486,7 +511,7 @@ struct WorkoutBar: View {
                     let on = entry.feedbackTags.contains(tag)
                     Button {
                         Session.toggle(tag: tag, entry, context)
-                        if Session.awaitingRIR(workout) == nil { heldID = nil }
+                        if Session.awaitingRIR(workout) == nil { close() }
                     } label: {
                         Text(tag).font(.subheadline.weight(.semibold)).padding(.horizontal, 12).padding(.vertical, 7)
                             .foregroundStyle(on ? Color.green : .white)
@@ -496,7 +521,7 @@ struct WorkoutBar: View {
             }
         }
         if Session.awaitingRIR(workout) == nil {
-            Button { heldID = nil } label: {
+            Button { close() } label: {
                 Text("Done").font(.headline).frame(maxWidth: .infinity).padding(.vertical, 10)
             }
             .buttonStyle(BarButtonStyle(colour: .green))
@@ -572,13 +597,14 @@ struct CountdownBanner: View {
 /// Live heart rate with its Apple Fitness zone, from the Watch.
 struct HeartRateBadge: View {
     let bpm: Double
+    var small = false
 
     var body: some View {
         let zone = HeartZones.mine.zone(for: bpm)
         HStack(spacing: 4) {
-            Image(systemName: "heart.fill").foregroundStyle(.red)
-            Text("\(Int(bpm))").font(.headline.monospacedDigit())
-            Text("Z\(zone)").font(.caption.bold().monospacedDigit()).foregroundStyle(.black)
+            Image(systemName: "heart.fill").font(small ? .caption2 : .body).foregroundStyle(.red)
+            Text("\(Int(bpm))").font((small ? Font.caption.bold() : .headline).monospacedDigit())
+            Text("Z\(zone)").font((small ? Font.caption2 : .caption).bold().monospacedDigit()).foregroundStyle(.black)
                 .frame(minWidth: 24).padding(.vertical, 1)
                 .background(HeartZones.colour(zone), in: .rect(cornerRadius: 4))
         }
@@ -711,7 +737,9 @@ struct ExerciseHeader: View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 10) {
                 ExerciseIcon(exercise: entry.exercise, name: entry.exerciseName)
-                Text(entry.exerciseName).font(.title2.bold()).foregroundStyle(.tint).lineLimit(2).minimumScaleFactor(0.7)
+                // One size for every header: it shrank where the row was tight, so some looked bigger than others (James, 17 Dec).
+                Text(entry.exerciseName).font(.title3.bold()).foregroundStyle(.tint).lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
                 if entry.exercise?.preferenceRaw == ExercisePreference.low.rawValue {
                     Text("Low priority").font(.caption2).padding(.horizontal, 4).background(.quaternary, in: .capsule)
                 }
@@ -1339,32 +1367,6 @@ struct LoggedSetEditor: View {
     }
 }
 
-/// The warm-up's stretches and drills as one line in the compact view (James, 17 Dec).
-struct WarmUpSummary: View {
-    let blocks: [WorkoutBlock]
-
-    var body: some View {
-        let entries = blocks.flatMap(\.orderedExercises)
-        let sets = entries.flatMap(\.orderedSets)
-        let done = sets.filter { $0.status != .planned }.count
-        let seconds = sets.compactMap { $0.durationS ?? $0.targetDurationS }.reduce(0, +)
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 10) {
-                Image(systemName: "figure.flexibility").font(.title3).foregroundStyle(.tint)
-                Text("Warm-up").font(.title2.bold()).foregroundStyle(.tint)
-                Spacer()
-                if done == sets.count && done > 0 { Image(systemName: "checkmark.circle.fill").foregroundStyle(.green) }
-            }
-            Text([ "\(entries.count) exercise\(entries.count == 1 ? "" : "s")", seconds > 0 ? Fmt.duration(seconds) : nil,
-                   done > 0 && done < sets.count ? "\(done)/\(sets.count) done" : nil ].compactMap { $0 }.joined(separator: " · "))
-                .font(.subheadline)
-            Text(entries.map(\.exerciseName).joined(separator: ", ")).font(.footnote).foregroundStyle(.secondary).lineLimit(2)
-        }
-        .padding(.vertical, 8).padding(.horizontal, 10)
-        .background(Color(.secondarySystemFill), in: .rect(cornerRadius: 12))
-    }
-}
-
 /// Timeline order: every set in the order it's done, each run of one exercise under its header (a repeat of an
 /// exercise in a superset gets just its name), so a superset reads A, B, A, B (James, 15 and 17 Dec).
 struct TimelineRows: View {
@@ -1407,66 +1409,5 @@ struct TimelineRows: View {
             out.append(Chunk(id: s.uid, entry: e, sets: [s], first: first))
         }
         return out
-    }
-}
-
-/// The floating bar full screen (James, 14 and 17 Dec): what's now in big type, what's next, and the bar's own
-/// buttons at the foot. Swipe down or tap the chevron to go back to the list.
-struct FocusView: View {
-    let workout: Workout
-    let end: () -> Void
-    let endReminder: String
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        TimelineView(.periodic(from: .now, by: 1)) { t in
-            let remaining = (workout.restEndsAt ?? .distantPast).timeIntervalSince(t.date)
-            let resting = remaining > 0
-            let next = workout.nextSet
-            let upcoming = Array(workout.executionOrder.filter { $0.status == .planned }.dropFirst().prefix(3))
-            VStack(alignment: .leading, spacing: 18) {
-                HStack {
-                    Button { dismiss() } label: { Image(systemName: "chevron.down").font(.title2.bold()).padding(8) }
-                    Spacer()
-                    Text(Fmt.duration(workout.elapsed())).font(.headline.monospacedDigit())
-                    if let hr = WatchLink.shared.heartRate { HeartRateBadge(bpm: hr) }
-                }
-                Spacer(minLength: 0)
-                if resting {
-                    Text("REST").font(.title3.bold()).opacity(0.8)
-                    Text(Fmt.duration(remaining)).font(.system(size: 96, weight: .heavy, design: .rounded).monospacedDigit())
-                        .minimumScaleFactor(0.5).lineLimit(1)
-                }
-                if let next {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(resting ? "Next" : next.setLabel).font(.title3.bold()).opacity(0.8)
-                        HStack(spacing: 10) {
-                            ExerciseIcon(exercise: next.workoutExercise?.exercise, name: next.workoutExercise?.exerciseName ?? "", size: .title, tint: .white)
-                            Text(next.workoutExercise?.exerciseName ?? "").font(.largeTitle.bold()).lineLimit(2).minimumScaleFactor(0.6)
-                        }
-                        Text(SetRow.target(next, rir: false))
-                            .font(.system(size: resting ? 44 : 72, weight: .heavy, design: .rounded).monospacedDigit())
-                            .lineLimit(1).minimumScaleFactor(0.4)
-                        if let rir = next.targetRIR { Text("RIR \(rir)").font(.title2.bold()).opacity(0.85) }
-                    }
-                }
-                if !upcoming.isEmpty {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("Then").font(.headline).opacity(0.7)
-                        ForEach(upcoming) { s in
-                            Text("\(s.workoutExercise?.exerciseName ?? "") · \(SetRow.target(s, rir: false))")
-                                .font(.body.monospacedDigit()).opacity(0.85).lineLimit(1)
-                        }
-                    }
-                }
-                Spacer(minLength: 0)
-                WorkoutBar(workout: workout, end: end, endReminder: endReminder).padding(.horizontal, -16)
-            }
-            .foregroundStyle(.white)
-            .padding()
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-            .background((resting ? Color.indigo : Color.green).gradient)
-            .gesture(DragGesture(minimumDistance: 30).onEnded { v in if v.translation.height > 80 { dismiss() } })
-        }
     }
 }

@@ -30,11 +30,11 @@ public struct ReorderLayout: Equatable, Sendable {
     public let scale: Double
     private let blocks: [Block]
 
-    /// Squeezed to fit `available`, so a long workout shows whole.
+    /// Squeezed a little to fit `available`, so most workouts show whole; a longer one scrolls.
     public init(_ blocks: [Block], available: Double = .infinity) {
         self.blocks = blocks
         let full = blocks.reduce(Self.gap) { $0 + Self.size($1) + Self.gap }
-        scale = full > available && full > 0 ? max(0.4, available / full) : 1
+        scale = full > available && full > 0 ? max(0.8, available / full) : 1
         var y = Self.gap * scale
         for b in blocks {
             let titled = b.count > 1
@@ -64,6 +64,23 @@ public struct ReorderLayout: Equatable, Sendable {
         case .block(let i): return cards[i].y + cards[i].height / 2
         case .exercise(let b, let i): return cards[b].rows[i] + Self.row * scale / 2
         }
+    }
+
+    /// A lone exercise the drag is over, which it can join as a superset after a moment's hover (James, 17 Dec).
+    public func joinable(at y: Double, moving m: Moving) -> Int? {
+        guard case .exercise(let b, _) = m, !blocks[b].warmUp else { return nil }
+        return cards.indices.first { i in
+            i != b && blocks[i].count == 1 && !blocks[i].warmUp && y >= cards[i].y && y <= cards[i].y + cards[i].height
+        }
+    }
+
+    /// Once hovering has offered a superset: a little up from where it was offered goes first in it, down goes
+    /// second. Nil once the drag has left the exercise.
+    public func joined(_ block: Int, offeredAt anchor: Double, y: Double) -> Slot? {
+        let c = cards[block], slack = Self.gap * scale
+        guard y >= c.y - slack, y <= c.y + c.height + slack else { return nil }
+        let first = abs(y - anchor) < 5 ? y < c.y + c.height / 2 : y < anchor
+        return .into(block: block, index: first ? 0 : 1)
     }
 
     /// A drop that would leave everything as it is.
