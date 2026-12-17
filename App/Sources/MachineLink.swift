@@ -85,7 +85,8 @@ import GymStore
         if markDistance == nil { markDistance = reading?.distanceM }
     }
 
-    fileprivate func lost(_ error: Error?) {
+    fileprivate func lost(_ id: UUID) {
+        guard id == connected?.identifier else { return }   // the last machine letting go after switching to another
         if connected != nil { problem = "Lost the connection to \(connectedName ?? "the machine")." }
         connected = nil; connectedName = nil
     }
@@ -116,10 +117,12 @@ extension MachineLink: CBCentralManagerDelegate, CBPeripheralDelegate {
         Task { @MainActor in self.didConnect(p) }
     }
     nonisolated func centralManager(_ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: Error?) {
-        Task { @MainActor in self.lost(error) }
+        let id = peripheral.identifier
+        Task { @MainActor in self.lost(id) }
     }
     nonisolated func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral, error: Error?) {
-        Task { @MainActor in self.lost(error) }
+        let id = peripheral.identifier
+        Task { @MainActor in self.lost(id) }
     }
     nonisolated func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: Error?) {
         for s in peripheral.services ?? [] where s.uuid == CBUUID(string: FitnessMachine.service) {

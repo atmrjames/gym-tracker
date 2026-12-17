@@ -12,7 +12,11 @@ public enum RestDetector {
         public init(start: Double, intensity: [Double]) { self.start = start; self.intensity = intensity }
     }
 
-    public struct Span: Equatable, Sendable { public var start: Date; public var end: Date }
+    public struct Span: Equatable, Sendable {
+        public var start: Date
+        public var end: Date
+        public init(start: Date, end: Date) { self.start = start; self.end = end }
+    }
 
     /// Reads a MotionRecorder file: a JSON header line, then Float32 records (t, ax, ay, az, rx, ry, rz, gx, gy, gz).
     public static func read(_ data: Data) -> Recording? {
