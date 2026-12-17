@@ -1346,7 +1346,13 @@ struct LoggedSetEditor: View {
     @Environment(\.modelContext) private var context
     @State private var reps = ""
     @State private var weight = ""
+    @State private var repsRight = ""
+    @State private var weightRight = ""
     @State private var seconds = 0
+
+    /// Logged left and right separately: both can be corrected (James, 17 Dec).
+    private var bySide: Bool { !set.isTimed && (set.repsRight != nil || set.weightKgRight != nil) }
+    private var showsWeight: Bool { set.weightKg != nil || set.targetWeightKg != nil || !set.isTimed }
 
     var body: some View {
         VStack(spacing: 12) {
@@ -1355,10 +1361,18 @@ struct LoggedSetEditor: View {
                 DurationWheels(seconds: $seconds, step: 1)
             }
             HStack(spacing: 8) {
+                if bySide { Text("L").font(.caption.bold()).foregroundStyle(.secondary) }
                 if !set.isTimed {
                     NumberEntry(unit: "reps", text: $reps, decimals: false)
                 }
-                if set.weightKg != nil || set.targetWeightKg != nil || !set.isTimed { NumberEntry(unit: "kg", text: $weight, decimals: true) }
+                if showsWeight { NumberEntry(unit: "kg", text: $weight, decimals: true) }
+            }
+            if bySide {
+                HStack(spacing: 8) {
+                    Text("R").font(.caption.bold()).foregroundStyle(.secondary)
+                    NumberEntry(unit: "reps", text: $repsRight, decimals: false)
+                    if showsWeight { NumberEntry(unit: "kg", text: $weightRight, decimals: true) }
+                }
             }
         }
         .padding(16)
@@ -1372,16 +1386,26 @@ struct LoggedSetEditor: View {
         }
         .onAppear {
             reps = set.reps.map(String.init) ?? ""
-            weight = set.weightKg.map { $0 == $0.rounded() ? String(Int($0)) : String($0) } ?? ""
+            weight = Self.text(set.weightKg)
+            repsRight = (set.repsRight ?? set.reps).map(String.init) ?? ""
+            weightRight = Self.text(set.weightKgRight ?? set.weightKg)
             seconds = Int(set.durationS ?? 0)
         }
         .onDisappear(perform: save)
     }
 
+    private static func text(_ kg: Double?) -> String { kg.map { $0 == $0.rounded() ? String(Int($0)) : String($0) } ?? "" }
+
     private func save() {
         var changed = false
         if let r = Int(reps), r != set.reps { set.reps = r; changed = true }
-        if let kg = Double(weight.replacingOccurrences(of: ",", with: ".")), kg != set.weightKg { set.weightKg = kg; changed = true }
+        func number(_ s: String) -> Double? { Double(s.replacingOccurrences(of: ",", with: ".")) }
+        // The right side first: where it was left to follow the left's weight, it keeps what it was logged at.
+        if bySide {
+            if let r = Int(repsRight), r != set.repsRight { set.repsRight = r; changed = true }
+            if let kg = number(weightRight), kg != set.weightKgRight { set.weightKgRight = kg; changed = true }
+        }
+        if let kg = number(weight), kg != set.weightKg { set.weightKg = kg; changed = true }
         if set.isTimed, seconds > 0, Double(seconds) != set.durationS { set.durationS = Double(seconds); changed = true }
         guard changed else { return }
         try? context.save()

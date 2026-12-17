@@ -238,6 +238,8 @@ public extension WorkoutSet {
         r.maxHR = maxHR
         r.repsRight = repsRight
         r.weightKgRight = weightKgRight
+        r.motionStart = motionStart
+        r.motionEnd = motionEnd
         return r
     }
 }

@@ -17,6 +17,8 @@ struct WidgetSnapshot: Codable, Equatable {
     /// The workout in progress, if any.
     var liveName: String?
     var liveStarted: Date?
+    /// The workout time so far while it's paused.
+    var livePaused: Double? = nil
     /// The three days before today, then today: the SF Symbol of each day's main activity, nil for a rest day.
     var daySymbols: [String?]? = nil
     /// Each of those days' activity colour as RGB, nil for a rest day, for light tinted tiles (James, 12 Dec).

@@ -58,6 +58,16 @@ enum LiveWorkout {
     }
 
     static func state(_ w: Workout) -> GymActivityAttributes.ContentState {
+        var s = sets(w)
+        s.clockStart = w.clockStart
+        if w.pausedAt != nil {
+            s.pausedElapsed = w.elapsed()
+            s.restEnds = nil   // the rest is held too, and starts again with the workout
+        }
+        return s
+    }
+
+    private static func sets(_ w: Workout) -> GymActivityAttributes.ContentState {
         let order = w.executionOrder
         let next = order.first { $0.status == .planned }
         let done = order.filter { $0.status == .completed }.count

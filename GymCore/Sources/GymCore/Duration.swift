@@ -42,7 +42,10 @@ public struct DurationModel: Sendable, Equatable {
             }
             sets.sort { $0.set.loggedAt! < $1.set.loggedAt! }
             for (a, b) in zip(sets, sets.dropFirst()) {
-                let gap = b.set.loggedAt!.timeIntervalSince(a.set.loggedAt!)
+                // Where the Watch's motion found both sets, from the end of one to the end of the next: a set
+                // logged late or early doesn't shift the time (James, 17 Dec).
+                let seen = a.set.motionEnd.flatMap { x in b.set.motionEnd.map { (from: x, to: $0) } }
+                let gap = seen.map { $0.to.timeIntervalSince($0.from) } ?? b.set.loggedAt!.timeIntervalSince(a.set.loggedAt!)
                 guard gap >= 5, gap <= 900 else { continue }
                 let follows = a.name == b.name
                 let rest = Double(a.set.restS ?? 0)
@@ -50,8 +53,10 @@ public struct DurationModel: Sendable, Equatable {
                 gaps[Key(exercise: b.name, follows: follows), default: []].append(over)
                 if follows { same.append(over) } else { change.append(over) }
                 // The time the next set took is part of the gap; what's left past it is the rest actually taken.
-                let work = b.set.durationS ?? Double(b.set.reps ?? 8) * 3.5
-                if follows, a.set.restS != nil { drift[b.name, default: []].append(gap - work - rest) }
+                // The Watch's own start of the set gives the rest exactly; without it the set's length is a guess.
+                let taken = seen.flatMap { s in b.set.motionStart.map { $0.timeIntervalSince(s.from) } }
+                    ?? gap - (b.set.durationS ?? Double(b.set.reps ?? 8) * 3.5)
+                if follows, a.set.restS != nil { drift[b.name, default: []].append(max(0, taken) - rest) }
             }
         }
         var m = DurationModel()

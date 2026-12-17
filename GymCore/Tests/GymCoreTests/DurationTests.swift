@@ -36,4 +36,18 @@ import Foundation
         ])
         #expect(DurationModel.learn([long]).overhead.isEmpty)
     }
+
+    @Test func usesTheWatchsMotionWhenItFoundBothSets() {
+        // Logged 100 s apart, but the sets really ended 130 s apart with 90 s of rest (60 s planned).
+        func seen(_ log: Double, _ start: Double, _ end: Double) -> SetRecord {
+            var s = set(log); s.motionStart = Date(timeIntervalSince1970: start); s.motionEnd = Date(timeIntervalSince1970: end); return s
+        }
+        let w = WorkoutRecord(id: UUID(), name: "A", status: .completed, source: .app, blocks: [
+            BlockRecord(kind: .single, rounds: 1, exercises: [ExerciseEntry(exercise: "Bench", sets: [
+                seen(1000, 960, 1000), seen(1100, 1090, 1130), seen(1300, 1220, 1260), seen(1400, 1350, 1390)])]),
+        ])
+        let m = DurationModel.learn([w])
+        #expect(m.overhead[.init(exercise: "bench", follows: true)] == 70)
+        #expect(m.restDrift["bench"] == 30)
+    }
 }
