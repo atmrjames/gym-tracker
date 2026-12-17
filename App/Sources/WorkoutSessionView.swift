@@ -136,6 +136,7 @@ struct WorkoutSessionView: View {
                         CountdownBanner(set: set, workout: workout)
                     } else {
                         WorkoutBar(workout: workout, open: { scrollRequest += 1 }, end: { Session.end(workout, context) }, endReminder: endReminder)
+                            .id(focusing)   // an RIR finished in full screen isn't asked again here
                     }
                 }
                 .overlay(alignment: .top) { Capsule().fill(.white.opacity(0.5)).frame(width: 36, height: 5).padding(.top, 6).allowsHitTesting(false) }
@@ -454,7 +455,7 @@ struct WorkoutBar: View {
                     Text("All sets done. Tap End when you're ready.").font(.headline)
                 }
             }
-            .onChange(of: Session.awaitingRIR(workout)?.persistentModelID) { _, id in
+            .onChange(of: Session.awaitingRIR(workout)?.persistentModelID, initial: true) { _, id in
                 if id != nil { heldID = id }
             }
             .onChange(of: workout.nextSet?.uid, initial: true) { _, _ in
@@ -684,7 +685,8 @@ struct ExerciseRows: View {
     /// The sets summed up for a folded header: "✓ 2 ramp sets · 3 × 10 × 125 kg (1/3)".
     static func summary(_ sets: [WorkoutSet]) -> String {
         groups(sets).map { g in
-            g.done == g.count && g.count > 0 ? "✓ " + g.text : g.done > 0 ? g.text + " (\(g.done)/\(g.count))" : g.text
+            // A tick only for sets done, not ones passed over.
+            g.skipped == g.count && g.count > 0 ? g.text + " skipped" : g.done == g.count && g.count > 0 ? "✓ " + g.text : g.done > 0 ? g.text + " (\(g.done)/\(g.count))" : g.text
         }.joined(separator: " · ")
     }
 
@@ -693,6 +695,7 @@ struct ExerciseRows: View {
         var ramp: Bool
         var count: Int
         var done: Int
+        var skipped = 0
         var text: String
     }
 
@@ -715,16 +718,17 @@ struct ExerciseRows: View {
         let ramps = work ? sets.filter { $0.kind == .ramp || $0.kind == .warmup } : []
         if let first = ramps.first {
             out.append(SetGroup(id: first.uid, ramp: true, count: ramps.count, done: ramps.filter { $0.status != .planned }.count,
+                             skipped: ramps.filter { $0.status == .skipped }.count,
                              text: "\(ramps.count) ramp set\(ramps.count == 1 ? "" : "s")"))
         }
         var last = ""
         for s in sets where !work || (s.kind != .ramp && s.kind != .warmup) {
             let shape = shape(s)
-            let done = s.status != .planned ? 1 : 0
+            let done = s.status != .planned ? 1 : 0, skipped = s.status == .skipped ? 1 : 0
             if let i = out.indices.last, !out[i].ramp, shape == last {
-                out[i].count += 1; out[i].done += done
+                out[i].count += 1; out[i].done += done; out[i].skipped += skipped
             } else {
-                out.append(SetGroup(id: s.uid, ramp: false, count: 1, done: done, text: shape))
+                out.append(SetGroup(id: s.uid, ramp: false, count: 1, done: done, skipped: skipped, text: shape))
             }
             last = shape
         }
