@@ -22,6 +22,7 @@ struct WorkoutSessionView: View {
     @AppStorage("workout.timeline") private var timeline = false
     @State private var connectingMachine = false
     @State private var focusing = false
+    @Environment(\.dismiss) private var dismiss
 
     private var active: Bool { workout.status == .active }
 
@@ -146,6 +147,10 @@ struct WorkoutSessionView: View {
             ToolbarItem(placement: active ? .topBarLeading : .topBarTrailing) {   // beside Back, so the clock sits centred between it and End (James, 17 Dec)
                 // Everything else is edited in place on this page (James, 15 Dec: one workout screen).
                 Menu {
+                    if workout.status == .planned {
+                        // Keep it under Planned on Home and start it later, the same day or another (James, 14 Dec).
+                        Button("Save for later", systemImage: "tray.and.arrow.down") { try? context.save(); dismiss() }
+                    }
                     Button("Rename workout", systemImage: "pencil") { renaming = workout.name; editing = true }
                     Button("Add exercise", systemImage: "plus.circle") { addingExercise = true }
                     Button("Paste plan", systemImage: "doc.on.clipboard", action: pastePlan)
