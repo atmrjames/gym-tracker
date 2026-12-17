@@ -18,8 +18,16 @@ struct FocusView: View {
     @State private var open = false
     @State private var pull: CGFloat = 0
     @State private var confirmEnd = false
+    @State private var finish: Date?
     /// The exercise whose RIR is being asked for, until its notes are done too (as in the bar).
     @State private var heldID: PersistentIdentifier?
+
+    /// Exercises whose RIR was passed over here.
+    @State private var passed: Set<PersistentIdentifier> = []
+
+    private var asking: WorkoutExercise? {
+        (Session.awaitingRIR(workout) ?? held).flatMap { passed.contains($0.persistentModelID) ? nil : $0 }
+    }
 
     private var held: WorkoutExercise? {
         heldID.flatMap { id in workout.orderedBlocks.flatMap(\.orderedExercises).first { $0.persistentModelID == id } }
@@ -41,7 +49,7 @@ struct FocusView: View {
                     .opacity(open ? 1 : 0)
                     .frame(width: rect.width, height: rect.height, alignment: .top)
                     .background(colour(t.date).gradient)
-                    .clipShape(.rect(cornerRadius: open ? 44 : 24))
+                    .clipShape(.rect(cornerRadius: open ? min(44, pull) : 24))
                     .offset(x: rect.minX, y: rect.minY)
             }
             .ignoresSafeArea()
@@ -56,7 +64,10 @@ struct FocusView: View {
         // Ended from the Watch or elsewhere.
         .onChange(of: workout.statusRaw) { if workout.status != .active { close() } }
         .onChange(of: Session.awaitingRIR(workout)?.persistentModelID, initial: true) { _, id in if id != nil { heldID = id } }
-        .onChange(of: workout.nextSet?.uid) { if Session.awaitingRIR(workout) == nil { heldID = nil } }
+        .onChange(of: workout.nextSet?.uid, initial: true) {
+            if Session.awaitingRIR(workout) == nil { heldID = nil }
+            finish = Estimates.shared.minutesLeft(workout).map { Date.now.addingTimeInterval(Double($0) * 60) }
+        }
     }
 
     private func shrink() {
@@ -79,10 +90,11 @@ struct FocusView: View {
             Spacer(minLength: 0)
             if workout.pausedAt != nil {
                 Text("PAUSED").font(.title.bold()).opacity(0.85)
-                if let next { set(next, small: true) }
+                // A timed set held part way keeps its time left on screen.
+                if let timing { timed(timing) } else if let next { set(next, small: true) }
             } else if let timing {
                 timed(timing)
-            } else if let entry = Session.awaitingRIR(workout) ?? held {
+            } else if let entry = asking {
                 if rest(now) > 0 { resting(now, size: 76) }
                 RIRPanel(entry: entry, workout: workout) { heldID = nil }
             } else if let next {
@@ -93,7 +105,8 @@ struct FocusView: View {
                 Text("All sets done").font(.largeTitle.bold())
             }
             Spacer(minLength: 0)
-            if let after = after(timing ?? next) { upNext(after) }
+            // While RIR is asked, the next set isn't on screen yet, so it's what comes next.
+            if let after = asking != nil && timing == nil && workout.pausedAt == nil ? next : after(timing ?? next) { upNext(after) }
             controls(next: next, timing: timing)
         }
     }
@@ -105,6 +118,9 @@ struct FocusView: View {
                 Button(action: shrink) { Image(systemName: "chevron.down").font(.title2.bold()).frame(width: 44, height: 44).contentShape(.rect) }
                     .accessibilityLabel("Leave full screen")
                 Spacer()
+                if let finish, workout.nextSet != nil {
+                    Text("Done ~" + finish.formatted(date: .omitted, time: .shortened)).font(.headline).opacity(0.85)
+                }
             }
             HStack(alignment: .center) {
                 Button {
@@ -214,12 +230,12 @@ struct FocusView: View {
     private func timed(_ s: WorkoutSet) -> some View {
         // Read against the clock now, as in the bar.
         TimelineView(.periodic(from: .now, by: 0.25)) { _ in
-            let leadIn = (countdown.started ?? .distantPast).timeIntervalSince(.now)
+            let leadIn = (countdown.started ?? .distantPast).timeIntervalSince(countdown.heldAt ?? .now)
             VStack(spacing: 6) {
                 name(s)
                 if leadIn > 0 {
                     Text("\(Int(leadIn.rounded(.up)))").font(.system(size: 130, weight: .heavy, design: .rounded).monospacedDigit())
-                        .contentShape(.rect).onTapGesture { countdown.startNow() }
+                        .contentShape(.rect).onTapGesture { if workout.pausedAt == nil { countdown.startNow() } }
                 } else {
                     Text(Fmt.duration((countdown.remaining(at: .now) ?? 0).rounded(.up)))
                         .font(.system(size: 110, weight: .heavy, design: .rounded).monospacedDigit()).lineLimit(1).minimumScaleFactor(0.5)
@@ -240,9 +256,9 @@ struct FocusView: View {
         HStack(spacing: 10) {
             Text("NEXT").font(.caption.bold()).opacity(0.75)
             ExerciseIcon(exercise: s.workoutExercise?.exercise, name: s.workoutExercise?.exerciseName ?? "", size: .headline, tint: .white)
-            Text(s.workoutExercise?.exerciseName ?? "").font(.headline).lineLimit(1)
+            Text(s.workoutExercise?.exerciseName ?? "").font(.headline).lineLimit(2).minimumScaleFactor(0.8)
             Spacer(minLength: 4)
-            Text(SetRow.target(s, rir: false)).font(.headline.monospacedDigit()).lineLimit(1).fixedSize()
+            Text(s.nowText).font(.headline.monospacedDigit()).lineLimit(1).fixedSize()
         }
         .padding(.horizontal, 14).padding(.vertical, 12)
         .background(.white.opacity(0.16), in: .rect(cornerRadius: 16))
@@ -265,8 +281,9 @@ struct FocusView: View {
                     side("Skip rest") { Session.skipRest(workout, context) }
                 }
             }
-            if Session.awaitingRIR(workout) != nil || held != nil {
-                EmptyView()   // the RIR buttons are the controls
+            if let entry = asking {
+                // The RIR buttons are the controls; it can still be picked in the list later.
+                if Session.awaitingRIR(workout) != nil { side("Not now") { passed.insert(entry.persistentModelID); heldID = nil } }
             } else if let next {
                 HStack(spacing: 12) {
                     side("Skip set") { Session.skip(next, true, context) }.frame(width: 110)
@@ -300,6 +317,10 @@ extension WorkoutSet {
     /// What this set will be logged as if nothing more is changed.
     func nowReps(right: Bool) -> Int? { (right ? repsRight : nil) ?? reps ?? targetRepsTop }
     func nowKg(right: Bool) -> Double? { (right ? weightKgRight : nil) ?? weightKg ?? targetWeightKg }
+    var nowText: String {
+        [isTimed ? Fmt.duration(nowSeconds) : nowReps(right: false).map { "\($0) reps" }, nowKg(right: false).map { Fmt.kg($0) }]
+            .compactMap { $0 }.joined(separator: " · ")
+    }
     var nowSeconds: Double { durationS ?? targetDurationS ?? 60 }
 
     /// The next weight the exercise's equipment has, up or down; 2.5 kg steps where that isn't known.
