@@ -1334,12 +1334,7 @@ struct LoggedSetEditor: View {
         .padding(16)
         .frame(width: 280)
         .presentationCompactAdaptation(.popover)
-        .toolbar {
-            ToolbarItemGroup(placement: .keyboard) {
-                Spacer()
-                Button("Done") { hideKeyboard() }.buttonStyle(.borderedProminent).bold()
-            }
-        }
+        // The workout screen's own Done shows above the keyboard here too.
         .onAppear {
             reps = set.reps.map(String.init) ?? ""
             weight = Self.text(set.weightKg)
