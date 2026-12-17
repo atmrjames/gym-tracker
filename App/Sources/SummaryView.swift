@@ -84,6 +84,13 @@ struct SummarySections<Exercises: View>: View {
             } else if let weatherProblem {
                 info("Weather", "thermometer.medium", weatherProblem).foregroundStyle(.secondary)
             }
+            if let lat = workout.latitude, let lon = workout.longitude {
+                LabeledContent {
+                    if let url = WorkoutPlace.mapsURL(latitude: lat, longitude: lon, name: workout.placeName) {
+                        Link(workout.placeName ?? String(format: "%.4f, %.4f", lat, lon), destination: url)
+                    }
+                } label: { Label("Location", systemImage: "mappin.and.ellipse") }
+            }
             if let s = summary, !s.musclesWorked.isEmpty {
                 info("Muscles", "figure.strengthtraining.traditional", s.musclesWorked.map(\.displayName).joined(separator: ", "))
             }

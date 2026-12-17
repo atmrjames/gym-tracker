@@ -26,6 +26,8 @@ import GymCore
     public var availableKg: [Double] = []
     public var perSide: Bool = false
     public var notes: String?
+    /// A photo of the piece at his gym (James, 16 Dec), JPEG, kept outside the database row.
+    @Attribute(.externalStorage) public var photo: Data?
     public var gym: Gym?
     /// Exercises done on this piece (many to many: a cable station serves many exercises, and an exercise
     /// such as Dumbbell Bench Press uses dumbbells and the bench).
@@ -81,6 +83,10 @@ import GymCore
     /// WeatherKit's description ("Mostly Cloudy") and its SF Symbol ("cloud.sun.fill").
     public var weatherCondition: String?
     public var weatherSymbol: String?
+    /// Where the workout was, from one GPS fix at the start (James, 16 Dec), and its place name.
+    public var latitude: Double?
+    public var longitude: Double?
+    public var placeName: String?
     /// Average and peak heart rate across the workout (bpm), from Apple Health or the Watch's readings.
     public var avgHeartRate: Double?
     public var maxHeartRate: Double?

@@ -315,7 +315,7 @@ struct SetEditor: View {
                         NumberField(label: "Reps (low)", digits: 0, value: int(\.targetRepsMin))
                         NumberField(label: "Reps (high)", digits: 0, value: int(\.targetRepsMax))
                         NumberField(label: "Weight (kg)", digits: 2, value: $set.targetWeightKg)
-                        NumberField(label: "Time (seconds)", digits: 0, value: $set.targetDurationS)
+                        DurationField(label: "Time", value: $set.targetDurationS)
                         NumberField(label: "RIR", digits: 0, value: int(\.targetRIR))
                     }
                 } else {
@@ -326,7 +326,7 @@ struct SetEditor: View {
                         NumberField(label: "Reps right", digits: 0, value: int(\.repsRight))
                         NumberField(label: "Weight right (kg)", digits: 2, value: $set.weightKgRight)
                     }
-                    NumberField(label: "Time (seconds)", digits: 0, value: $set.durationS)
+                    DurationField(label: "Time", value: $set.durationS)
                     NumberField(label: "Distance (km)", digits: 2, value: Binding(get: { set.distanceM.map { $0 / 1000 } }, set: { set.distanceM = $0.map { $0 * 1000 } }))
                 }
                 }
@@ -376,6 +376,34 @@ struct SetEditor: View {
 
 }
 
+/// A set's time as m:ss, changed on the same wheels as in the workout, not typed seconds (James, 16 Dec). Kept as
+/// the wheels turn; tap away to close.
+struct DurationField: View {
+    let label: String
+    @Binding var value: Double?
+    @State private var picking = false
+    /// A time already over the limit (a long ride) still shows and keeps its length.
+    @State private var most = Limits.durationS
+
+    var body: some View {
+        LabeledContent(label) {
+            Button(value.map { Fmt.duration($0) } ?? "–") {
+                hideKeyboard()
+                most = max(Limits.durationS, Int(value ?? 0))
+                picking = true
+            }
+            .monospacedDigit()
+            .popover(isPresented: $picking) {
+                DurationWheels(seconds: Binding(get: { Int(value ?? 0) }, set: { value = $0 > 0 ? Double($0) : nil }),
+                               step: 1, maxSeconds: most)
+                    .padding(20)
+                    .frame(width: 250)
+                    .presentationCompactAdaptation(.popover)
+            }
+        }
+    }
+}
+
 /// A number typed as text and written back on every keystroke. TextField(value:format:) only writes back when
 /// the field loses focus, which a decimal pad (no return key) and a dismissed sheet can skip, losing the edit.
 struct NumberField: View {
@@ -421,7 +449,6 @@ struct NumberField: View {
         let l = label.lowercased()
         if l.contains("reps") { return Double(Limits.reps) }
         if l.contains("kg") { return Limits.weightKg }
-        if l.contains("time") { return Double(Limits.durationS) }
         if l == "rir" { return 10 }
         return .greatestFiniteMagnitude
     }

@@ -12,7 +12,10 @@ import GymStore
 enum WorkoutWeather {
     /// At Start: current conditions.
     static func record(_ workout: Workout, _ context: ModelContext) {
-        Task { _ = await fill(workout, context) }
+        Task {
+            _ = await fill(workout, context)
+            await WorkoutPlace.record(workout, context)
+        }
     }
 
     /// Fills in a recent app workout's weather if it's missing. Returns why it couldn't, for the summary to show;
@@ -56,6 +59,14 @@ enum WorkoutWeather {
     /// One fix, asking for permission the first time; nil if refused or nothing within a minute (time to answer
     /// the permission prompt).
     static func location() async -> CLLocation? {
+        // One fix serves the weather and the place at the start.
+        if let last = lastFix, last.timestamp > .now.addingTimeInterval(-120) { return last }
+        lastFix = await freshLocation()
+        return lastFix
+    }
+    private static var lastFix: CLLocation?
+
+    private static func freshLocation() async -> CLLocation? {
         let session = CLServiceSession(authorization: .whenInUse)
         defer { session.invalidate() }
         return await withTaskGroup(of: CLLocation?.self) { group in
@@ -124,5 +135,34 @@ struct HealthWeather {
             condition = d.name
             symbol = d.symbol
         }
+    }
+}
+
+/// Where a workout was (James, 16 Dec: location for every workout). The app's own: one fix at the start and its
+/// place name. Health's runs and walks carry their route; indoor ones have none.
+@MainActor
+enum WorkoutPlace {
+    static func record(_ workout: Workout, _ context: ModelContext) async {
+        guard workout.latitude == nil, !workout.isTest, let location = await WorkoutWeather.location() else { return }
+        workout.latitude = location.coordinate.latitude
+        workout.longitude = location.coordinate.longitude
+        workout.placeName = await name(location)
+        try? context.save()
+    }
+
+    /// "Anytime Fitness, Surry Hills": a point of interest or street, then the suburb.
+    static func name(_ location: CLLocation) async -> String? {
+        guard let p = try? await CLGeocoder().reverseGeocodeLocation(location).first else { return nil }
+        var parts: [String] = []
+        for part in [p.areasOfInterest?.first ?? p.name, p.subLocality ?? p.locality] {
+            if let part, !parts.contains(part) { parts.append(part) }
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: ", ")
+    }
+
+    static func mapsURL(latitude: Double, longitude: Double, name: String?) -> URL? {
+        var c = URLComponents(string: "https://maps.apple.com/")!
+        c.queryItems = [URLQueryItem(name: "ll", value: "\(latitude),\(longitude)"), URLQueryItem(name: "q", value: name ?? "Workout")]
+        return c.url
     }
 }
