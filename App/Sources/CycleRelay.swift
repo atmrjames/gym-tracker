@@ -1,5 +1,8 @@
 import Foundation
 import WatchConnectivity
+import SwiftData
+import GymCore
+import GymStore
 
 /// Sends the cycle snapshot to the Watch for its complication. Application context always holds the latest (the
 /// Watch reads it when it next wakes); while a complication is on the watch face, a complication transfer also
@@ -52,6 +55,10 @@ enum MotionFiles {
         let dest = folder.appendingPathComponent(name)
         try? FileManager.default.removeItem(at: dest)
         try? FileManager.default.moveItem(at: url, to: dest)
+        Task { @MainActor in
+            try? await Task.sleep(for: .seconds(5))   // let the workout finish saving first
+            await analyse()
+        }
     }
 
     static var files: [URL] {
@@ -64,4 +71,36 @@ enum MotionFiles {
     }
 
     static func deleteAll() { for f in files { try? FileManager.default.removeItem(at: f) } }
+}
+
+extension MotionFiles {
+    @MainActor static var container: ModelContainer?
+
+    /// Finds each recording's sets in its workout and stores when they were actually done (RestDetector).
+    /// A recording is done once its workout is finished; one older than a week is given up on.
+    @MainActor static func analyse() async {
+        guard let container else { return }
+        var done = Set(UserDefaults.standard.stringArray(forKey: "motion.analysed") ?? [])
+        for f in files where !done.contains(f.lastPathComponent) {
+            let parts = f.deletingPathExtension().lastPathComponent.split(separator: "_")
+            let started = Double(parts.first ?? "") ?? 0
+            guard parts.count == 2, let id = UUID(uuidString: String(parts[1])) else { done.insert(f.lastPathComponent); continue }
+            let url = f
+            let finished = (try? await Background.write(container) { ctx -> Bool in
+                let completed = WorkoutStatus.completed.rawValue
+                var d = FetchDescriptor<Workout>(predicate: #Predicate { $0.uid == id })
+                d.fetchLimit = 1
+                guard let w = try ctx.fetch(d).first, w.statusRaw == completed else { return false }
+                guard let data = try? Data(contentsOf: url), let rec = RestDetector.read(data) else { return true }
+                let sets = w.orderedBlocks.flatMap(\.orderedExercises).flatMap(\.orderedSets)
+                    .filter { $0.statusRaw == SetStatus.completed.rawValue && $0.loggedAt != nil }
+                let spans = RestDetector.detect(rec, logged: sets.map { (id: $0.uid, at: $0.loggedAt!) })
+                for s in sets { if let sp = spans[s.uid] { s.motionStart = sp.start; s.motionEnd = sp.end } }
+                try ctx.save()
+                return true
+            }) ?? false
+            if finished || Date.now.timeIntervalSince1970 - started > 7 * 86400 { done.insert(f.lastPathComponent) }
+        }
+        UserDefaults.standard.set(Array(done), forKey: "motion.analysed")
+    }
 }
