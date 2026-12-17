@@ -177,13 +177,16 @@ enum Session {
     static func log(_ set: WorkoutSet, reps: Int?, weightKg: Double?, durationS: Double?, distanceM: Double?,
                     repsRight: Int? = nil, weightKgRight: Double? = nil,
                     in workout: Workout, _ context: ModelContext) {
+        if Countdown.shared.setID == set.uid { Countdown.shared.cancel() }   // logged another way: no "Time" alert later
         let previous = workout.executionOrder.filter { $0.status == .completed }.compactMap(\.loggedAt).max()
         set.reps = reps
         set.weightKg = weightKg
         set.repsRight = repsRight
         set.weightKgRight = weightKgRight
         set.durationS = durationS
-        set.distanceM = distanceM
+        // A timed set on a connected treadmill, bike or rower takes the distance it covered (James, 15 Dec).
+        set.distanceM = distanceM ?? (set.isTimed && MachineLink.shared.isConnected ? MachineLink.shared.distanceSinceMark() : nil)
+        MachineLink.shared.mark()
         // Rest ends when it ends, or when the next set is logged early: never after the set itself.
         let now = Date.now
         set.startedAt = ([workout.restEndsAt, previous].compactMap { $0 }.max() ?? workout.startedAt).map { min($0, now) }
@@ -203,6 +206,7 @@ enum Session {
     }
 
     static func skip(_ set: WorkoutSet, _ skipped: Bool, _ context: ModelContext) {
+        if skipped, Countdown.shared.setID == set.uid { Countdown.shared.cancel() }
         set.statusRaw = (skipped ? SetStatus.skipped : .planned).rawValue
         save(context)
         LiveWorkout.update(set.workoutExercise?.block?.workout)
@@ -225,6 +229,7 @@ enum Session {
     static func pause(_ workout: Workout, _ context: ModelContext) {
         guard workout.status == .active, workout.pausedAt == nil else { return }
         workout.pausedAt = .now
+        Countdown.shared.hold()
         UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: ["rest"])
         save(context)
         LiveWorkout.update(workout)
@@ -236,6 +241,7 @@ enum Session {
         workout.pausedS = (workout.pausedS ?? 0) + paused
         workout.recordPause(from: since, to: .now)
         workout.pausedAt = nil
+        Countdown.shared.release()
         if let ends = workout.restEndsAt, ends > since {
             startRest(seconds: Int(ends.timeIntervalSince(since).rounded()), workout)
         }
@@ -306,6 +312,8 @@ final class Countdown {
     @ObservationIgnored private var pending: (set: WorkoutSet, workout: Workout, context: ModelContext)?
     @ObservationIgnored private var task: Task<Void, Never>?
     @ObservationIgnored private var leadInTask: Task<Void, Never>?
+    /// When the workout was paused with this running: the time left is held until it resumes.
+    private(set) var heldAt: Date?
 
     func running(in workout: Workout) -> WorkoutSet? {
         guard let setID, let pending, pending.workout === workout, pending.set.status == .planned, pending.set.uid == setID else { return nil }
@@ -324,12 +332,35 @@ final class Countdown {
         self.seconds = seconds
         started = Date.now.addingTimeInterval(leadIn)
         ends = Date.now.addingTimeInterval(leadIn + seconds)
-        let total = leadIn + seconds
+        MachineLink.shared.mark()   // a connected machine's distance for this set counts from here
         pending = (set, workout, context)
         Session.skipRest(workout, context)
+        run(leadIn: leadIn)
+    }
+
+    /// Pausing the workout holds the timer, as it does the rest: it must not run out and log a set while paused.
+    func hold() {
+        guard pending != nil, heldAt == nil else { return }
+        heldAt = .now
+        stopClock()
+    }
+
+    func release() {
+        guard let held = heldAt, let started, let ends else { return }
+        let paused = Date.now.timeIntervalSince(held)
+        heldAt = nil
+        self.started = started.addingTimeInterval(paused)
+        self.ends = ends.addingTimeInterval(paused)
+        run(leadIn: max(0, started.timeIntervalSince(held)).rounded(.up), resumed: true)
+    }
+
+    /// The alert, the 3, 2, 1 and the logging at zero, from now to the end.
+    private func run(leadIn: Double, resumed: Bool = false) {
+        guard let pending, let ends, let id = setID else { return }
+        let total = max(0.1, ends.timeIntervalSinceNow)
         let content = UNMutableNotificationContent()
         content.title = "Time"
-        content.body = "\(set.workoutExercise?.exerciseName ?? "Set") done"
+        content.body = "\(pending.set.workoutExercise?.exerciseName ?? "Set") done"
         content.sound = .default
         UNUserNotificationCenter.current().add(UNNotificationRequest(
             identifier: "countdown", content: content,
@@ -344,7 +375,7 @@ final class Countdown {
                 }
                 UINotificationFeedbackGenerator().notificationOccurred(.warning)
             }
-        } else {
+        } else if !resumed {
             UINotificationFeedbackGenerator().notificationOccurred(.warning)
         }
         task = Task { [weak self] in
@@ -364,7 +395,7 @@ final class Countdown {
 
     func finish(_ id: UUID? = nil) {
         guard let pending, let started, let ends, id == nil || id == setID else { return }
-        let seconds = max(0, min(Date.now, ends).timeIntervalSince(started)).rounded()
+        let seconds = max(0, min(heldAt ?? .now, ends).timeIntervalSince(started)).rounded()
         cancel()
         UINotificationFeedbackGenerator().notificationOccurred(.success)
         guard pending.set.status == .planned, seconds > 0 else { return }
@@ -376,18 +407,23 @@ final class Countdown {
     /// was set (James, 16 Dec).
     func remaining(at date: Date = .now) -> Double? {
         guard let ends else { return nil }
-        return max(0, min(seconds, ends.timeIntervalSince(date)))
+        return max(0, min(seconds, ends.timeIntervalSince(heldAt ?? date)))
     }
 
     func cancel() {
-        task?.cancel()
-        task = nil
-        leadInTask?.cancel()
-        leadInTask = nil
+        stopClock()
+        heldAt = nil
         setID = nil
         started = nil
         ends = nil
         pending = nil
+    }
+
+    private func stopClock() {
+        task?.cancel()
+        task = nil
+        leadInTask?.cancel()
+        leadInTask = nil
         UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: ["countdown"])
     }
 }

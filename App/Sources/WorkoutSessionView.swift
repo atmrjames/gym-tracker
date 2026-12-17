@@ -20,6 +20,7 @@ struct WorkoutSessionView: View {
     @AppStorage("workout.compact") private var compact = false
     /// Exercises in the order they were done, not the plan's (James, 15 Dec).
     @AppStorage("workout.timeline") private var timeline = false
+    @State private var connectingMachine = false
 
     private var active: Bool { workout.status == .active }
 
@@ -151,6 +152,8 @@ struct WorkoutSessionView: View {
                     Button("Rename workout", systemImage: "pencil") { renaming = workout.name; editing = true }
                     Button("Add exercise", systemImage: "plus.circle") { addingExercise = true }
                     Button("Paste plan", systemImage: "doc.on.clipboard", action: pastePlan)
+                    Button(MachineLink.shared.isConnected ? "Machine: \(MachineLink.shared.connectedName ?? "")" : "Connect machine",
+                           systemImage: "antenna.radiowaves.left.and.right") { connectingMachine = true }
                     Menu("Add stretch", systemImage: "figure.flexibility") {
                         ForEach(Stretches.all) { s in
                             Button(s.name) { WorkoutEdit.addStretch(s, to: workout, context); LiveWorkout.update(workout) }
@@ -199,6 +202,8 @@ struct WorkoutSessionView: View {
                 }
             }
         }
+        .safeAreaInset(edge: .top, spacing: 0) { MachineStrip() }
+        .sheet(isPresented: $connectingMachine) { NavigationStack { MachinePicker() } }
         .sheet(isPresented: $addingExercise) {
             NavigationStack {
                 ExercisePicker(title: "Add exercise", library: library) {

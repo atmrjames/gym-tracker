@@ -192,6 +192,9 @@ import GymCore
     public var legacyMultiplier: Double?
     public var legacyIncline: Double?
     public var legacyResistance: Double?
+    /// When the Watch's motion says the set was actually being done (RestDetector), filled after the workout.
+    public var motionStart: Date?
+    public var motionEnd: Date?
     public var workoutExercise: WorkoutExercise?
 
     public init(uid: UUID, order: Int) { self.uid = uid; self.order = order }
