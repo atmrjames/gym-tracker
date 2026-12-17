@@ -164,6 +164,12 @@ struct SummarySections<Exercises: View>: View {
             if let rpe = workout.sessionRPE, !choosingEffort {
                 Button { withAnimation { choosingEffort = true } } label: { EffortRow(score: Int(rpe)) }.buttonStyle(.plain)
             } else {
+                // A suggestion from his past ratings, ringed until he picks (James, 15 Dec: estimate my effort).
+                let suggested = workout.sessionRPE == nil ? Estimates.shared.suggestedEffort(workout) : nil
+                if let suggested {
+                    Text("Suggested: \(suggested) \(EffortBand.allCases.first { $0.scores.contains(suggested) }?.name ?? ""). Tap a number to save.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
                 HStack(spacing: 4) {
                     ForEach(1...10, id: \.self) { n in
                         let chosen = workout.sessionRPE == Double(n)
@@ -178,7 +184,8 @@ struct SummarySections<Exercises: View>: View {
                             Text("\(n)").font(.headline.monospacedDigit())
                                 .foregroundStyle(chosen ? .white : EffortScale.colour(n))
                                 .frame(maxWidth: .infinity, minHeight: 34)
-                                .background(EffortScale.colour(n).opacity(chosen ? 1 : 0.18), in: .rect(cornerRadius: 8))
+                                .background(EffortScale.colour(n).opacity(chosen ? 1 : suggested == n ? 0.45 : 0.18), in: .rect(cornerRadius: 8))
+                                .overlay { if suggested == n { RoundedRectangle(cornerRadius: 8).stroke(EffortScale.colour(n), lineWidth: 2) } }
                         }
                     }
                 }

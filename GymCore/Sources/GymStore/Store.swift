@@ -294,7 +294,7 @@ public struct GymStore {
         return try context.fetch(FetchDescriptor(predicate: recent, sortBy: [SortDescriptor(\.startedAt)])).map(Self.record)
     }
 
-    static func record(_ w: Workout) -> WorkoutRecord {
+    public static func record(_ w: Workout) -> WorkoutRecord {
         var r = WorkoutRecord(id: w.uid, planID: w.planID, name: w.name, status: WorkoutStatus(rawValue: w.statusRaw) ?? .completed,
                               source: WorkoutSource(rawValue: w.sourceRaw) ?? .app, plannedFor: w.plannedFor, startedAt: w.startedAt,
                               estimatedMinutes: w.estimatedMinutes, legacyDate: w.legacyDate,
