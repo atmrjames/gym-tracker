@@ -146,7 +146,7 @@ struct WorkoutSessionView: View {
                 // In the app's accent colour, so it's easy to find (James, 16 Dec).
                 Button("Done") { hideKeyboard() }.buttonStyle(.borderedProminent).bold()
             }
-            ToolbarItem(placement: .topBarTrailing) {
+            ToolbarItem(placement: active ? .topBarLeading : .topBarTrailing) {   // beside Back, so the clock sits centred between it and End (James, 17 Dec)
                 // Everything else is edited in place on this page (James, 15 Dec: one workout screen).
                 Menu {
                     Button("Rename workout", systemImage: "pencil") { renaming = workout.name; editing = true }
@@ -1000,11 +1000,14 @@ struct SetRow: View {
             if self.set.status == .planned, rest > 0 {
                 Button { pickingRest = true } label: {
                     // Icon right beside its time (James, 15 Dec: they sat far apart as a Label).
+                    // A tinted capsule, easier to spot and to tap (James, 17 Dec: more prominent).
                     HStack(spacing: 4) {
                         Image(systemName: "timer")
-                        Text(Fmt.duration(Double(rest)) + " rest")
+                        Text(Fmt.duration(Double(rest)) + " rest").monospacedDigit()
                     }
-                    .font(.caption).foregroundStyle(.indigo)
+                    .font(.subheadline.weight(.semibold)).foregroundStyle(.indigo)
+                    .padding(.horizontal, 10).padding(.vertical, 4)
+                    .background(Color.indigo.opacity(0.14), in: .capsule)
                 }
                 // A small picker beside what it changes, not a sheet from the bottom (James, 15 Dec).
                 .popover(isPresented: $pickingRest) {
@@ -1234,12 +1237,11 @@ struct DurationPickerSheet: View {
     }
 
     var body: some View {
-        VStack(spacing: 4) {
-            Text(title).font(.subheadline.bold()).lineLimit(1).minimumScaleFactor(0.8)
-            DurationWheels(seconds: $seconds, maxSeconds: maxSeconds)
-        }
-        .padding(20)
-        .frame(width: 250)
+        // Just the wheels: no header, little padding (James, 17 Dec).
+        DurationWheels(seconds: $seconds, maxSeconds: maxSeconds)
+            .accessibilityLabel(title)
+        .padding(.horizontal, 8).padding(.vertical, 4)
+        .frame(width: 220)
         .presentationCompactAdaptation(.popover)
         .presentationDetents([.height(220)])   // when shown as a sheet (from a menu)
         .onDisappear { if seconds != initial { done(seconds) } }

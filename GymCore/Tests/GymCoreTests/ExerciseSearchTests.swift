@@ -20,4 +20,10 @@ import Testing
         #expect(ExerciseSearch.matches("curl", name: "Leg Curl"))
         #expect(!ExerciseSearch.matches("squat", name: "Leg Curl"))
     }
+
+    @Test func partTypedAlternativeNames() {
+        #expect(ExerciseSearch.matches("Chest P", name: "Machine Bench Press"))
+        #expect(ExerciseSearch.matches("chest pr", name: "Bench Press"))
+        #expect(!ExerciseSearch.matches("Chest P", name: "Leg Press"))
+    }
 }

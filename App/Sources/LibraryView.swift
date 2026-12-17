@@ -264,8 +264,12 @@ struct ExerciseDetailView: View {
                 Spacer()
                 if let trend = Self.trend(points.map { ($0.date, $0.value) }) {
                     let perMonth = trend.slopePerDay * 30.4
-                    Label(String(format: "Trend %@%.1f a month", perMonth >= 0 ? "+" : "−", abs(perMonth)), systemImage: "line.diagonal")
-                        .foregroundStyle(.orange)
+                    // Icon tight against its label (James, 17 Dec).
+                    HStack(spacing: 3) {
+                        Image(systemName: "line.diagonal")
+                        Text(String(format: "Trend %@%.1f a month", perMonth >= 0 ? "+" : "−", abs(perMonth)))
+                    }
+                    .foregroundStyle(.orange)
                 }
             }
             .font(.caption2).foregroundStyle(.secondary)
