@@ -22,6 +22,7 @@ struct WorkoutSessionView: View {
     @AppStorage("workout.timeline") private var timeline = false
     @State private var connectingMachine = false
     @State private var focusing = false
+    @State private var headerFrames = HeaderFrames()
     @Environment(\.dismiss) private var dismiss
 
     private var active: Bool { workout.status == .active }
@@ -117,6 +118,19 @@ struct WorkoutSessionView: View {
             let target = Session.awaitingRIR(workout)?.orderedSets.last?.uid ?? workout.nextSet?.uid
             if let target { withAnimation { proxy.scrollTo(target, anchor: .center) } }
         }
+        }
+        // Exercise headers dragged to a new place (James, 15 and 17 Dec).
+        .environment(\.headerFrames, headerFrames)
+        .overlay(alignment: .topLeading) {
+            if let moving = headerFrames.dragging {
+                Label(moving.exerciseName, systemImage: "line.3.horizontal").font(.headline)
+                    .padding(.horizontal, 14).padding(.vertical, 10).background(.regularMaterial, in: .capsule).shadow(radius: 6)
+                    .allowsHitTesting(false)
+                    .visualEffect { [point = headerFrames.point] content, g in
+                        // Above the finger, so it's seen.
+                        content.offset(x: point.x - g.frame(in: .global).midX, y: point.y - g.frame(in: .global).midY - 34)
+                    }
+            }
         }
         // The rest timer floats above the list, so starting or ending a rest never shifts what you're looking at.
         .safeAreaInset(edge: .bottom) {
@@ -691,6 +705,7 @@ struct ExerciseHeader: View {
     @State private var noting = false
     @State private var noteText = ""
     @State private var library = ExerciseLibrary()
+    @Environment(\.headerFrames) private var frames
     /// Last time's working sets: looked up once when the row appears, not on every redraw while scrolling.
     @State private var last: (date: Date?, sets: [WorkoutSet]) = (nil, [])
 
@@ -779,15 +794,27 @@ struct ExerciseHeader: View {
         // Grey, so it never looks like the set that's up next, which is tinted (James, 15 Dec).
         .background(Color(.secondarySystemFill), in: .rect(cornerRadius: 12))
         // Press and hold, then drag onto another exercise to move it there (James, 15 and 17 Dec).
-        .draggable(WorkoutEdit.dragKey(entry)) {
-            Label(entry.exerciseName, systemImage: "line.3.horizontal").padding(8).background(.regularMaterial, in: .capsule)
+        .opacity(frames?.dragging === entry ? 0.4 : 1)
+        .overlay {
+            if frames?.target === entry { RoundedRectangle(cornerRadius: 12).stroke(.tint, lineWidth: 2) }
         }
-        .dropDestination(for: String.self) { items, _ in
-            guard let key = items.first, workout.status != .completed else { return false }
-            let moved = WorkoutEdit.drop(key, onto: entry, in: workout, context)
-            if moved { LiveWorkout.update(workout) }
-            return moved
-        }
+        .gesture(HoldAndDrag { phase, point in
+            guard let frames, workout.status != .completed else { return }
+            switch phase {
+            case .began: frames.begin(entry, at: point)
+            case .changed: frames.move(to: point)
+            case .ended:
+                let target = frames.target
+                frames.stop()
+                guard let target else { return }
+                withAnimation(.smooth(duration: 0.25)) {
+                    if WorkoutEdit.drop(entry, onto: target, in: workout, context) { LiveWorkout.update(workout) }
+                }
+            default: frames.stop()
+            }
+        })
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { frames?.set($0, for: entry) }
+        .onDisappear { frames?.remove(entry) }
         .task(id: entry.exerciseName) { last = entry.lastTime(excluding: workout) }
         .alert(entry.exerciseName, isPresented: $noting) {
             TextField("Note", text: $noteText)
@@ -819,6 +846,54 @@ struct ExerciseHeader: View {
         .font(.body)
         .padding()
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+/// Where each exercise header on screen is, the one being dragged and the one it would land on.
+@MainActor @Observable final class HeaderFrames {
+    @ObservationIgnored private var frames: [PersistentIdentifier: (entry: WorkoutExercise, top: CGFloat)] = [:]
+    private(set) var dragging: WorkoutExercise?
+    private(set) var target: WorkoutExercise?
+    private(set) var point = CGPoint.zero
+
+    func set(_ frame: CGRect, for entry: WorkoutExercise) { frames[entry.persistentModelID] = (entry, frame.minY) }
+    func remove(_ entry: WorkoutExercise) { frames[entry.persistentModelID] = nil }
+
+    func begin(_ entry: WorkoutExercise, at p: CGPoint) {
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+        dragging = entry
+        move(to: p)
+    }
+
+    func move(to p: CGPoint) {
+        point = p
+        // The exercise whose header or sets are under the finger: the last header above it, else the first on screen.
+        let sorted = frames.values.sorted { $0.top < $1.top }
+        let under = (sorted.last { $0.top <= p.y } ?? sorted.first)?.entry
+        let new = under?.block === dragging?.block ? nil : under   // a superset moves as one
+        if new !== target { target = new }
+    }
+
+    func stop() { dragging = nil; target = nil }
+}
+
+extension EnvironmentValues {
+    @Entry var headerFrames: HeaderFrames? = nil
+}
+
+/// Press and hold, then drag, in screen coordinates (a named space doesn't reach inside a List's rows). A gesture of our own: a List never hands system
+/// drops to its rows or to itself, so a dragged header always flew back (17 Dec). Scrolling still wins until the hold.
+struct HoldAndDrag: UIGestureRecognizerRepresentable {
+    let action: @MainActor (UIGestureRecognizer.State, CGPoint) -> Void
+
+    func makeUIGestureRecognizer(context: Context) -> UILongPressGestureRecognizer {
+        let g = UILongPressGestureRecognizer()
+        g.minimumPressDuration = 0.35
+        return g
+    }
+
+    func handleUIGestureRecognizerAction(_ recognizer: UILongPressGestureRecognizer, context: Context) {
+        action(recognizer.state, recognizer.location(in: nil))
     }
 }
 

@@ -94,19 +94,13 @@ enum WorkoutEdit {
         try? context.save()
     }
 
-    /// What a dragged exercise header carries: its block's order and its place in the block.
-    static func dragKey(_ entry: WorkoutExercise) -> String { "gym-exercise:\(entry.block?.order ?? -1):\(entry.order)" }
-
     /// A header dropped on another exercise: its whole block (a superset moves together) goes to where that
     /// exercise's block is, before it when moving up and after it when moving down. Ramp-only blocks linked to it
     /// move with it.
-    static func drop(_ key: String, onto target: WorkoutExercise, in workout: Workout, _ context: ModelContext) -> Bool {
-        let parts = key.split(separator: ":")
-        guard parts.count == 3, parts[0] == "gym-exercise", let order = Int(parts[1]),
-              let targetBlock = target.block else { return false }
+    static func drop(_ entry: WorkoutExercise, onto target: WorkoutExercise, in workout: Workout, _ context: ModelContext) -> Bool {
+        guard let moving = entry.block, let targetBlock = target.block, moving !== targetBlock else { return false }
         let blocks = workout.orderedBlocks
-        guard let moving = blocks.first(where: { $0.order == order }), moving !== targetBlock,
-              let from = blocks.firstIndex(of: moving), let to = blocks.firstIndex(of: targetBlock) else { return false }
+        guard let from = blocks.firstIndex(of: moving), let to = blocks.firstIndex(of: targetBlock) else { return false }
         let group = blocks.filter { $0 === moving || ($0.linkedToOrder == moving.order && $0 !== targetBlock) }
         var rest = blocks.filter { b in !group.contains { $0 === b } }
         guard let at = rest.firstIndex(of: targetBlock) else { return false }
