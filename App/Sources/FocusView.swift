@@ -300,7 +300,7 @@ struct FocusView: View {
                     main(next.isTimed ? "Start" : "Log", next.isTimed ? "stopwatch.fill" : "checkmark", tint) { Session.logNext(workout, context) }
                 }
             } else {
-                main("End workout", "flag.checkered", .green) { confirmEnd = true }
+                main("End workout", "flag.checkered", .green) { confirmEnd = false; Task { confirmEnd = true } }
                     .confirmationDialog("End workout?", isPresented: $confirmEnd, titleVisibility: .visible) {
                         Button("End workout", role: .destructive, action: end)
                         Button("Go back and fill in", role: .cancel) {}

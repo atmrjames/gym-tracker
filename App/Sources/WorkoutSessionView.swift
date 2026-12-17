@@ -207,7 +207,8 @@ struct WorkoutSessionView: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     // The confirmation is attached to the button so it opens from it, not at the foot of the screen.
-                    Button("End") { confirmEnd = true }
+                    // Cleared first: tapping away from the dialog can leave this true, and then End did nothing.
+                    Button("End") { confirmEnd = false; Task { confirmEnd = true } }
                         .confirmationDialog("End workout?", isPresented: $confirmEnd, titleVisibility: .visible) {
                             Button("End workout", role: .destructive) { Session.end(workout, context) }
                             Button("Go back and fill in", role: .cancel) {}
@@ -442,7 +443,7 @@ struct WorkoutBar: View {
                         Text("All sets done").font(.title3.bold())
                         Spacer()
                         // The confirmation opens from this button, not the top bar's End (James, 15 Dec).
-                        Button { confirmEnd = true } label: {
+                        Button { confirmEnd = false; Task { confirmEnd = true } } label: {
                             Label("End workout", systemImage: "flag.checkered").font(.headline).padding(.horizontal, 14).padding(.vertical, 10)
                         }
                         .buttonStyle(BarButtonStyle(colour: .green))
