@@ -1433,6 +1433,14 @@ struct TimelineRows: View {
                 ForEach(card.chunks) { c in
                     TimelineChunk(chunk: c, workout: workout, next: next, active: active, rests: rests, compact: compact)
                 }
+            } header: {
+                if compact, let block = card.chunks.first?.entry.block {
+                    if block.kindRaw != BlockType.single.rawValue {
+                        Text("\(block.kindRaw.capitalized) · \(block.rounds) round\(block.rounds == 1 ? "" : "s")")
+                    } else if card.chunks.count > 1 {
+                        Text("Warm-up")
+                    }
+                }
             }
         }
     }

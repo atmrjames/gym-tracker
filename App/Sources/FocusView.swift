@@ -99,7 +99,8 @@ struct FocusView: View {
                 RIRPanel(entry: entry, workout: workout) { heldID = nil }
             } else if let next {
                 if rest(now) > 0 { resting(now, size: 80) }
-                set(next, small: rest(now) > 0)
+                // Ahead of the space above and below it, which squeezed its numbers.
+                set(next, small: rest(now) > 0).layoutPriority(1)
             } else {
                 Image(systemName: "checkmark.circle.fill").font(.system(size: 72))
                 Text("All sets done").font(.largeTitle.bold())
@@ -159,11 +160,13 @@ struct FocusView: View {
         }
     }
 
-    private func name(_ s: WorkoutSet) -> some View {
-        VStack(spacing: 8) {
-            ExerciseIcon(exercise: s.workoutExercise?.exercise, name: s.workoutExercise?.exerciseName ?? "", size: .largeTitle, tint: .white)
-            Text(s.workoutExercise?.exerciseName ?? "").font(.system(size: 36, weight: .bold)).multilineTextAlignment(.center)
-                .lineLimit(2).minimumScaleFactor(0.6)
+    /// The icon over the name; beside it in a rest, which needs the height.
+    private func name(_ s: WorkoutSet, beside: Bool = false) -> some View {
+        let layout = beside ? AnyLayout(HStackLayout(spacing: 12)) : AnyLayout(VStackLayout(spacing: 8))
+        return layout {
+            ExerciseIcon(exercise: s.workoutExercise?.exercise, name: s.workoutExercise?.exerciseName ?? "", size: beside ? .title : .largeTitle, tint: .white)
+            Text(s.workoutExercise?.exerciseName ?? "").font(.system(size: beside ? 30 : 36, weight: .bold)).multilineTextAlignment(.center)
+                .lineLimit(beside ? 1 : 2).minimumScaleFactor(0.6)
         }
     }
 
@@ -173,7 +176,7 @@ struct FocusView: View {
         let sides = entry?.logsEachSide == true && !s.isTimed
         let superset = entry?.block.map { $0.kindRaw != BlockType.single.rawValue } ?? false
         return VStack(spacing: 10) {
-            name(s)
+            name(s, beside: small)
             if sides {
                 HStack { Text("L").font(.title2.bold()).frame(width: 22); numbers(s, right: false, size: 40, stacked: false) }
                 HStack { Text("R").font(.title2.bold()).frame(width: 22); numbers(s, right: true, size: 40, stacked: false) }
