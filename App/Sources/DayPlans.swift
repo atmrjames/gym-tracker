@@ -1,4 +1,5 @@
 import SwiftUI
+import UserNotifications
 import GymCore
 
 /// Planned days from the calendar (James, 12 Dec): today or a later day set to rest, gym, a run and so on. Kept
@@ -30,6 +31,7 @@ final class PlanStore {
         if let data = try? JSONEncoder().encode(plans) { Self.defaults?.set(data, forKey: Self.key) }
         GymActions.syncWidget()
         Exporter.shared.schedule()
+        PlanReminder.reschedule()
     }
 
     /// Plans that would break the rolling cycle, for the calendar to warn about.
@@ -54,6 +56,11 @@ extension DayPlan {
         case .runZ2: .runZ2
         case .runZ3: .runZ3
         case .runAllOut: .runAllOut
+        case .breakDay: ActivityStyle("cup.and.saucer.fill", .gray, "Break")
+        case .injured: ActivityStyle("bandage.fill", .gray, "Injured")
+        case .sick: ActivityStyle("facemask.fill", .gray, "Sick")
+        case .holiday: ActivityStyle("airplane", .gray, "Holiday")
+        case .busy: ActivityStyle("briefcase.fill", .gray, "Busy")
         }
     }
 }
@@ -66,22 +73,16 @@ struct DayPlanRow: View {
     var body: some View {
         let plan = store.plan(for: day)
         Menu {
-            ForEach(DayPlan.offered, id: \.self) { p in
-                Button { withAnimation { store.set(p, for: day) } } label: { Label(p.label, systemImage: p.style.symbol) }
-            }
-            if plan != nil {
-                Divider()
-                Button("Clear plan", systemImage: "xmark", role: .destructive) { withAnimation { store.set(nil, for: day) } }
-            }
+            DayPlanMenuItems(day: day)
         } label: {
             HStack(spacing: 12) {
                 if let plan {
                     ActivityBadge(style: plan.style)
                     VStack(alignment: .leading, spacing: 2) {
                         // Rest today is confirmed; anything else is planned until it's been done (James, 12 Dec).
-                        let confirmedRest = plan == .rest && Calendar.current.isDateInToday(day)
+                        let confirmedRest = plan.isRestLike && Calendar.current.isDateInToday(day)
                         Text(confirmedRest ? "Confirmed" : "Planned").font(.caption).foregroundStyle(.secondary)
-                        Text(confirmedRest ? "Rest day" : plan.label).font(.body.weight(.semibold)).foregroundStyle(.primary)
+                        Text(confirmedRest && plan == .rest ? "Rest day" : plan.label).font(.body.weight(.semibold)).foregroundStyle(.primary)
                     }
                 } else {
                     Image(systemName: "calendar.badge.plus").font(.title3).foregroundStyle(.tint).frame(width: 36, height: 36)
@@ -92,5 +93,46 @@ struct DayPlanRow: View {
             }
         }
         .sensoryFeedback(.selection, trigger: plan)
+    }
+}
+
+/// A nudge to plan (James, 15 Dec): at the time set in Settings, when none of the next four days is planned, or
+/// the day before had nothing done and nothing set. Local notifications can't look at the plans when they fire,
+/// so the next week's are worked out now and again whenever the plans or the log change.
+@MainActor
+enum PlanReminder {
+    static let enabledKey = "planReminder.on"
+    static let timeKey = "planReminder.minutes"   // minutes after midnight
+    static let defaultMinutes = 20 * 60
+    private static let prefix = "plan-reminder-"
+
+    static var enabled: Bool { UserDefaults.standard.object(forKey: enabledKey) as? Bool ?? true }
+    static var minutes: Int { UserDefaults.standard.object(forKey: timeKey) as? Int ?? defaultMinutes }
+
+    static func reschedule() {
+        let center = UNUserNotificationCenter.current()
+        let ids = (0..<8).map { prefix + String($0) }
+        center.removePendingNotificationRequests(withIdentifiers: ids)
+        guard enabled else { return }
+        let cal = Calendar.current
+        let today = cal.startOfDay(for: .now)
+        let plans = PlanStore.shared.plans
+        let marks = ActivityLog.shared.marks
+        for i in 0..<8 {
+            let day = cal.date(byAdding: .day, value: i, to: today)!
+            guard let fire = cal.date(byAdding: .minute, value: minutes, to: day), fire > .now else { continue }
+            let ahead = (1...4).map { cal.date(byAdding: .day, value: i == 0 ? $0 - 1 : $0, to: day)! }
+            let nothingAhead = ahead.allSatisfy { plans[DayPlan.key($0)] == nil }
+            let before = cal.date(byAdding: .day, value: -1, to: day)!
+            let beforeEmpty = plans[DayPlan.key(before)] == nil && (before >= today || marks[before] == nil)
+            guard nothingAhead || beforeEmpty else { continue }
+            let content = UNMutableNotificationContent()
+            content.title = "Plan your next few days"
+            content.body = nothingAhead ? "Nothing's planned for the next four days." : "Yesterday has nothing logged or planned. Set it, then plan ahead."
+            content.sound = .default
+            let when = cal.dateComponents([.year, .month, .day, .hour, .minute], from: fire)
+            center.add(UNNotificationRequest(identifier: prefix + String(i), content: content,
+                                             trigger: UNCalendarNotificationTrigger(dateMatching: when, repeats: false)))
+        }
     }
 }

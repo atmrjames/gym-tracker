@@ -96,6 +96,7 @@ struct DataView: View {
                     Text("Gym workouts are saved to Health with their effort score, and finished workouts without an effort or weather take them from the matching workout in Apple Health (as Fitness shows them). Runs, swims, football, long walks and other workouts count towards the 3-on/1-off cycle and go in the context pack. If something is missing, check Settings > Health > Data Access > Gym.")
                 }
                 ClaudeSection()
+                PlanReminderSection()
                 AirPodsSection()
                 Section {
                     TextField("Shortcut to run at the start", text: $startShortcut)
@@ -355,5 +356,27 @@ struct AirPodsSection: View {
             Text("During a workout, nod twice to log the next set at its target, and shake your head within 10 seconds to undo it. You'll hear what was logged. Needs AirPods Pro, AirPods Max or AirPods 3 or later. The test says \"Nod\" or \"Shake\" when it hears one; if the head angles move but nothing is heard, the gesture needs tuning.")
                 .onDisappear { gestures.setTesting(false) }
         }
+    }
+}
+
+/// When to be nudged to plan (James, 15 Dec: the time is set here).
+struct PlanReminderSection: View {
+    @AppStorage(PlanReminder.enabledKey) private var on = true
+    @AppStorage(PlanReminder.timeKey) private var minutes = PlanReminder.defaultMinutes
+
+    var body: some View {
+        Section {
+            Toggle(isOn: $on) { Label("Remind me to plan", systemImage: "calendar.badge.clock") }
+            if on {
+                DatePicker("Time", selection: Binding(
+                    get: { Calendar.current.date(byAdding: .minute, value: minutes, to: Calendar.current.startOfDay(for: .now))! },
+                    set: { let c = Calendar.current.dateComponents([.hour, .minute], from: $0); minutes = (c.hour ?? 20) * 60 + (c.minute ?? 0) }),
+                           displayedComponents: .hourAndMinute)
+            }
+        } header: { Text("Planning") } footer: {
+            Text("A notification when nothing's planned for the next four days, or the day before has nothing logged or planned.")
+        }
+        .onChange(of: on) { PlanReminder.reschedule() }
+        .onChange(of: minutes) { PlanReminder.reschedule() }
     }
 }

@@ -11,7 +11,7 @@ public struct HeadGestureDetector: Sendable {
     public enum Gesture: Sendable, Equatable { case doubleNod, shake }
 
     /// Radians the head must move from its resting angle: about 10° down for a nod, 13° sideways for a shake.
-    public var nodThreshold = 0.26   // about 15° (James measured ~20° for a deliberate nod, 14 Dec)
+    public var nodThreshold = 0.21   // about 12°: 15° missed nods and needed hard ones (James, 15 Dec)
     public var shakeThreshold = 0.52   // about 30° (~40° for a shake)
     /// A dip that takes longer than this is a change of posture, not a nod.
     public var maxDip: TimeInterval = 1.0
@@ -51,9 +51,12 @@ public struct HeadGestureDetector: Sendable {
         lastTime = t
         let dp = Self.delta(pitch, bp), dy = Self.delta(yaw, by)
         let still = abs(dp) < nodThreshold * 0.4 && abs(dy) < shakeThreshold * 0.4
-        if still && dipStart == nil {
-            // Follow slow drift (about a second's lag) while the head is at rest.
-            let a = min(1, dt / 1.0)
+        if dipStart == nil {
+            // Follow slow drift: about a second's lag at rest, and a few seconds when the head has settled a
+            // little off its old resting angle. Before, the baseline only moved when the head was already close to
+            // it, so after a set (head up a bit, on a bench) it stuck and the next nods fell short (James, 15 Dec:
+            // ramp sets 2 and 3 not caught).
+            let a = min(1, dt / (still ? 1.0 : 3.0))
             basePitch = bp + dp * a
             baseYaw = by + dy * a
         }

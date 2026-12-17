@@ -14,6 +14,8 @@ enum WatchMessage: Codable, Sendable {
     case resume
     case end(rpe: Double?)
     case heartRate(Double)
+    /// iPhone to Watch: a tap on the wrist for an AirPods nod (or shake) when the voice is off (James, 15 Dec).
+    case haptic(success: Bool)
 
     var data: Data? { try? JSONEncoder().encode(self) }
     static func decode(_ data: Data) -> WatchMessage? { try? JSONDecoder().decode(WatchMessage.self, from: data) }

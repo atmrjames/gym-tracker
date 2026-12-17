@@ -75,6 +75,9 @@ final class WatchLink: NSObject {
         return try? context.fetch(FetchDescriptor<Workout>(predicate: #Predicate { $0.statusRaw == "active" })).first
     }
 
+    /// A tap on the Watch: confirms a nod with the voice off.
+    func buzz(success: Bool) { send(.haptic(success: success)) }
+
     private func send(_ message: WatchMessage) {
         guard let session, let data = message.data else { return }
         Task { try? await session.sendToRemoteWorkoutSession(data: data) }
@@ -101,7 +104,7 @@ final class WatchLink: NSObject {
             if let rpe { workout.sessionRPE = rpe }
             Session.end(workout, context)
         case let .heartRate(bpm): heartRate = bpm
-        case .snapshot: break
+        case .snapshot, .haptic: break
         }
     }
 

@@ -132,6 +132,18 @@ struct SummarySections<Exercises: View>: View {
                     }
                 }
         }
+        // Each exercise's own notes, under its name (James, 15 Dec).
+        let noted = workout.orderedBlocks.flatMap(\.orderedExercises).filter { $0.notes != nil }
+        if !noted.isEmpty {
+            Section("Exercise notes") {
+                ForEach(noted) { e in
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(e.exerciseName).font(.subheadline.bold())
+                        Text(e.notes ?? "").font(.subheadline).foregroundStyle(.secondary)
+                    }
+                }
+            }
+        }
         exercises
         Section {
             Button {
