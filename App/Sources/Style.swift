@@ -241,7 +241,7 @@ struct ExerciseIcon: View {
 
     var body: some View {
         let c = exercise?.exerciseClass
-        let image = Image(systemName: Self.checked(c?.symbol(name: name) ?? "dumbbell.fill"))
+        let image = Image(systemName: Self.checked(exercise?.symbol ?? c?.symbol(name: name) ?? "dumbbell.fill"))
         Group {
             if let box {
                 image.resizable().scaledToFit().frame(width: box, height: box * 0.8)

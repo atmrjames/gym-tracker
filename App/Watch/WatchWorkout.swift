@@ -107,6 +107,9 @@ final class WatchWorkout: NSObject {
         queue(.skip(set: set.id))
     }
 
+    func setRIR(_ set: UUID, _ value: Int?) { queue(.rir(set: set, value: value)) }
+    func toggleTag(_ set: UUID, _ tag: String) { queue(.tag(set: set, tag: tag)) }
+
     func addRest() {
         if var s = snapshot { s.restEnds = max(s.restEnds ?? .now, .now).addingTimeInterval(10); snapshot = s }
         send(.addRest(seconds: 10))

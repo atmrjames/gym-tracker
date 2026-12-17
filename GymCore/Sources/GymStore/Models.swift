@@ -57,6 +57,8 @@ import GymCore
     public var precautions: String?
     public var notes: String?
     public var link: String?
+    /// An SF Symbol he picked for it, in place of the automatic one (James, 14 Dec: custom symbols).
+    public var symbol: String?
     @Relationship(inverse: \WorkoutExercise.exercise) public var uses: [WorkoutExercise]? = []
 
     public init(name: String) { self.name = name }

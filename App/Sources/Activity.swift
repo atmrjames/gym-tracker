@@ -125,10 +125,11 @@ final class ActivityLog {
 
     func refreshRecovery(_ container: ModelContainer) async {
         let now = Date.now
+        let cardio = health   // runs, swims and games from Apple Health count too (James, 14 Dec)
         let built = try? await Background.run(container) { context in
             let store = GymStore(context)
             return Recovery.compute(try store.completedRecords(since: now.addingTimeInterval(-Recovery.window)),
-                                    library: try store.library(), now: now)
+                                    library: try store.library(), now: now, cardio: cardio)
         }
         if let built { recovery = built }
     }

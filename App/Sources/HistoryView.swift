@@ -49,6 +49,11 @@ struct HistorySections: View {
             if !futureMonth { HStack {
                 Text(selectedDay.map { $0.formatted(Date.FormatStyle.dateTime.weekday(.wide).day().month().withYear(unlessThisYear: $0)) }
                      ?? (showingThisMonth ? "Recent" : month.formatted(.dateTime.month(.wide).year())))
+                // Back to everything, as a tap on today's planning menu can't deselect it (James, 17 Dec).
+                if selectedDay != nil {
+                    Button { withAnimation { selectedDay = nil } } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary) }
+                        .accessibilityLabel("Clear the selected day")
+                }
                 Spacer()
                 // Filter by type (James, 11 Dec).
                 Menu {
@@ -507,6 +512,8 @@ struct MonthCalendar: View {
             // Today or later, already selected: a second tap opens what to plan for it (James, 16 Dec).
             Menu {
                 DayPlanMenuItems(day: day)
+                Divider()
+                Button("Show all days", systemImage: "xmark") { selected = nil }
             } label: { dayLabel(day, isSelected: true) }
             .buttonStyle(.plain)
         } else {
