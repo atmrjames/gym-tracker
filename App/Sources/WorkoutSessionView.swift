@@ -662,7 +662,7 @@ struct ExerciseRows: View {
         let kg = s.weightKg ?? s.targetWeightKg
         let secs = s.durationS ?? s.targetDurationS
         var what = ""
-        if let secs, secs > 0 { what = Fmt.duration(secs) } else if let reps { what = "\(reps)" }
+        if let secs, secs > 0 { what = Fmt.duration(secs) } else if let reps { what = (kg ?? 0) > 0 ? "\(reps)" : "\(reps) reps" }
         if let kg, kg > 0 { what += (what.isEmpty ? "" : " × ") + Fmt.kg(kg) }
         return what
     }
@@ -670,13 +670,15 @@ struct ExerciseRows: View {
     /// Ramps and warm-ups as one line; then each run of working sets that look the same as one row.
     static func groups(_ sets: [WorkoutSet]) -> [SetGroup] {
         var out: [SetGroup] = []
-        let ramps = sets.filter { $0.kind == .ramp || $0.kind == .warmup }
+        // A warm-up on its own (a ride, a stretch) says what it is: "0:20", "5 reps". Only ramps before work fold to a count.
+        let work = sets.contains { $0.kind == .working }
+        let ramps = work ? sets.filter { $0.kind == .ramp || $0.kind == .warmup } : []
         if let first = ramps.first {
             out.append(SetGroup(id: first.uid, ramp: true, count: ramps.count, done: ramps.filter { $0.status != .planned }.count,
                              text: "\(ramps.count) ramp set\(ramps.count == 1 ? "" : "s")"))
         }
         var last = ""
-        for s in sets where s.kind != .ramp && s.kind != .warmup {
+        for s in sets where !work || (s.kind != .ramp && s.kind != .warmup) {
             let shape = shape(s)
             let done = s.status != .planned ? 1 : 0
             if let i = out.indices.last, !out[i].ramp, shape == last {
