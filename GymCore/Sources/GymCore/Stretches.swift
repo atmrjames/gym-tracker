@@ -8,12 +8,13 @@ public struct Stretch: Sendable, Equatable, Identifiable {
     public var seconds: Int
     public var eachSide: Bool
     public var cue: String
+    /// Held stretches are there to add by hand; only the moving drills and gentle ones go in front of a plan.
+    public var automatic = true
+    /// Other names it's searched by.
+    public var aliases: [String] = []
     public var id: String { name }
 
-    /// By name, or by what they are: "stretch", "mobility" and "warm up" find every one.
-    public func matches(_ query: String) -> Bool {
-        ExerciseSearch.matches(query, name: name, aliases: ["warm up stretch", "warmup stretches", "mobility drill"])
-    }
+    public func matches(_ query: String) -> Bool { Stretches.matches(query, name: name) }
 }
 
 public enum Stretches {
@@ -58,7 +59,42 @@ public enum Stretches {
               cue: "Palm on the wall behind you, turn away gently."),
         .init(name: "Shoulder shrugs and neck rolls", muscles: [.traps], seconds: 20, eachSide: false,
               cue: "Shrug and roll back, then slow half circles with the head."),
+    ] + held
+
+    /// The usual held stretches, as exercises to add like any other (James, 17 Dec).
+    private static let held: [Stretch] = [
+        hold("Standing hamstring stretch", [.hamstrings], "Heel on a low step, leg straight, hinge forward from the hips."),
+        hold("Seated hamstring stretch", [.hamstrings, .lowerBack], "One leg out, reach towards the foot with a long back."),
+        hold("Standing quad stretch", [.quads, .hipFlexors], "Heel to the glute, knees together, stand tall.", ["quadriceps stretch"]),
+        hold("Couch stretch", [.quads, .hipFlexors], "Back shin up a wall or bench, squeeze the glute, chest tall.", ["hip flexor stretch"]),
+        hold("Wall calf stretch", [.calves], "Hands on a wall, back leg straight, heel down."),
+        hold("Bent-knee calf stretch", [.calves], "As the wall calf stretch with the back knee bent.", ["soleus stretch", "achilles stretch"]),
+        hold("Figure-four glute stretch", [.glutes], "On your back, ankle over the other knee, pull the thigh in.", ["piriformis stretch", "hip stretch"]),
+        hold("Pigeon stretch", [.glutes, .hipFlexors], "Front shin across, back leg long, fold forward.", ["piriformis stretch", "hip stretch"]),
+        hold("Seated groin stretch", [.adductors], "Soles together, knees out, sit tall.", ["butterfly stretch", "adductor stretch"], eachSide: false),
+        hold("Lying spinal twist", [.lowerBack, .obliques, .glutes], "On your back, knee across the body, shoulders down.", ["lower back stretch"]),
+        hold("Knees to chest stretch", [.lowerBack, .glutes], "On your back, pull both knees in.", ["lower back stretch"], eachSide: false),
+        hold("Child's pose", [.lats, .lowerBack], "Sit back on the heels, arms long in front.", ["back stretch", "lat stretch"], eachSide: false),
+        hold("Cobra stretch", [.abs, .hipFlexors], "On your front, press the chest up, hips down.", ["ab stretch"], eachSide: false),
+        hold("Standing side stretch", [.obliques, .lats], "Arm overhead, lean away, hips still.", ["lat stretch"]),
+        hold("Open book thoracic stretch", [.upperBack, .chest], "On your side, knees bent, open the top arm and hold.", ["thoracic rotation", "upper back stretch"]),
+        hold("Sleeper stretch", [.rotatorCuff, .rearDelts], "On your side, elbow at shoulder height, ease the forearm down.", ["shoulder stretch"]),
+        hold("Behind-the-back shoulder stretch", [.frontDelts, .chest], "Hands clasped behind you, lift gently.", eachSide: false),
+        hold("Neck side stretch", [.traps], "Ear towards the shoulder, the other shoulder down.", ["upper trap stretch"]),
+        hold("Wrist flexor stretch", [.forearms], "Arm straight, palm up, ease the fingers back.", ["forearm stretch"]),
+        hold("Wrist extensor stretch", [.forearms], "Arm straight, palm down, ease the hand towards you.", ["forearm stretch"]),
     ]
+
+    private static func hold(_ name: String, _ muscles: [Muscle], _ cue: String, _ aliases: [String] = [], eachSide: Bool = true) -> Stretch {
+        Stretch(name: name, muscles: muscles, seconds: 30, eachSide: eachSide, cue: cue, automatic: false, aliases: aliases)
+    }
+
+    /// Whether the query finds a stretch, by name or by what it is: "stretch", "mobility" and "warm up" find every
+    /// one, whatever it's called (James, 17 Dec).
+    public static func matches(_ query: String, name: String, aliases: [String] = []) -> Bool {
+        ExerciseSearch.matches(query, name: name, aliases: aliases + (named(name)?.aliases ?? [])
+            + ["warm up stretch", "warmup stretches", "stretching", "mobility drill"])
+    }
 
     public static func named(_ name: String) -> Stretch? { all.first { $0.name.caseInsensitiveCompare(name) == .orderedSame } }
 
@@ -68,7 +104,7 @@ public enum Stretches {
         var left = muscles
         var chosen: [Stretch] = []
         while chosen.count < count {
-            let best = all.filter { s in !chosen.contains(s) }
+            let best = all.filter { s in s.automatic && !chosen.contains(s) }
                 .map { s in (s, s.muscles.reduce(0) { $0 + (left[$1] ?? 0) }) }
                 .max { $0.1 < $1.1 }
             guard let (s, score) = best, score > 0 else { break }

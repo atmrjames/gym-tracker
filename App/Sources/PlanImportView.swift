@@ -284,29 +284,17 @@ struct ExercisePicker: View {
     @State private var search = ""
     /// Loaded here when the caller's library wasn't ready yet (James, 14 Dec: an empty list on a blank workout).
     @State private var loaded: ExerciseLibrary?
-    @State private var stretching = false
 
     var body: some View {
         let library = loaded ?? self.library
-        // Stretches in a fold of their own at the top: spread through hundreds of names, they couldn't be found
-        // (James, 17 Dec). "stretch", "mobility" or "warm up" finds them all.
-        let stretches = Stretches.all.filter { search.isEmpty || $0.matches(search) }.sorted { $0.name < $1.name }
-        let own = Set(Stretches.all.map { $0.name.lowercased() })
         List {
-            if !stretches.isEmpty {
-                Section {
-                    DisclosureGroup(isExpanded: search.isEmpty ? $stretching : .constant(true)) {
-                        ForEach(stretches) { s in Button(s.name) { choose(s.name); dismiss() } }
-                    } label: { Label("Warm-up stretches (\(stretches.count))", systemImage: "figure.flexibility") }
-                }
-            }
-            Section {
-                // Alternative names count (James, 15 Dec): "chest press" finds Machine Bench Press.
-                ForEach(library.exercises.filter { e in
-                    !own.contains(e.name.lowercased()) && (search.isEmpty || ExerciseSearch.matches(search, name: e.name, aliases: e.aliases))
-                }, id: \.name) { e in
-                    Button(e.name) { choose(e.name); dismiss() }
-                }
+            // Stretches are exercises like any other; "stretch" finds them all, whatever they're called (James, 17 Dec).
+            // Alternative names count (James, 15 Dec): "chest press" finds Machine Bench Press.
+            ForEach(library.exercises.filter { e in
+                search.isEmpty || ExerciseSearch.matches(search, name: e.name, aliases: e.aliases)
+                    || ExerciseClass(e).region == .mobility && Stretches.matches(search, name: e.name, aliases: e.aliases)
+            }, id: \.name) { e in
+                Button(e.name) { choose(e.name); dismiss() }
             }
         }
         .searchable(text: $search)

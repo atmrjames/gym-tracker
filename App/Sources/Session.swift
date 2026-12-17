@@ -162,6 +162,28 @@ enum Session {
         return entry
     }
 
+    /// The exercise last finished, once it has an RIR or quick notes to show.
+    static func justRated(_ workout: Workout) -> WorkoutExercise? {
+        let last = workout.executionOrder.filter { $0.status == .completed }
+            .max { ($0.loggedAt ?? .distantPast) < ($1.loggedAt ?? .distantPast) }
+        guard let entry = last?.workoutExercise, entry.orderedSets.allSatisfy({ $0.status != .planned }),
+              !feedbackText(entry).isEmpty else { return nil }
+        return entry
+    }
+
+    /// "RIR 2", or "RIR 4+".
+    static func rirText(_ rpe: Double) -> String {
+        let rir = Int(10 - rpe)
+        return "RIR " + (rir >= 4 ? "4+" : "\(rir)")
+    }
+
+    /// What was picked for an exercise: its RIR (each side's), then the quick notes.
+    static func feedbackText(_ entry: WorkoutExercise) -> [String] {
+        let sides = entry.logsEachSide
+        return [entry.effortRPE.map { rirText($0) + (sides ? " L" : "") },
+                sides ? entry.effortRPERight.map { rirText($0) + " R" } : nil].compactMap { $0 } + entry.feedbackTags
+    }
+
     static func start(_ workout: Workout, _ context: ModelContext) {
         workout.statusRaw = WorkoutStatus.active.rawValue
         workout.startedAt = .now
