@@ -79,7 +79,7 @@ struct FocusView: View {
             Spacer(minLength: 0)
             if workout.pausedAt != nil {
                 Text("PAUSED").font(.title.bold()).opacity(0.85)
-                if let next { set(next, size: 64) }
+                if let next { set(next, small: true) }
             } else if let timing {
                 timed(timing)
             } else if let entry = Session.awaitingRIR(workout) ?? held {
@@ -87,7 +87,7 @@ struct FocusView: View {
                 RIRPanel(entry: entry, workout: workout) { heldID = nil }
             } else if let next {
                 if rest(now) > 0 { resting(now, size: 92) }
-                set(next, size: rest(now) > 0 ? 64 : 84)
+                set(next, small: rest(now) > 0)
             } else {
                 Image(systemName: "checkmark.circle.fill").font(.system(size: 72))
                 Text("All sets done").font(.largeTitle.bold())
@@ -148,13 +148,67 @@ struct FocusView: View {
         }
     }
 
-    private func set(_ s: WorkoutSet, size: CGFloat) -> some View {
-        VStack(spacing: 6) {
+    /// The set to do, its numbers changed with − and + (later sets that match follow, as in the list).
+    private func set(_ s: WorkoutSet, small: Bool) -> some View {
+        let entry = s.workoutExercise
+        let sides = entry?.logsEachSide == true && !s.isTimed
+        let superset = entry?.block.map { $0.kindRaw != BlockType.single.rawValue } ?? false
+        return VStack(spacing: 10) {
             name(s)
-            Text(SetRow.target(s, rir: false)).font(.system(size: size, weight: .heavy, design: .rounded).monospacedDigit())
-                .lineLimit(1).minimumScaleFactor(0.35)
-            Text([s.setLabel, s.targetRIR.map { "RIR \($0)" }].compactMap { $0 }.joined(separator: " · ")).font(.title2.bold()).opacity(0.85)
+            if sides {
+                HStack { Text("L").font(.title2.bold()).frame(width: 22); numbers(s, right: false, size: 40, stacked: false) }
+                HStack { Text("R").font(.title2.bold()).frame(width: 22); numbers(s, right: true, size: 40, stacked: false) }
+            } else {
+                numbers(s, right: false, size: small ? 46 : 72, stacked: !small)
+            }
+            HStack(spacing: 10) {
+                Text([superset ? "Superset" : nil, s.setLabel, s.targetRIR.map { "RIR \($0)" }].compactMap { $0 }.joined(separator: " · "))
+                    .font(.title3.bold()).opacity(0.85)
+                if let entry, !s.isTimed, (entry.sideModeRaw ?? entry.exercise?.sideModeRaw) == SideMode.eachSide.rawValue {
+                    Button { Session.toggleEachSide(entry, context) } label: {
+                        Text("L | R").font(.headline).padding(.horizontal, 10).padding(.vertical, 5)
+                            .foregroundStyle(sides ? Color.black : .white)
+                            .background(sides ? Color.white : .white.opacity(0.2), in: .capsule)
+                    }
+                    .accessibilityLabel(sides ? "Logging each side separately" : "Log each side separately")
+                }
+            }
         }
+    }
+
+    @ViewBuilder private func numbers(_ s: WorkoutSet, right: Bool, size: CGFloat, stacked: Bool) -> some View {
+        let layout = stacked ? AnyLayout(VStackLayout(spacing: 4)) : AnyLayout(HStackLayout(spacing: 10))
+        layout {
+            if s.isTimed {
+                stepper(Fmt.duration(s.nowSeconds), "", size) { Session.change(s, seconds: max(5, s.nowSeconds + 5 * Double($0)), context) }
+            } else {
+                let reps = s.nowReps(right: right)
+                stepper(reps.map(String.init) ?? "–", "reps", size) { Session.change(s, right: right, reps: max(0, (reps ?? 0) + $0), context) }
+            }
+            if let kg = s.nowKg(right: right) {
+                stepper(kg.formatted(.number.precision(.fractionLength(0...2)).grouping(.never)), "kg", size) { Session.change(s, right: right, kg: s.load(from: kg, by: $0), context) }
+            }
+        }
+    }
+
+    private func stepper(_ value: String, _ unit: String, _ size: CGFloat, change: @escaping (Int) -> Void) -> some View {
+        HStack(spacing: 6) {
+            round("minus", "Less \(unit)") { change(-1) }
+            VStack(spacing: -4) {
+                Text(value).font(.system(size: size, weight: .heavy, design: .rounded).monospacedDigit()).lineLimit(1).minimumScaleFactor(0.5)
+                    .contentTransition(.numericText())
+                if !unit.isEmpty { Text(unit).font(.subheadline.bold()).opacity(0.8) }
+            }
+            .frame(maxWidth: .infinity)
+            round("plus", "More \(unit)") { change(1) }
+        }
+    }
+
+    private func round(_ icon: String, _ label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: icon).font(.title3.bold()).frame(width: 44, height: 44).background(.white.opacity(0.2), in: .circle).contentShape(.circle)
+        }
+        .buttonStyle(.plain).accessibilityLabel(label).buttonRepeatBehavior(.enabled)
     }
 
     private func timed(_ s: WorkoutSet) -> some View {
@@ -200,7 +254,7 @@ struct FocusView: View {
             main("Resume", "play.fill", tint) { Session.resume(workout, context) }
         } else if timing != nil {
             HStack(spacing: 12) {
-                side("Discard") { countdown.cancel(); LiveWorkout.update(workout) }
+                side("Discard") { countdown.cancel(); LiveWorkout.update(workout) }.frame(width: 110)
                 main("Log", "checkmark", tint) { countdown.finish() }
             }
         } else {
@@ -214,7 +268,10 @@ struct FocusView: View {
             if Session.awaitingRIR(workout) != nil || held != nil {
                 EmptyView()   // the RIR buttons are the controls
             } else if let next {
-                main(next.isTimed ? "Start" : "Log", next.isTimed ? "stopwatch.fill" : "checkmark", tint) { Session.logNext(workout, context) }
+                HStack(spacing: 12) {
+                    side("Skip set") { Session.skip(next, true, context) }.frame(width: 110)
+                    main(next.isTimed ? "Start" : "Log", next.isTimed ? "stopwatch.fill" : "checkmark", tint) { Session.logNext(workout, context) }
+                }
             } else {
                 main("End workout", "flag.checkered", .green) { confirmEnd = true }
                     .confirmationDialog("End workout?", isPresented: $confirmEnd, titleVisibility: .visible) {
@@ -236,5 +293,44 @@ struct FocusView: View {
                 .background(.white.opacity(0.2), in: .capsule)
         }
         .buttonStyle(.plain)
+    }
+}
+
+extension WorkoutSet {
+    /// What this set will be logged as if nothing more is changed.
+    func nowReps(right: Bool) -> Int? { (right ? repsRight : nil) ?? reps ?? targetRepsTop }
+    func nowKg(right: Bool) -> Double? { (right ? weightKgRight : nil) ?? weightKg ?? targetWeightKg }
+    var nowSeconds: Double { durationS ?? targetDurationS ?? 60 }
+
+    /// The next weight the exercise's equipment has, up or down; 2.5 kg steps where that isn't known.
+    func load(from kg: Double, by step: Int) -> Double {
+        let loads = Set((workoutExercise?.exercise?.equipment ?? []).flatMap(\.availableKg)).sorted()
+        guard !loads.isEmpty else { return max(0, kg + 2.5 * Double(step)) }
+        return (step > 0 ? loads.first { $0 > kg + 0.001 } : loads.last { $0 < kg - 0.001 }) ?? kg
+    }
+}
+
+extension Session {
+    /// Changes a planned set from full screen. Later sets of the exercise that were set up the same follow, as they
+    /// do in the list (change one, change all: James, 15 Dec); a right side changes on its own.
+    static func change(_ s: WorkoutSet, right: Bool = false, reps: Int? = nil, kg: Double? = nil, seconds: Double? = nil, _ context: ModelContext) {
+        guard s.status == .planned else { return }
+        if right {
+            if let reps { s.repsRight = reps }
+            if let kg { s.weightKgRight = kg }
+        } else {
+            let sets = s.workoutExercise?.orderedSets ?? []
+            let twins = (sets.firstIndex { $0 === s }.map { sets[($0 + 1)...] } ?? []).filter { t in
+                t.status == .planned && t.kind == s.kind && t.nowReps(right: false) == s.nowReps(right: false)
+                    && t.nowKg(right: false) == s.nowKg(right: false) && t.isTimed == s.isTimed && (!s.isTimed || t.nowSeconds == s.nowSeconds)
+            }
+            for t in [s] + twins {
+                if let reps { t.reps = reps }
+                if let kg { t.weightKg = kg }
+                if let seconds { t.durationS = seconds }
+            }
+        }
+        try? context.save()
+        LiveWorkout.update(s.workoutExercise?.block?.workout)
     }
 }
