@@ -262,6 +262,7 @@ struct PlanImportView: View {
             } else {
                 let record = WorkoutRecord(plan: adjusted)
                 try store.savePlan(record)
+                if let offer = CloudSync.shared.plans.first(where: { $0.planId == cloudPlanID }) { ClaudeNotes.keep(offer.note, for: record.id) }
                 if let cloudPlanID { CloudSync.shared.mark(planID: cloudPlanID, "imported") }
                 if start, let w = try store.workout(uid: record.id) {
                     Session.start(w, context)
@@ -370,6 +371,7 @@ enum PlanLoader {
                 target = w
             } else {
                 try store.savePlan(record)
+                if let offer = CloudSync.shared.plans.first(where: { $0.planId == pending.cloudPlanID }) { ClaudeNotes.keep(offer.note, for: record.id) }
                 if let id = pending.cloudPlanID { CloudSync.shared.mark(planID: id, "imported") }
                 guard let w = try store.workout(uid: record.id) else { return true }
                 target = w
