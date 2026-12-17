@@ -18,6 +18,11 @@ final class WatchCycle: NSObject, WCSessionDelegate, @unchecked Sendable {
 
     func session(_ session: WCSession, activationDidCompleteWith activationState: WCSessionActivationState, error: Error?) {
         take(session.receivedApplicationContext)
+        if activationState == .activated { MotionRecorder.shared.resendLeftovers() }
+    }
+    /// A motion recording reached the iPhone: it's kept there, not here.
+    func session(_ session: WCSession, didFinish fileTransfer: WCSessionFileTransfer, error: Error?) {
+        if error == nil { try? FileManager.default.removeItem(at: fileTransfer.file.fileURL) }
     }
     func session(_ session: WCSession, didReceiveApplicationContext applicationContext: [String: Any]) { take(applicationContext) }
     func session(_ session: WCSession, didReceiveUserInfo userInfo: [String: Any] = [:]) { take(userInfo) }

@@ -309,6 +309,13 @@ public enum ContextPack {
                 "Estimated from the last 7 days of working sets (primary muscles count 1, secondary 0.5; easy sets and cardio "
                 + "machines less), fading over about 2 days for large muscles and 1.5 for small ones. Least recovered first.", ""]
         out += Recovery.lines(Recovery.compute(input.workouts, library: input.library, now: now), now: now, calendar: c)
+        let feedback = PlanFeedback.lines(input.workouts, now: now)
+        if !feedback.isEmpty {
+            out += ["", "## How James adjusts planned workouts, last 8 weeks", "",
+                    "Where what he did differed from the plan, per exercise. Use it to set weights, reps, rests and RIR he'll "
+                    + "actually follow; his own exercise notes are in the history.", ""]
+            out += feedback
+        }
         if let cardio = input.cardio {
             let twoWeeks = c.date(byAdding: .day, value: -14, to: now)!
             let recentCardio = cardio.filter { $0.date >= twoWeeks && $0.kind != .gym }.sorted { $0.date > $1.date }

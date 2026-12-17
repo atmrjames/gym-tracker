@@ -26,6 +26,7 @@ struct DataView: View {
     @State private var path = NavigationPath()
     @State private var activity = ActivityLog.shared
     @AppStorage("shortcut.start") private var startShortcut = ""
+    @AppStorage("stretches.auto") private var autoStretches = true
     @State private var backfilling = false
     @State private var backfillReport: String?
     @AppStorage("shortcut.end") private var endShortcut = ""
@@ -96,7 +97,13 @@ struct DataView: View {
                     Text("Gym workouts are saved to Health with their effort score, and finished workouts without an effort or weather take them from the matching workout in Apple Health (as Fitness shows them). Runs, swims, football, long walks and other workouts count towards the 3-on/1-off cycle and go in the context pack. If something is missing, check Settings > Health > Data Access > Gym.")
                 }
                 ClaudeSection()
+                MotionSection()
                 PlanReminderSection()
+                Section {
+                    Toggle(isOn: $autoStretches) { Label("Add warm-up stretches to plans", systemImage: "figure.flexibility") }
+                } footer: {
+                    Text("Picked for the day's muscles, in front of a plan that has no warm-up of its own. Add more from a workout's ⋯ menu.")
+                }
                 AirPodsSection()
                 Section {
                     TextField("Shortcut to run at the start", text: $startShortcut)
@@ -379,4 +386,29 @@ struct PlanReminderSection: View {
         .onChange(of: on) { PlanReminder.reschedule() }
         .onChange(of: minutes) { PlanReminder.reschedule() }
     }
+}
+
+/// The Watch's motion recordings (James, 15 Dec: collect now, use later).
+struct MotionSection: View {
+    @State private var count = 0
+    @State private var bytes = 0
+    @State private var confirmDelete = false
+
+    var body: some View {
+        Section {
+            LabeledContent("Recordings", value: count == 0 ? "None yet" : "\(count), \(ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file))")
+            if count > 0 {
+                ShareLink(items: MotionFiles.files) { Label("Export recordings", systemImage: "square.and.arrow.up") }
+                Button("Delete recordings", role: .destructive) { confirmDelete = true }
+                    .confirmationDialog("Delete all Watch motion recordings?", isPresented: $confirmDelete, titleVisibility: .visible) {
+                        Button("Delete", role: .destructive) { MotionFiles.deleteAll(); load() }
+                    }
+            }
+        } header: { Text("Watch motion") } footer: {
+            Text("The Watch records its movement during each workout and sends it here afterwards, about 7 MB an hour. It isn't used for anything yet; it's being collected to detect sets, reps, rests and tempo later.")
+        }
+        .onAppear(perform: load)
+    }
+
+    private func load() { let f = MotionFiles.files; count = f.count; bytes = MotionFiles.bytes }
 }

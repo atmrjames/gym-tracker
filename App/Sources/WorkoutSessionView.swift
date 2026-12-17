@@ -151,6 +151,11 @@ struct WorkoutSessionView: View {
                     Button("Rename workout", systemImage: "pencil") { renaming = workout.name; editing = true }
                     Button("Add exercise", systemImage: "plus.circle") { addingExercise = true }
                     Button("Paste plan", systemImage: "doc.on.clipboard", action: pastePlan)
+                    Menu("Add stretch", systemImage: "figure.flexibility") {
+                        ForEach(Stretches.all) { s in
+                            Button(s.name) { WorkoutEdit.addStretch(s, to: workout, context); LiveWorkout.update(workout) }
+                        }
+                    }
                     Divider()
                     Toggle(isOn: $compact.animation()) { Label("Compact view", systemImage: "rectangle.compress.vertical") }
                     Toggle(isOn: $timeline.animation()) { Label("Order as done", systemImage: "clock.arrow.circlepath") }
@@ -241,7 +246,9 @@ struct PlannedBar: View {
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(workout.title).font(.headline).lineLimit(1)
-                Text(["\(entries.count) exercises", "\(working) sets", workout.estimatedMinutes.map { "~\($0) min" }]
+                // His own pace from past sessions, else the plan's guess (James, 15 Dec).
+                Text(["\(entries.count) exercises", "\(working) sets",
+                      (Estimates.shared.minutesLeft(workout) ?? workout.estimatedMinutes).map { "~\($0) min" }]
                     .compactMap { $0 }.joined(separator: " · "))
                     .font(.subheadline).opacity(0.85)
             }
@@ -336,6 +343,8 @@ struct WorkoutBar: View {
         heldID.flatMap { id in workout.orderedBlocks.flatMap(\.orderedExercises).first { $0.persistentModelID == id } }
     }
 
+    @State private var finish: Date?
+
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { timeline in
             let remaining = (workout.restEndsAt ?? .distantPast).timeIntervalSince(timeline.date)
@@ -378,7 +387,10 @@ struct WorkoutBar: View {
                                 }
                             }
                             .monospacedDigit()
-                            Text(next.setLabel).font(.caption.bold()).opacity(0.8)
+                            // When it should finish at his usual pace (James, 15 Dec: predict the session's length).
+                            Text([next.setLabel, finish.map { "done ~" + $0.formatted(date: .omitted, time: .shortened) }]
+                                .compactMap { $0 }.joined(separator: " · "))
+                                .font(.caption.bold()).opacity(0.8)
                         }
                         Spacer(minLength: 4)
                         Button { Session.logNext(workout, context) } label: {
@@ -408,7 +420,11 @@ struct WorkoutBar: View {
             .onChange(of: Session.awaitingRIR(workout)?.persistentModelID) { _, id in
                 if id != nil { heldID = id }
             }
-            .onChange(of: workout.nextSet?.uid) { _, _ in if Session.awaitingRIR(workout) == nil { heldID = nil } }
+            .onChange(of: workout.nextSet?.uid, initial: true) { _, _ in
+                if Session.awaitingRIR(workout) == nil { heldID = nil }
+                // Worked out once per set, not every second.
+                finish = Estimates.shared.minutesLeft(workout).map { Date.now.addingTimeInterval(Double($0) * 60) }
+            }
             .frame(maxWidth: .infinity, alignment: .leading)
             .foregroundStyle(.white)
             .padding(.horizontal, 18).padding(.vertical, 16)
@@ -566,37 +582,76 @@ struct ExerciseRows: View {
     var body: some View {
         ExerciseHeader(entry: entry, workout: workout)
         if compact && !opened {
-            Button { withAnimation { opened = true } } label: {
-                HStack {
-                    Text(Self.summary(extraSets + entry.orderedSets)).font(.subheadline).foregroundStyle(.secondary)
-                    Spacer()
-                    Image(systemName: "chevron.down").font(.caption).foregroundStyle(.tertiary)
+            // Matching sets as one row, "3 × 10 × 125 kg", ramps folded to one line; tap to open them out
+            // (James, 15 Dec). The exercise you're on is always open.
+            ForEach(Self.groups(extraSets + entry.orderedSets)) { g in
+                Button { withAnimation { opened = true } } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: g.done == g.count ? "checkmark.circle.fill" : g.ramp ? "stairs" : "circle")
+                            .foregroundStyle(g.done == g.count ? Color.green : Color.secondary)
+                        Text(g.text).font(g.ramp ? .subheadline : .body).foregroundStyle(g.ramp ? .secondary : .primary)
+                            .monospacedDigit()
+                        Spacer()
+                        if g.done > 0 && g.done < g.count { Text("\(g.done)/\(g.count)").font(.caption).foregroundStyle(.secondary) }
+                    }
                 }
+                .buttonStyle(.plain)
             }
-            .buttonStyle(.plain)
         } else {
             sets
+            if compact {
+                Button("Show less", systemImage: "chevron.up") { withAnimation { opened = false } }
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
         }
         if let note = entry.notes {
             Label(note, systemImage: "note.text").font(.footnote).foregroundStyle(.secondary)
         }
     }
 
-    /// "3/4 done · 10 × 60 kg" — the working sets' first target or result.
-    static func summary(_ sets: [WorkoutSet]) -> String {
-        let working = sets.filter { $0.kind != .ramp && $0.kind != .warmup }
-        let done = working.filter { $0.status == .completed }.count
-        let s = working.first { $0.status == .planned } ?? working.last
+    struct SetGroup: Identifiable {
+        var id: UUID
+        var ramp: Bool
+        var count: Int
+        var done: Int
+        var text: String
+    }
+
+    /// One set's shape: "10 × 125 kg", "0:45", "0:45 × 20 kg".
+    static func shape(_ s: WorkoutSet) -> String {
+        let reps = s.reps ?? s.targetRepsMax ?? s.targetRepsMin
+        let kg = s.weightKg ?? s.targetWeightKg
+        let secs = s.durationS ?? s.targetDurationS
         var what = ""
-        if let s {
-            let reps = s.reps ?? s.targetRepsMax ?? s.targetRepsMin
-            let kg = s.weightKg ?? s.targetWeightKg
-            let secs = s.durationS ?? s.targetDurationS
-            if let secs, secs > 0 { what = Fmt.duration(secs) } else if let reps { what = "\(reps)" }
-            if let kg, kg > 0 { what += (what.isEmpty ? "" : " × ") + Fmt.kg(kg) }
+        if let secs, secs > 0 { what = Fmt.duration(secs) } else if let reps { what = "\(reps)" }
+        if let kg, kg > 0 { what += (what.isEmpty ? "" : " × ") + Fmt.kg(kg) }
+        return what
+    }
+
+    /// Ramps and warm-ups as one line; then each run of working sets that look the same as one row.
+    static func groups(_ sets: [WorkoutSet]) -> [SetGroup] {
+        var out: [SetGroup] = []
+        let ramps = sets.filter { $0.kind == .ramp || $0.kind == .warmup }
+        if let first = ramps.first {
+            out.append(SetGroup(id: first.uid, ramp: true, count: ramps.count, done: ramps.filter { $0.status != .planned }.count,
+                             text: "\(ramps.count) ramp set\(ramps.count == 1 ? "" : "s")"))
         }
-        let count = done == working.count ? "\(done) sets done" : done > 0 ? "\(done)/\(working.count) done" : "\(working.count) sets"
-        return what.isEmpty ? count : count + " · " + what
+        var last = ""
+        for s in sets where s.kind != .ramp && s.kind != .warmup {
+            let shape = shape(s)
+            let done = s.status != .planned ? 1 : 0
+            if let i = out.indices.last, !out[i].ramp, shape == last {
+                out[i].count += 1; out[i].done += done
+            } else {
+                out.append(SetGroup(id: s.uid, ramp: false, count: 1, done: done, text: shape))
+            }
+            last = shape
+        }
+        for i in out.indices where !out[i].ramp {
+            let shape = out[i].text.isEmpty ? "set" : out[i].text
+            out[i].text = out[i].count > 1 ? "\(out[i].count) × \(shape)" : shape
+        }
+        return out
     }
 
     @ViewBuilder private var sets: some View {

@@ -65,6 +65,35 @@ enum WorkoutEdit {
     }
 
     /// A new single block at the end with one set to fill in.
+    /// A warm-up stretch: one timed mobility set, in the warm-up at the top (James, 15 Dec).
+    static func addStretch(_ stretch: Stretch, to workout: Workout, _ context: ModelContext) {
+        let blocks = workout.orderedBlocks
+        // After the warm-up blocks already there, before the first real exercise.
+        let at = blocks.firstIndex { b in
+            !b.orderedExercises.flatMap(\.orderedSets).allSatisfy { $0.kind == .warmup || $0.kind == .mobility }
+        } ?? blocks.count
+        let block = WorkoutBlock(order: 0)
+        context.insert(block)
+        block.workout = workout
+        var all = blocks
+        all.insert(block, at: at)
+        // Ramp-only blocks point at their superset by order: keep those links as the orders move.
+        let moved = Dictionary(blocks.map { ($0.order, all.firstIndex(of: $0)!) }, uniquingKeysWith: { a, _ in a })
+        for b in blocks { b.linkedToOrder = b.linkedToOrder.flatMap { moved[$0] } }
+        for (i, b) in all.enumerated() where b.order != i { b.order = i }
+        let entry = WorkoutExercise(order: 0, exerciseName: stretch.name)
+        context.insert(entry)
+        entry.block = block
+        entry.cue = stretch.cue + (stretch.eachSide ? " Each side." : "")
+        let s = WorkoutSet(uid: UUID(), order: 0)
+        context.insert(s)
+        s.workoutExercise = entry
+        s.kindRaw = SetType.mobility.rawValue
+        s.targetDurationS = Double(stretch.eachSide ? stretch.seconds * 2 : stretch.seconds)
+        s.restS = 0
+        try? context.save()
+    }
+
     static func addExercise(_ name: String, to workout: Workout, _ context: ModelContext) {
         let block = WorkoutBlock(order: (workout.orderedBlocks.map(\.order).max() ?? -1) + 1)
         context.insert(block)
