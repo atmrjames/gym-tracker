@@ -98,13 +98,16 @@ struct FocusView: View {
                 if rest(now) > 0 { resting(now, size: 76) }
                 RIRPanel(entry: entry, workout: workout) { heldID = nil }
             } else if let next {
-                if rest(now) > 0 { resting(now, size: 92) }
+                if rest(now) > 0 { resting(now, size: 80) }
                 set(next, small: rest(now) > 0)
             } else {
                 Image(systemName: "checkmark.circle.fill").font(.system(size: 72))
                 Text("All sets done").font(.largeTitle.bold())
             }
             Spacer(minLength: 0)
+            if timing == nil, workout.pausedAt == nil, asking == nil, let done = Session.justRated(workout) {
+                FeedbackLine(entry: done) { passed.remove(done.persistentModelID); heldID = done.persistentModelID }
+            }
             // While RIR is asked, the next set isn't on screen yet, so it's what comes next.
             if let after = asking != nil && timing == nil && workout.pausedAt == nil ? next : after(timing ?? next) { upNext(after) }
             controls(next: next, timing: timing)
@@ -175,7 +178,8 @@ struct FocusView: View {
                 HStack { Text("L").font(.title2.bold()).frame(width: 22); numbers(s, right: false, size: 40, stacked: false) }
                 HStack { Text("R").font(.title2.bold()).frame(width: 22); numbers(s, right: true, size: 40, stacked: false) }
             } else {
-                numbers(s, right: false, size: small ? 46 : 72, stacked: !small)
+                // Reps over weight, in a rest as in the set (James, 17 Dec).
+                numbers(s, right: false, size: small ? 50 : 72)
             }
             HStack(spacing: 10) {
                 Text([superset ? "Superset" : nil, s.setLabel, s.targetRIR.map { "RIR \($0)" }].compactMap { $0 }.joined(separator: " · "))
@@ -192,7 +196,7 @@ struct FocusView: View {
         }
     }
 
-    @ViewBuilder private func numbers(_ s: WorkoutSet, right: Bool, size: CGFloat, stacked: Bool) -> some View {
+    @ViewBuilder private func numbers(_ s: WorkoutSet, right: Bool, size: CGFloat, stacked: Bool = true) -> some View {
         let layout = stacked ? AnyLayout(VStackLayout(spacing: 4)) : AnyLayout(HStackLayout(spacing: 10))
         layout {
             if s.isTimed {
@@ -244,19 +248,22 @@ struct FocusView: View {
         }
     }
 
-    /// The next exercise after this one (its superset partner, or the one that follows), not its own later sets.
+    /// The set after this one: the same exercise's next, its superset partner's, or the next exercise's first (James, 17 Dec).
     private func after(_ s: WorkoutSet?) -> WorkoutSet? {
         guard let s else { return nil }
         let order = workout.executionOrder
         let from = (order.firstIndex { $0 === s } ?? -1) + 1
-        return order[from...].first { $0.status == .planned && $0.workoutExercise !== s.workoutExercise }
+        return order[from...].first { $0.status == .planned }
     }
 
     private func upNext(_ s: WorkoutSet) -> some View {
         HStack(spacing: 10) {
             Text("NEXT").font(.caption.bold()).opacity(0.75)
             ExerciseIcon(exercise: s.workoutExercise?.exercise, name: s.workoutExercise?.exerciseName ?? "", size: .headline, tint: .white)
-            Text(s.workoutExercise?.exerciseName ?? "").font(.headline).lineLimit(2).minimumScaleFactor(0.8)
+            VStack(alignment: .leading, spacing: 0) {
+                Text(s.workoutExercise?.exerciseName ?? "").font(.headline).lineLimit(2).minimumScaleFactor(0.8)
+                Text(s.setLabel).font(.caption.bold()).opacity(0.75)
+            }
             Spacer(minLength: 4)
             Text(s.nowText).font(.headline.monospacedDigit()).lineLimit(1).fixedSize()
         }

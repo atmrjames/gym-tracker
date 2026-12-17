@@ -19,22 +19,18 @@ import GymStore
     private(set) var top: CGFloat = 0
     /// Where the drag points, in the list.
     var aimY: Double { point.y - top }
-    /// An exercise hovered over long enough to offer a superset with it.
-    private(set) var offered: Int?
+    /// The lone exercise it's over, which it would make a superset with.
+    var offered: Int? { if case .into(let b, _) = slot, blocks[b].count == 1 { b } else { nil } }
     private var point = CGPoint.zero
     /// The panel's place on screen, known once it's drawn.
     @ObservationIgnored private var frame: CGRect?
     @ObservationIgnored private var moving = ReorderLayout.Moving.block(0)
     @ObservationIgnored private var blocks: [ReorderLayout.Block] = []
     @ObservationIgnored private var start = CGPoint.zero
-    @ObservationIgnored private var hover: (block: Int, since: Date)?
-    @ObservationIgnored private var anchor = 0.0
     @ObservationIgnored private var moved = false
     /// How far the list can scroll either way; the start can be past it, to sit under the finger.
     @ObservationIgnored private var tops: ClosedRange<CGFloat> = 0...0
     @ObservationIgnored private var clock: Task<Void, Never>?
-
-    static let hoverTime = 1.0
 
     func begin(_ entry: WorkoutExercise, whole: Bool, in workout: Workout, at p: CGPoint) {
         let visible = WorkoutEdit.visibleBlocks(workout)
@@ -56,9 +52,9 @@ import GymStore
         slot = nil
         point = p
         start = p
-        hover = nil; offered = nil; moved = false
+        moved = false
         dragging = entry
-        // Runs the hover's time and the scrolling near the edges while the finger is still.
+        // Runs the scrolling near the edges while the finger is still.
         clock?.cancel()
         clock = Task { [weak self] in
             while !Task.isCancelled {
@@ -95,12 +91,6 @@ import GymStore
     }
 
     private func tick() {
-        if let h = hover, offered == nil, Date.now.timeIntervalSince(h.since) >= Self.hoverTime {
-            offered = h.block
-            anchor = aimY
-            UIImpactFeedbackGenerator(style: .rigid).impactOccurred()
-            aim()
-        }
         // Within 90 pt of the top or foot the list scrolls, faster nearer the edge, only the way the finger has gone.
         guard let frame, moved else { return }
         let edge: CGFloat = 90
@@ -114,22 +104,16 @@ import GymStore
         // Nothing moves until the finger does.
         if !moved, abs(point.y - start.y) > 12 { moved = true }
         guard moved else { return }
-        var new: ReorderLayout.Slot?
-        if let o = offered {
-            new = layout.joined(o, offeredAt: anchor, y: aimY)
-            if new == nil { offered = nil; hover = nil }
-        }
-        if offered == nil {
-            let over = layout.joinable(at: aimY, moving: moving)
-            if over != hover?.block { hover = over.map { ($0, .now) } }
-            new = layout.slot(at: aimY, moving: moving)
-        }
-        if new != slot { slot = new }
+        let new = layout.slot(at: aimY, moving: moving)
+        guard new != slot else { return }
+        let before = offered
+        slot = new
+        if let o = offered, o != before { UIImpactFeedbackGenerator(style: .rigid).impactOccurred() }
     }
 
     func stop() {
         clock?.cancel(); clock = nil
-        dragging = nil; slot = nil; frame = nil; hover = nil; offered = nil
+        dragging = nil; slot = nil; frame = nil
     }
 }
 

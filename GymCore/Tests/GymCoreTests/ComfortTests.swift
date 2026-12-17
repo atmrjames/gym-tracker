@@ -15,7 +15,15 @@ import Foundation
 
 @Suite struct StretchSearchTests {
     @Test func foundByWhatTheyAre() {
-        for q in ["stretch", "mobility", "warm up", "warm-up"] { #expect(Stretches.all.allSatisfy { $0.matches(q) }, "\(q)") }
+        for q in ["stretch", "stretches", "stretching", "mobility", "warm up", "warm-up"] { #expect(Stretches.all.allSatisfy { $0.matches(q) }, "\(q)") }
         #expect(Stretches.all.filter { $0.matches("cat") }.map(\.name) == ["Cat-cow"])
+        // The usual ones by body part.
+        for part in ["shoulder", "hamstring", "hip flexor", "quad", "calf", "chest", "lat", "glute", "piriformis", "thoracic", "neck", "wrist", "lower back"] {
+            #expect(Stretches.all.contains { $0.matches(part + " stretch") }, "\(part)")
+        }
+        #expect(Set(Stretches.all.map { $0.name.lowercased() }).count == Stretches.all.count)
+        // One of the library's own that isn't in the list.
+        #expect(Stretches.matches("stretch", name: "Foam roll upper back"))
+        #expect(Stretches.pick(for: [.calves: 5, .hamstrings: 5]).allSatisfy { $0.automatic })
     }
 }

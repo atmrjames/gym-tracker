@@ -65,11 +65,13 @@ enum WorkoutEdit {
     }
 
     /// A new single block at the end with one set to fill in.
-    /// A warm-up stretch: one timed mobility set, in the warm-up at the top (James, 15 Dec).
+    /// A stretch: one timed mobility set, in the warm-up at the top (James, 15 Dec), or at the end like any other
+    /// exercise once the workout's real sets are under way.
     static func addStretch(_ stretch: Stretch, to workout: Workout, _ context: ModelContext) {
         let blocks = workout.orderedBlocks
         // After the warm-up blocks already there, before the first real exercise.
-        let at = blocks.firstIndex { b in
+        let working = blocks.flatMap(\.orderedExercises).flatMap(\.orderedSets).contains { $0.kind == .working && $0.status != .planned }
+        let at = working ? blocks.count : blocks.firstIndex { b in
             !b.orderedExercises.flatMap(\.orderedSets).allSatisfy { $0.kind == .warmup || $0.kind == .mobility }
         } ?? blocks.count
         let block = WorkoutBlock(order: 0)
@@ -192,7 +194,7 @@ enum WorkoutEdit {
         for b in sources where b !== entry.block { context.delete(b) }
     }
 
-    /// The warm-up stretches as exercises in the library, so they're found under Add exercise (James, 17 Dec).
+    /// The stretches as exercises in the library, so they're found under Add exercise (James, 17 Dec).
     static func seedStretches(_ context: ModelContext) {
         let have = Set(((try? context.fetch(FetchDescriptor<Exercise>())) ?? []).map { $0.name.lowercased() })
         var added = false
@@ -211,7 +213,7 @@ enum WorkoutEdit {
     }
 
     static func addExercise(_ name: String, to workout: Workout, _ context: ModelContext) {
-        // A stretch goes in the warm-up at the top, as one timed set.
+        // A stretch is one timed set.
         if let stretch = Stretches.named(name) { addStretch(stretch, to: workout, context); return }
         let block = WorkoutBlock(order: (workout.orderedBlocks.map(\.order).max() ?? -1) + 1)
         context.insert(block)
