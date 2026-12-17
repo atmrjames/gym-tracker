@@ -390,9 +390,11 @@ struct MuscleExerciseLinks: View {
                 }
             }
         }
-        if mine.count > 5 {
+        // Counted as the list it opens does, secondary muscles too.
+        let all = exercises.filter { $0.primaryMuscles.contains(muscle.rawValue) || $0.secondaryMuscles.contains(muscle.rawValue) }.count
+        if all > 5 {
             NavigationLink { LibraryView(muscle: muscle) } label: {
-                Label("All \(mine.count) \(muscle.displayName.lowercased()) exercises", systemImage: "list.bullet")
+                Label("All \(all) \(muscle.displayName.lowercased()) exercises", systemImage: "list.bullet")
             }
         }
     }
