@@ -184,7 +184,9 @@ enum Session {
         set.repsRight = repsRight
         set.weightKgRight = weightKgRight
         set.durationS = durationS
-        set.distanceM = distanceM
+        // A timed set on a connected treadmill, bike or rower takes the distance it covered (James, 15 Dec).
+        set.distanceM = distanceM ?? (set.isTimed && MachineLink.shared.isConnected ? MachineLink.shared.distanceSinceMark() : nil)
+        MachineLink.shared.mark()
         // Rest ends when it ends, or when the next set is logged early: never after the set itself.
         let now = Date.now
         set.startedAt = ([workout.restEndsAt, previous].compactMap { $0 }.max() ?? workout.startedAt).map { min($0, now) }
@@ -330,6 +332,7 @@ final class Countdown {
         self.seconds = seconds
         started = Date.now.addingTimeInterval(leadIn)
         ends = Date.now.addingTimeInterval(leadIn + seconds)
+        MachineLink.shared.mark()   // a connected machine's distance for this set counts from here
         pending = (set, workout, context)
         Session.skipRest(workout, context)
         run(leadIn: leadIn)

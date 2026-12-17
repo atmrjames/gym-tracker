@@ -113,6 +113,7 @@ struct SummarySections<Exercises: View>: View {
             }
         }
         Section("Heart rate") { HeartRateChart(workout: workout) }
+        WatchRestSection(workout: workout)
         // The whole row in a light shade of the chosen effort's colour (James, 15 Dec).
         Section("Effort") {
             effort.listRowBackground(workout.sessionRPE.map { EffortScale.colour(Int($0)).opacity(0.15) })
@@ -229,5 +230,36 @@ struct SummarySections<Exercises: View>: View {
         try? context.save()
         Exporter.shared.schedule()
         copied = false
+    }
+}
+
+/// Set and rest times as the Watch's motion saw them (James, 15 Dec: detect the actual rest between sets).
+/// A first version: the detection is rough until it's tuned on real recordings.
+struct WatchRestSection: View {
+    let workout: Workout
+
+    var body: some View {
+        let sets = workout.executionOrder.filter { $0.status == .completed }
+        let spans = Dictionary(sets.compactMap { s in
+            s.motionStart.flatMap { a in s.motionEnd.map { (s.uid, RestDetector.Span(start: a, end: $0)) } }
+        }, uniquingKeysWith: { a, _ in a })
+        if spans.count >= 3 {
+            let rests = RestDetector.rests(spans, order: sets.map(\.uid))
+            let restValues = rests.values.filter { $0 > 0 && $0 < 900 }
+            let work = spans.values.map { $0.end.timeIntervalSince($0.start) }
+            let planned = sets.dropFirst().map { Double($0.restSeconds) }
+            Section {
+                if !restValues.isEmpty {
+                    LabeledContent("Average rest", value: Fmt.duration(restValues.reduce(0, +) / Double(restValues.count)))
+                }
+                if !planned.isEmpty {
+                    LabeledContent("Planned rest", value: Fmt.duration(planned.reduce(0, +) / Double(planned.count)))
+                }
+                LabeledContent("Average set", value: Fmt.duration(work.reduce(0, +) / Double(work.count)))
+                LabeledContent("Sets found", value: "\(spans.count) of \(sets.count)")
+            } header: { Text("From the Watch's motion") } footer: {
+                Text("A first try at spotting when each set really started and stopped. Tell me where it's off and I'll tune it.")
+            }
+        }
     }
 }
