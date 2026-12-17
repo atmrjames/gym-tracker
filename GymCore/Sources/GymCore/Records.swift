@@ -34,6 +34,9 @@ public struct SetRecord: Equatable, Codable, Sendable {
     /// Each-side exercises logged side by side: reps and weightKg are the left side, these the right.
     public var repsRight: Int? = nil
     public var weightKgRight: Double? = nil
+    /// When the set really started and stopped, from the Watch's motion (RestDetector).
+    public var motionStart: Date? = nil
+    public var motionEnd: Date? = nil
 
     public init(id: UUID, roundNo: Int, kind: SetType, targetReps: RepRange? = nil, targetWeightKg: Double? = nil,
                 targetDurationS: Double? = nil, targetRIR: Int? = nil, restS: Int? = nil, status: SetStatus, reps: Int? = nil,

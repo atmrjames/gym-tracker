@@ -146,7 +146,7 @@ struct CycleWidgetView: View {
             VStack(alignment: .leading, spacing: 1) {
                 Text("In progress").font(.caption2).opacity(0.8)
                 Text(live).font(.subheadline.bold()).lineLimit(detailed ? 2 : 1)
-                if let start = s.liveStarted { Text(start, style: .timer).font(.caption.monospacedDigit()).opacity(0.8) }
+                if let start = s.liveStarted { WorkoutClock(start: start, pausedElapsed: s.livePaused).font(.caption.monospacedDigit()).opacity(0.8) }
             }
         } else if let last = s.recentLast {
             VStack(alignment: .leading, spacing: 2) {
@@ -318,8 +318,9 @@ struct LockScreenView: View {
             HStack {
                 Text(attributes.workoutName).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 Spacer()
-                Text(attributes.startedAt, style: .timer).font(.caption.monospacedDigit()).foregroundStyle(.secondary)
-                    .multilineTextAlignment(.trailing).frame(maxWidth: 70)
+                WorkoutClock(start: state.clockStart ?? attributes.startedAt, pausedElapsed: state.pausedElapsed)
+                    .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                    .multilineTextAlignment(.trailing).frame(maxWidth: 90, alignment: .trailing)
             }
             HStack(alignment: .center) {
                 VStack(alignment: .leading, spacing: 2) {
@@ -335,6 +336,22 @@ struct LockScreenView: View {
             }
         }
         .foregroundStyle(.white)
+    }
+}
+
+/// The workout's time: ticking, or standing still with a pause sign while it's paused (James, 17 Dec).
+struct WorkoutClock: View {
+    let start: Date
+    let pausedElapsed: Double?
+    var body: some View {
+        if let t = pausedElapsed {
+            let s = Int(t)
+            let clock = s >= 3600 ? String(format: "%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60) : String(format: "%d:%02d", s / 60, s % 60)
+            HStack(spacing: 3) { Image(systemName: "pause.fill"); Text(clock) }
+                .accessibilityElement(children: .ignore).accessibilityLabel("Paused at \(clock)")
+        } else {
+            Text(start, style: .timer)
+        }
     }
 }
 

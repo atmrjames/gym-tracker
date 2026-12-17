@@ -128,7 +128,8 @@ enum GymActions {
         s.summary = status.summary.prefix(1).uppercased() + status.summary.dropFirst()
         s.nextName = nextPlanned(context)?.title
         s.liveName = live?.title
-        s.liveStarted = live?.startedAt
+        s.liveStarted = live?.clockStart
+        s.livePaused = live.flatMap { $0.pausedAt == nil ? nil : $0.elapsed() }
         // The last four days' activities; today, while nothing is done yet, shows what's planned for it.
         var styles = dayStyles()
         if styles[3] == nil, let plan = PlanStore.shared.plan(for: .now) {

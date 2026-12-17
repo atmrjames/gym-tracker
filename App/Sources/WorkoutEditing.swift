@@ -85,6 +85,11 @@ enum WorkoutEdit {
         context.insert(entry)
         entry.block = block
         entry.cue = stretch.cue + (stretch.eachSide ? " Each side." : "")
+        // Linked to the library, so it has its icon and history.
+        let name = stretch.name
+        var d = FetchDescriptor<Exercise>(predicate: #Predicate { $0.name == name })
+        d.fetchLimit = 1
+        entry.exercise = try? context.fetch(d).first
         let s = WorkoutSet(uid: UUID(), order: 0)
         context.insert(s)
         s.workoutExercise = entry
@@ -94,22 +99,97 @@ enum WorkoutEdit {
         try? context.save()
     }
 
-    /// A header dropped on another exercise: its whole block (a superset moves together) goes to where that
-    /// exercise's block is, before it when moving up and after it when moving down. Ramp-only blocks linked to it
-    /// move with it.
-    static func drop(_ entry: WorkoutExercise, onto target: WorkoutExercise, in workout: Workout, _ context: ModelContext) -> Bool {
-        guard let moving = entry.block, let targetBlock = target.block, moving !== targetBlock else { return false }
-        let blocks = workout.orderedBlocks
-        guard let from = blocks.firstIndex(of: moving), let to = blocks.firstIndex(of: targetBlock) else { return false }
-        let group = blocks.filter { $0 === moving || ($0.linkedToOrder == moving.order && $0 !== targetBlock) }
-        var rest = blocks.filter { b in !group.contains { $0 === b } }
-        guard let at = rest.firstIndex(of: targetBlock) else { return false }
-        rest.insert(contentsOf: group, at: to > from ? at + 1 : at)
-        let moved = Dictionary(blocks.map { ($0.order, rest.firstIndex(of: $0)!) }, uniquingKeysWith: { a, _ in a })
+    /// The blocks a list shows: ramp-only ones drawn inside the superset after them aren't listed.
+    static func visibleBlocks(_ workout: Workout) -> [WorkoutBlock] {
+        let hidden = workout.carriedRamps.hidden
+        return workout.orderedBlocks.filter { !hidden.contains($0.persistentModelID) }
+    }
+
+    /// Puts a dragged exercise (or, with `whole`, its superset) where it was let go: on its own between blocks, or
+    /// into a superset (James, 14 and 17 Dec). Slots count the visible blocks.
+    static func place(_ entry: WorkoutExercise, whole: Bool, at slot: ReorderLayout.Slot, in workout: Workout, _ context: ModelContext) {
+        guard let source = entry.block else { return }
+        let visible = visibleBlocks(workout)
+        let single = source.orderedExercises.count == 1
+        Background.delete {
+            // An exercise leaving a superset takes its ramps along, as sets of its own.
+            if !whole, !single { absorbRamps(of: entry, in: workout, context) }
+            var blocks = workout.orderedBlocks
+            switch slot {
+            case .into(let b, let index):
+                guard visible.indices.contains(b) else { return }
+                let target = visible[b]
+                var entries = target.orderedExercises
+                let at = min(index, entries.count) - (entries.prefix(index).contains { $0 === entry } ? 1 : 0)
+                entries.removeAll { $0 === entry }
+                entries.insert(entry, at: max(0, min(at, entries.count)))
+                if source !== target {
+                    entry.block = target
+                    if single {
+                        blocks.removeAll { $0 === source }
+                        context.delete(source)
+                    }
+                }
+                renumber(entries) { $0.order = $1 }
+                if target.kindRaw == BlockType.single.rawValue { target.kindRaw = BlockType.superset.rawValue }
+                tidy(target)
+                if source !== target, !single { settle(source, in: workout, context); blocks = workout.orderedBlocks }
+            case .before(let b):
+                // Ahead of the ramps that belong to the block it goes before.
+                let hidden = workout.carriedRamps.hidden
+                func start(_ block: WorkoutBlock, _ all: [WorkoutBlock]) -> Int {
+                    var i = all.firstIndex { $0 === block } ?? all.count
+                    while i > 0, hidden.contains(all[i - 1].persistentModelID) { i -= 1 }
+                    return i
+                }
+                var group: [WorkoutBlock]
+                if whole || single {
+                    let end = blocks.firstIndex { $0 === source } ?? 0
+                    group = Array(blocks[start(source, blocks)...end])
+                    // Before itself: the same as before whatever follows it.
+                    if visible.indices.contains(b), visible[b] === source { return }
+                } else {
+                    let block = WorkoutBlock(order: 0)
+                    context.insert(block)
+                    block.workout = workout
+                    entry.block = block
+                    entry.order = 0
+                    tidy(block)
+                    group = [block]
+                }
+                blocks.removeAll { x in group.contains { $0 === x } }
+                let at = visible.indices.contains(b) ? start(visible[b], blocks) : blocks.count
+                blocks.insert(contentsOf: group, at: at)
+                arrange(blocks, workout)
+                if !whole, !single { settle(source, in: workout, context); blocks = workout.orderedBlocks }
+            }
+            arrange(blocks, workout)
+            save(context, workout)
+        }
+    }
+
+    /// New block orders, with ramp blocks' links to their superset (kept by order) following.
+    private static func arrange(_ blocks: [WorkoutBlock], _ workout: Workout) {
+        let moved = Dictionary(blocks.enumerated().map { ($1.order, $0) }, uniquingKeysWith: { a, _ in a })
         for b in blocks { b.linkedToOrder = b.linkedToOrder.flatMap { moved[$0] } }
-        for (i, b) in rest.enumerated() where b.order != i { b.order = i }
-        save(context, workout)
-        return true
+        for (i, b) in blocks.enumerated() where b.order != i { b.order = i }
+    }
+
+    /// A superset an exercise has left; down to one exercise, that takes its own ramps back too.
+    private static func settle(_ block: WorkoutBlock, in workout: Workout, _ context: ModelContext) {
+        if block.orderedExercises.count == 1, let last = block.orderedExercises.first { absorbRamps(of: last, in: workout, context) }
+        tidy(block)
+    }
+
+    /// A superset exercise's ramps kept in a block of their own before it become its first sets.
+    private static func absorbRamps(of entry: WorkoutExercise, in workout: Workout, _ context: ModelContext) {
+        let ramps = workout.carriedRamps.extra[entry.persistentModelID] ?? []
+        guard !ramps.isEmpty else { return }
+        let sources = Set(ramps.compactMap { $0.workoutExercise?.block })
+        let sets = ramps + entry.orderedSets
+        for s in ramps { s.workoutExercise = entry }
+        renumber(sets) { $0.order = $1 }
+        for b in sources where b !== entry.block { context.delete(b) }
     }
 
     /// The warm-up stretches as exercises in the library, so they're found under Add exercise (James, 17 Dec).

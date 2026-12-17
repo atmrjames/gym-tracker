@@ -89,11 +89,15 @@ import Testing
         run.effort = 6
         run.temperatureC = 22.4
         run.humidity = 0.6
+        run.measured = ActivityMetrics()
+        run.measured?.climbM = 84.2
+        run.measured?.avgPowerW = 251
+        run.measured?.maxPowerW = 340
         let stroll = Activity(date: w.startedAt!.addingTimeInterval(-2 * 86_400), kind: .walk, name: "Walking", minutes: 40, km: 3)
         let withHealth = ContextPack.markdown(.init(exportedAt: w.endedAt!, equipment: [], library: library, workouts: [w], cardio: [run, stroll]))
         #expect(withHealth.contains("- Now: active today, 2 of the last 4 days."))
         #expect(withHealth.contains("- Latest Apple Health workout: 2025-12-09T"))
-        #expect(withHealth.contains("Running, 32 min, 5.1 km, effort 6 (Moderate), 22°C, 60% humidity\n"))
+        #expect(withHealth.contains("Running, 32 min, 5.1 km, effort 6 (Moderate), 22°C, 60% humidity, dew point 14°C, climb 84 m, power 251 W (max 340)\n"))
         #expect(withHealth.contains("Walking, 40 min, 3.0 km (light workout: doesn't count towards the cycle)"))
         #expect(!withHealth.contains("Apple Health isn't connected"))
     }

@@ -33,6 +33,7 @@ struct LibraryView: View {
         if !search.isEmpty {
             list = list.filter { e in
                 ExerciseSearch.matches(search, name: e.name, aliases: e.aliases)
+                    || Stretches.named(e.name)?.matches(search) == true
                     || Fmt.muscles(e.primaryMuscles).localizedCaseInsensitiveContains(search)
             }
         }
@@ -59,6 +60,10 @@ struct LibraryView: View {
                     Button { muscle = nil; region = nil; pattern = nil } label: {
                         Label("Clear filters", systemImage: "xmark.circle.fill")
                     }
+                }
+                // Sorted by use they were last of hundreds, so never found (James, 17 Dec).
+                if !filtered && search.isEmpty {
+                    Button { region = .mobility } label: { Label("Stretches and mobility", systemImage: "figure.flexibility") }
                 }
                 ForEach(shown) { e in
                 NavigationLink(value: e) {

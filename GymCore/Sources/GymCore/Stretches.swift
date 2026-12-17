@@ -9,6 +9,11 @@ public struct Stretch: Sendable, Equatable, Identifiable {
     public var eachSide: Bool
     public var cue: String
     public var id: String { name }
+
+    /// By name, or by what they are: "stretch", "mobility" and "warm up" find every one.
+    public func matches(_ query: String) -> Bool {
+        ExerciseSearch.matches(query, name: name, aliases: ["warm up stretch", "warmup stretches", "mobility drill"])
+    }
 }
 
 public enum Stretches {

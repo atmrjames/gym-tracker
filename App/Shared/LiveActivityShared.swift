@@ -17,6 +17,10 @@ struct GymActivityAttributes: ActivityAttributes {
         var then: String?
         var done: Int
         var total: Int
+        /// Where the clock counts from, moved on by pauses; nil from an older version.
+        var clockStart: Date? = nil
+        /// The workout time so far while paused, so the clock stands still (James, 17 Dec).
+        var pausedElapsed: Double? = nil
     }
 
     var workoutID: String

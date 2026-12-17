@@ -233,6 +233,7 @@ enum Session {
         UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: ["rest"])
         save(context)
         LiveWorkout.update(workout)
+        GymActions.syncWidget()
     }
 
     static func resume(_ workout: Workout, _ context: ModelContext) {
@@ -247,6 +248,7 @@ enum Session {
         }
         save(context)
         LiveWorkout.update(workout)
+        GymActions.syncWidget()
     }
 
     static func end(_ workout: Workout, _ context: ModelContext) {
