@@ -151,6 +151,11 @@ struct WorkoutSessionView: View {
                     Button("Rename workout", systemImage: "pencil") { renaming = workout.name; editing = true }
                     Button("Add exercise", systemImage: "plus.circle") { addingExercise = true }
                     Button("Paste plan", systemImage: "doc.on.clipboard", action: pastePlan)
+                    Menu("Add stretch", systemImage: "figure.flexibility") {
+                        ForEach(Stretches.all) { s in
+                            Button(s.name) { WorkoutEdit.addStretch(s, to: workout, context); LiveWorkout.update(workout) }
+                        }
+                    }
                     Divider()
                     Toggle(isOn: $compact.animation()) { Label("Compact view", systemImage: "rectangle.compress.vertical") }
                     Toggle(isOn: $timeline.animation()) { Label("Order as done", systemImage: "clock.arrow.circlepath") }
@@ -241,7 +246,9 @@ struct PlannedBar: View {
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(workout.title).font(.headline).lineLimit(1)
-                Text(["\(entries.count) exercises", "\(working) sets", workout.estimatedMinutes.map { "~\($0) min" }]
+                // His own pace from past sessions, else the plan's guess (James, 15 Dec).
+                Text(["\(entries.count) exercises", "\(working) sets",
+                      (Estimates.shared.minutesLeft(workout) ?? workout.estimatedMinutes).map { "~\($0) min" }]
                     .compactMap { $0 }.joined(separator: " · "))
                     .font(.subheadline).opacity(0.85)
             }
@@ -336,6 +343,8 @@ struct WorkoutBar: View {
         heldID.flatMap { id in workout.orderedBlocks.flatMap(\.orderedExercises).first { $0.persistentModelID == id } }
     }
 
+    @State private var finish: Date?
+
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { timeline in
             let remaining = (workout.restEndsAt ?? .distantPast).timeIntervalSince(timeline.date)
@@ -378,7 +387,10 @@ struct WorkoutBar: View {
                                 }
                             }
                             .monospacedDigit()
-                            Text(next.setLabel).font(.caption.bold()).opacity(0.8)
+                            // When it should finish at his usual pace (James, 15 Dec: predict the session's length).
+                            Text([next.setLabel, finish.map { "done ~" + $0.formatted(date: .omitted, time: .shortened) }]
+                                .compactMap { $0 }.joined(separator: " · "))
+                                .font(.caption.bold()).opacity(0.8)
                         }
                         Spacer(minLength: 4)
                         Button { Session.logNext(workout, context) } label: {
@@ -408,7 +420,11 @@ struct WorkoutBar: View {
             .onChange(of: Session.awaitingRIR(workout)?.persistentModelID) { _, id in
                 if id != nil { heldID = id }
             }
-            .onChange(of: workout.nextSet?.uid) { _, _ in if Session.awaitingRIR(workout) == nil { heldID = nil } }
+            .onChange(of: workout.nextSet?.uid, initial: true) { _, _ in
+                if Session.awaitingRIR(workout) == nil { heldID = nil }
+                // Worked out once per set, not every second.
+                finish = Estimates.shared.minutesLeft(workout).map { Date.now.addingTimeInterval(Double($0) * 60) }
+            }
             .frame(maxWidth: .infinity, alignment: .leading)
             .foregroundStyle(.white)
             .padding(.horizontal, 18).padding(.vertical, 16)
@@ -566,37 +582,76 @@ struct ExerciseRows: View {
     var body: some View {
         ExerciseHeader(entry: entry, workout: workout)
         if compact && !opened {
-            Button { withAnimation { opened = true } } label: {
-                HStack {
-                    Text(Self.summary(extraSets + entry.orderedSets)).font(.subheadline).foregroundStyle(.secondary)
-                    Spacer()
-                    Image(systemName: "chevron.down").font(.caption).foregroundStyle(.tertiary)
+            // Matching sets as one row, "3 × 10 × 125 kg", ramps folded to one line; tap to open them out
+            // (James, 15 Dec). The exercise you're on is always open.
+            ForEach(Self.groups(extraSets + entry.orderedSets)) { g in
+                Button { withAnimation { opened = true } } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: g.done == g.count ? "checkmark.circle.fill" : g.ramp ? "stairs" : "circle")
+                            .foregroundStyle(g.done == g.count ? Color.green : Color.secondary)
+                        Text(g.text).font(g.ramp ? .subheadline : .body).foregroundStyle(g.ramp ? .secondary : .primary)
+                            .monospacedDigit()
+                        Spacer()
+                        if g.done > 0 && g.done < g.count { Text("\(g.done)/\(g.count)").font(.caption).foregroundStyle(.secondary) }
+                    }
                 }
+                .buttonStyle(.plain)
             }
-            .buttonStyle(.plain)
         } else {
             sets
+            if compact {
+                Button("Show less", systemImage: "chevron.up") { withAnimation { opened = false } }
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
         }
         if let note = entry.notes {
             Label(note, systemImage: "note.text").font(.footnote).foregroundStyle(.secondary)
         }
     }
 
-    /// "3/4 done · 10 × 60 kg" — the working sets' first target or result.
-    static func summary(_ sets: [WorkoutSet]) -> String {
-        let working = sets.filter { $0.kind != .ramp && $0.kind != .warmup }
-        let done = working.filter { $0.status == .completed }.count
-        let s = working.first { $0.status == .planned } ?? working.last
+    struct SetGroup: Identifiable {
+        var id: UUID
+        var ramp: Bool
+        var count: Int
+        var done: Int
+        var text: String
+    }
+
+    /// One set's shape: "10 × 125 kg", "0:45", "0:45 × 20 kg".
+    static func shape(_ s: WorkoutSet) -> String {
+        let reps = s.reps ?? s.targetRepsMax ?? s.targetRepsMin
+        let kg = s.weightKg ?? s.targetWeightKg
+        let secs = s.durationS ?? s.targetDurationS
         var what = ""
-        if let s {
-            let reps = s.reps ?? s.targetRepsMax ?? s.targetRepsMin
-            let kg = s.weightKg ?? s.targetWeightKg
-            let secs = s.durationS ?? s.targetDurationS
-            if let secs, secs > 0 { what = Fmt.duration(secs) } else if let reps { what = "\(reps)" }
-            if let kg, kg > 0 { what += (what.isEmpty ? "" : " × ") + Fmt.kg(kg) }
+        if let secs, secs > 0 { what = Fmt.duration(secs) } else if let reps { what = "\(reps)" }
+        if let kg, kg > 0 { what += (what.isEmpty ? "" : " × ") + Fmt.kg(kg) }
+        return what
+    }
+
+    /// Ramps and warm-ups as one line; then each run of working sets that look the same as one row.
+    static func groups(_ sets: [WorkoutSet]) -> [SetGroup] {
+        var out: [SetGroup] = []
+        let ramps = sets.filter { $0.kind == .ramp || $0.kind == .warmup }
+        if let first = ramps.first {
+            out.append(SetGroup(id: first.uid, ramp: true, count: ramps.count, done: ramps.filter { $0.status != .planned }.count,
+                             text: "\(ramps.count) ramp set\(ramps.count == 1 ? "" : "s")"))
         }
-        let count = done == working.count ? "\(done) sets done" : done > 0 ? "\(done)/\(working.count) done" : "\(working.count) sets"
-        return what.isEmpty ? count : count + " · " + what
+        var last = ""
+        for s in sets where s.kind != .ramp && s.kind != .warmup {
+            let shape = shape(s)
+            let done = s.status != .planned ? 1 : 0
+            if let i = out.indices.last, !out[i].ramp, shape == last {
+                out[i].count += 1; out[i].done += done
+            } else {
+                out.append(SetGroup(id: s.uid, ramp: false, count: 1, done: done, text: shape))
+            }
+            last = shape
+        }
+        for i in out.indices where !out[i].ramp {
+            let shape = out[i].text.isEmpty ? "set" : out[i].text
+            out[i].text = out[i].count > 1 ? "\(out[i].count) × \(shape)" : shape
+        }
+        return out
     }
 
     @ViewBuilder private var sets: some View {
@@ -837,11 +892,19 @@ struct SetRow: View {
     @State private var pickingTime = false
     @State private var editingLogged = false
     @State private var countdown = Countdown.shared
+    /// The number box being typed in, if any.
+    @State private var editing: UUID?
+    /// The later sets that follow a change here, picked when the typing starts: half-typed numbers must not
+    /// pick up others on the way (the 10 in 105).
+    @State private var following: Set<UUID> = []
 
     /// Each-side exercise the person chose to log side by side.
     private var bySide: Bool { self.set.workoutExercise?.logsEachSide == true && !timed }
     private var measurement: GymCore.Measurement { self.set.workoutExercise?.measurement ?? .repsWeight }
-    private var showsWeight: Bool { measurement == .repsWeight || self.set.targetWeightKg != nil || self.set.weightKg != nil }
+    /// Stretches have no weight box unless one was planned or logged.
+    private var showsWeight: Bool {
+        (measurement == .repsWeight && self.set.kind != .mobility) || self.set.targetWeightKg != nil || self.set.weightKg != nil
+    }
     private var timed: Bool { self.set.isTimed }
 
     var body: some View {
@@ -879,26 +942,30 @@ struct SetRow: View {
                             }
                             .foregroundStyle(.primary)
                             .popover(isPresented: $pickingTime) {
-                                DurationPickerSheet(title: "Time", seconds: Int(Double(seconds) ?? 0), maxSeconds: Limits.durationS) { seconds = String($0) }
+                                DurationPickerSheet(title: "Time", seconds: Int(Double(seconds) ?? 0), maxSeconds: Limits.durationS) {
+                                    following = laterTwins
+                                    seconds = String($0)
+                                    keep()
+                                }
                             }
                             // A loaded hold (isometric leg extension) shows its weight, as the Watch does.
-                            if showsWeight { NumberEntry(unit: "kg", text: $weight, decimals: true) }
+                            if showsWeight { NumberEntry(unit: "kg", text: $weight, decimals: true, editing: $editing) }
                         } else if bySide {
                             VStack(alignment: .leading, spacing: 4) {
                                 HStack(spacing: 6) {
                                     Text("L").font(.caption.bold()).foregroundStyle(.secondary)
-                                    NumberEntry(unit: "reps", text: $reps, decimals: false)
-                                    if showsWeight { NumberEntry(unit: "kg", text: $weight, decimals: true) }
+                                    NumberEntry(unit: "reps", text: $reps, decimals: false, editing: $editing)
+                                    if showsWeight { NumberEntry(unit: "kg", text: $weight, decimals: true, editing: $editing) }
                                 }
                                 HStack(spacing: 6) {
                                     Text("R").font(.caption.bold()).foregroundStyle(.secondary)
-                                    NumberEntry(unit: "reps", text: $repsRight, decimals: false)
-                                    if showsWeight { NumberEntry(unit: "kg", text: $weightRight, decimals: true) }
+                                    NumberEntry(unit: "reps", text: $repsRight, decimals: false, editing: $editing)
+                                    if showsWeight { NumberEntry(unit: "kg", text: $weightRight, decimals: true, editing: $editing) }
                                 }
                             }
                         } else {
-                            NumberEntry(unit: "reps", text: $reps, decimals: false)
-                            if showsWeight { NumberEntry(unit: "kg", text: $weight, decimals: true) }
+                            NumberEntry(unit: "reps", text: $reps, decimals: false, editing: $editing)
+                            if showsWeight { NumberEntry(unit: "kg", text: $weight, decimals: true, editing: $editing) }
                         }
                         Spacer(minLength: 4)
                         // Timer, Skip and Log together at the right edge, evenly spaced (James, 15 Dec).
@@ -952,7 +1019,12 @@ struct SetRow: View {
         .onAppear(perform: prefill)
         // A weight chosen in the "Check the plan" banner shows here too, or Log would record the old one.
         .onChange(of: self.set.targetWeightKg) { if self.set.status == .planned { prefill() } }
-        .onChange(of: [reps, weight, seconds, repsRight, weightRight]) { _, _ in keep() }
+        // Only what's typed here is kept: writing back a number that came from another row undid that row's change.
+        .onChange(of: [reps, weight, seconds, repsRight, weightRight]) { _, _ in if editing != nil { keep() } }
+        .onChange(of: editing) { _, box in
+            if box != nil { following = laterTwins } else { keep(); prefill() }
+        }
+        .onChange(of: self.set.statusRaw) { editing = nil }
         // Another set's change reached this one (change one, change all): show it, unless it's being typed in.
         .onChange(of: [self.set.reps.map(Double.init), self.set.weightKg, self.set.durationS]) { _, _ in
             prefill()
@@ -967,7 +1039,7 @@ struct SetRow: View {
         let s = self.set
         // Change one, change all (James, 15 Dec): later sets of this exercise still set up exactly as this one was
         // follow the change.
-        let later = laterTwins
+        let later = (s.workoutExercise?.orderedSets ?? []).filter { $0.status == .planned && following.contains($0.uid) }
         // Only real changes: writing the target back on every appear would redraw the list for nothing.
         if let r = Int(reps), r != (s.reps ?? s.targetRepsTop) {
             for t in later where (t.reps ?? t.targetRepsTop) == (s.reps ?? s.targetRepsTop) { t.reps = r }
@@ -988,15 +1060,15 @@ struct SetRow: View {
     }
 
     /// Planned sets after this one in its exercise, of the same kind, set up the same (reps, weight, time).
-    private var laterTwins: [WorkoutSet] {
+    private var laterTwins: Set<UUID> {
         let s = self.set
         guard let sets = s.workoutExercise?.orderedSets, let i = sets.firstIndex(where: { $0 === s }) else { return [] }
-        return sets[(i + 1)...].filter { t in
+        return Set(sets[(i + 1)...].filter { t in
             t.status == .planned && t.kind == s.kind
                 && (t.reps ?? t.targetRepsTop) == (s.reps ?? s.targetRepsTop)
                 && (t.weightKg ?? t.targetWeightKg) == (s.weightKg ?? s.targetWeightKg)
                 && (t.durationS ?? t.targetDurationS) == (s.durationS ?? s.targetDurationS)
-        }
+        }.map(\.uid))
     }
 
     private func toggle(_ symbol: String, _ colour: Color, label: String, action: @escaping () -> Void) -> some View {
@@ -1011,6 +1083,7 @@ struct SetRow: View {
 
     /// Starts from what was already entered, else the plan's target (lowest reps of the range).
     private func prefill() {
+        guard editing == nil else { return }   // never over a number being typed
         reps = (self.set.reps ?? self.set.targetRepsTop).map(String.init) ?? ""
         weight = (self.set.weightKg ?? self.set.targetWeightKg).map { $0 == $0.rounded() ? String(Int($0)) : String($0) } ?? ""
         seconds = (self.set.durationS ?? self.set.targetDurationS).map { String(Int($0)) } ?? ""
@@ -1068,6 +1141,9 @@ struct NumberEntry: View {
     let unit: String
     @Binding var text: String
     let decimals: Bool
+    /// Set to this box while it's being typed in, for a row that needs to know.
+    var editing: Binding<UUID?>? = nil
+    @State private var id = UUID()
     @FocusState private var focused: Bool
     @State private var before = ""
 
@@ -1092,6 +1168,8 @@ struct NumberEntry: View {
                 .onChange(of: focused) { _, isFocused in
                     if isFocused { before = text; text = "" }
                     else if text.isEmpty { text = before }
+                    if isFocused { editing?.wrappedValue = id }
+                    else if editing?.wrappedValue == id { editing?.wrappedValue = nil }
                 }
                 .onChange(of: text) { _, new in
                     if let n = Double(new.replacingOccurrences(of: ",", with: ".")), n > most {

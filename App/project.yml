@@ -105,6 +105,7 @@ targets:
         WKCompanionAppBundleIdentifier: com.atmrjames.gymtracker
         WKBackgroundModes: [workout-processing]
         NSHealthShareUsageDescription: Reads heart rate and calories during your gym workout.
+        NSMotionUsageDescription: Records the Watch's movement during a workout, kept for later analysis of sets, reps and rests.
         NSHealthUpdateUsageDescription: Saves your gym workout to Apple Health.
     entitlements:
       path: Watch/GymWatch.entitlements

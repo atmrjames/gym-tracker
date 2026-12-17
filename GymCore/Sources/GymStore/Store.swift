@@ -117,9 +117,18 @@ public struct GymStore {
     public func upsert(_ records: [WorkoutRecord], progress: ((Double) -> Void)? = nil) throws -> LoadResult {
         var result = LoadResult()
         var workouts: [UUID: Workout] = [:]
-        for w in try context.fetch(FetchDescriptor<Workout>()) { workouts[w.uid] = w }
         var sets: [UUID: WorkoutSet] = [:]
-        for s in try context.fetch(FetchDescriptor<WorkoutSet>()) { sets[s.uid] = s }
+        // A plan or one workout looks up just its own rows: loading every set ever logged to save a plan held up
+        // the main thread (0.6 s on a Mac with 840 workouts). An import matches against everything.
+        let setIDs = records.count <= 5 ? records.flatMap { $0.allSets.map(\.id) } : []
+        if !setIDs.isEmpty, setIDs.count <= 500 {
+            let ids = records.map(\.id)
+            for w in try context.fetch(FetchDescriptor<Workout>(predicate: #Predicate { ids.contains($0.uid) })) { workouts[w.uid] = w }
+            for s in try context.fetch(FetchDescriptor<WorkoutSet>(predicate: #Predicate { setIDs.contains($0.uid) })) { sets[s.uid] = s }
+        } else {
+            for w in try context.fetch(FetchDescriptor<Workout>()) { workouts[w.uid] = w }
+            for s in try context.fetch(FetchDescriptor<WorkoutSet>()) { sets[s.uid] = s }
+        }
         var exercises: [String: Exercise] = [:]
         for e in try context.fetch(FetchDescriptor<Exercise>()) { for n in [e.name] + e.aliases { exercises[Self.key(n)] = exercises[Self.key(n)] ?? e } }
 
@@ -294,7 +303,7 @@ public struct GymStore {
         return try context.fetch(FetchDescriptor(predicate: recent, sortBy: [SortDescriptor(\.startedAt)])).map(Self.record)
     }
 
-    static func record(_ w: Workout) -> WorkoutRecord {
+    public static func record(_ w: Workout) -> WorkoutRecord {
         var r = WorkoutRecord(id: w.uid, planID: w.planID, name: w.name, status: WorkoutStatus(rawValue: w.statusRaw) ?? .completed,
                               source: WorkoutSource(rawValue: w.sourceRaw) ?? .app, plannedFor: w.plannedFor, startedAt: w.startedAt,
                               estimatedMinutes: w.estimatedMinutes, legacyDate: w.legacyDate,

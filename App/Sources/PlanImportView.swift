@@ -321,7 +321,11 @@ enum PlanLoader {
         var library = (try? store.library()) ?? ExerciseLibrary()
         let parsed = PlanParser.parse(pending.text, library: library)
         guard let plan = parsed.plan, parsed.canSave else { return false }
-        let record = WorkoutRecord(plan: plan)
+        var record = WorkoutRecord(plan: plan)
+        // Warm-up stretches for the day's muscles in front, unless the plan has its own warm-up (James, 15 Dec).
+        if pending.appendTo == nil, UserDefaults.standard.object(forKey: "stretches.auto") as? Bool ?? true {
+            record = Stretches.withWarmUp(record, library: library)
+        }
         do {
             if pending.appendTo == nil, let existing = try store.workout(uid: record.id), existing.statusRaw != WorkoutStatus.planned.rawValue {
                 // Already started or done: open it rather than replace it.
