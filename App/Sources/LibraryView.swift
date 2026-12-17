@@ -196,17 +196,47 @@ struct ExerciseDetailView: View {
             }
             if !(exercise.primaryMuscles + exercise.secondaryMuscles + exercise.tertiaryMuscles).isEmpty {
                 Section("Muscles") {
+                    // Which muscles it works, on the body map: primary strong, secondary lighter (James, 15 Dec).
+                    let primary = Set(exercise.primaryMuscles), secondary = Set(exercise.secondaryMuscles + exercise.tertiaryMuscles)
+                    HStack(spacing: 16) {
+                        ForEach([BodyMap.Side.front, .back], id: \.self) { side in
+                            BodyMap(side: side, freshness: [:], colour: { m in
+                                primary.contains(m.rawValue) ? exercise.colour : secondary.contains(m.rawValue) ? exercise.colour.opacity(0.35) : Color.gray.opacity(0.15)
+                            })
+                        }
+                    }
+                    .frame(height: 220).frame(maxWidth: .infinity)
                     row("Primary", Fmt.muscles(exercise.primaryMuscles))
                     row("Secondary", Fmt.muscles(exercise.secondaryMuscles))
                     row("Tertiary", Fmt.muscles(exercise.tertiaryMuscles))
                 }
             }
             Section("Setup") {
+                // The machine's photo, from Settings › Gym equipment (James, 15 Dec: info about the machine).
+                let photos = (exercise.equipment ?? []).compactMap { e in e.photo.flatMap(UIImage.init(data:)).map { (e.name, $0) } }
+                if !photos.isEmpty {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack {
+                            ForEach(photos, id: \.0) { name, image in
+                                Image(uiImage: image).resizable().scaledToFill().frame(width: 160, height: 120)
+                                    .clipShape(.rect(cornerRadius: 10)).accessibilityLabel(name)
+                            }
+                        }
+                    }
+                }
                 row("Equipment", exercise.equipmentNames.joined(separator: ", "))
                 row("Measured as", Self.label(exercise.measurementRaw))
                 row("Weight", Self.label(exercise.weightModeRaw))
                 row("Sides", Self.label(exercise.sideModeRaw))
-                row("Priority", exercise.preferenceRaw?.capitalized ?? "")
+                // Your preference, changeable here (James, 15 Dec).
+                Picker("Priority", selection: Binding(get: { exercise.preferenceRaw ?? "" }, set: {
+                    exercise.preferenceRaw = $0.isEmpty ? nil : $0
+                    try? context.save()
+                    Exporter.shared.schedule()
+                })) {
+                    Text("Normal").tag("")
+                    ForEach(ExercisePreference.allCases, id: \.rawValue) { Text($0.rawValue.capitalized).tag($0.rawValue) }
+                }
                 row("Default rest", exercise.defaultRestS.map { Fmt.duration(Double($0)) } ?? "")
                 row("Also called", exercise.aliases.joined(separator: ", "))
             }
