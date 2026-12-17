@@ -156,9 +156,12 @@ final class CloudSync {
     }
 
     private func uploadWorkouts(_ container: ModelContainer) async throws {
-        let docs = try await Background.run(container) { context in try GymStore(context).records().map { SyncWorkout($0) } }
         var state = loadState()
-        let plan = SyncPlan(items: docs, uid: \.uid, fingerprint: \.fingerprint, previous: state.workouts)
+        let previous = state.workouts
+        // Fingerprinting every workout is done in the background too: it paused the app a few seconds after opening.
+        let plan = try await Background.run(container) { context in
+            SyncPlan(items: try GymStore(context).records().map { SyncWorkout($0) }, uid: \.uid, fingerprint: \.fingerprint, previous: previous)
+        }
         let all = plan.upload + plan.deleted.map { SyncWorkout(deleted: $0) }
         guard !all.isEmpty else { return }
         // Pages of 50 keep each request inside the free plan's CPU limit (the first upload is ~840 workouts).
@@ -175,9 +178,11 @@ final class CloudSync {
 
     private func uploadActivities() async throws {
         guard let health = ActivityLog.shared.cardio else { return }
-        let docs = health.map { SyncActivity($0) }
         var state = loadState()
-        let plan = SyncPlan(items: docs, uid: \.uid, fingerprint: \.fingerprint, previous: state.activities)
+        let previous = state.activities
+        let plan = await Task.detached {
+            SyncPlan(items: health.map { SyncActivity($0) }, uid: \.uid, fingerprint: \.fingerprint, previous: previous)
+        }.value
         let all = plan.upload + plan.deleted.map { SyncActivity(deleted: $0) }
         for start in stride(from: 0, to: all.count, by: 200) {
             let page = Array(all[start..<min(start + 200, all.count)])
@@ -193,7 +198,9 @@ final class CloudSync {
         let markdown = try await ExportBuilder.context(container, contextLog: await Exporter.shared.contextLogInfo(),
                                                        cardio: ActivityLog.shared.cardio)
         // The pack carries the time it was made, which changes every time: compare without that line.
-        let fingerprint = SyncFingerprint.of(markdown.split(separator: "\n").filter { !$0.hasPrefix("- Generated:") }.joined(separator: "\n"))
+        let fingerprint = await Task.detached {
+            SyncFingerprint.of(markdown.split(separator: "\n").filter { !$0.hasPrefix("- Generated:") }.joined(separator: "\n"))
+        }.value
         var state = loadState()
         guard state.context != fingerprint else { return }
         _ = try await request("PUT", "/api/context", body: ["markdown": markdown])
