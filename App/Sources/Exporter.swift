@@ -99,7 +99,7 @@ final class Exporter {
         guard file.isOwnContent(text) else {
             return "\(url.lastPathComponent) already holds other content, so it won't be overwritten. Pick a blank file or the app's own \(file.fileName)."
         }
-        do { try remember(url, key: file.rawValue) } catch { return "Couldn't remember that file: \(error.localizedDescription)" }
+        do { try Self.remember(url, key: file.rawValue) } catch { return "Couldn't remember that file: \(error.localizedDescription)" }
         fileNames[file] = url.lastPathComponent
         problems[file] = nil
         schedule()
@@ -109,7 +109,7 @@ final class Exporter {
     func chooseContextLog(_ url: URL) -> String? {
         guard url.startAccessingSecurityScopedResource() else { return "Can't open \(url.lastPathComponent)." }
         defer { url.stopAccessingSecurityScopedResource() }
-        do { try remember(url, key: "contextLog") } catch { return "Couldn't remember that file: \(error.localizedDescription)" }
+        do { try Self.remember(url, key: "contextLog") } catch { return "Couldn't remember that file: \(error.localizedDescription)" }
         contextLogName = url.lastPathComponent
         schedule()
         return nil
@@ -122,14 +122,17 @@ final class Exporter {
         problems[file] = nil
     }
 
-    private func remember(_ url: URL, key: String) throws {
+    nonisolated private static func remember(_ url: URL, key: String) throws {
+        let defaults = UserDefaults.standard
         let data = try url.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil)
         defaults.set(data, forKey: "export.\(key).bookmark")
         defaults.set(url.lastPathComponent, forKey: "export.\(key).name")
     }
 
-    private func resolve(_ key: String) throws -> URL? {
-        guard let data = defaults.data(forKey: "export.\(key).bookmark") else { return nil }
+    /// Call off the main thread: looking up a linked file can wait for its provider (OneDrive, Google Drive) to wake,
+    /// which can take seconds (James, 17 Dec: unresponsive a few seconds after opening).
+    nonisolated private static func resolve(_ key: String) throws -> URL? {
+        guard let data = UserDefaults.standard.data(forKey: "export.\(key).bookmark") else { return nil }
         var stale = false
         let url = try URL(resolvingBookmarkData: data, options: [], relativeTo: nil, bookmarkDataIsStale: &stale)
         if stale, url.startAccessingSecurityScopedResource() {
@@ -182,7 +185,7 @@ final class Exporter {
             for file in ExportFile.allCases where fileNames[file] != nil { problems[file] = error.localizedDescription }
             return
         }
-        if let backup = texts[.backup] { DatedBackups.keep(backup, at: now) }
+        if let backup = texts[.backup] { _ = try? await Self.offMain { DatedBackups.keep(backup, at: now) } }
         var wroteAny = false
         for file in ExportFile.allCases where fileNames[file] != nil {
             if file == .legacy && !legacyEnabled { continue }
@@ -209,14 +212,15 @@ final class Exporter {
     /// Nil on success, else what went wrong.
     private func write(_ text: String, to file: ExportFile) async -> String? {
         do {
-            guard let url = try resolve(file.rawValue) else { return "Pick the file again." }
+            guard let (url, scoped) = try await Self.offMain({ try Self.resolve(file.rawValue).map { ($0, $0.startAccessingSecurityScopedResource()) } })
+            else { return "Pick the file again." }
+            defer { if scoped { url.stopAccessingSecurityScopedResource() } }
             // A file renamed in OneDrive after linking can still resolve: show (and check) the name it has now.
             if fileNames[file] != url.lastPathComponent {
                 fileNames[file] = url.lastPathComponent
                 defaults.set(url.lastPathComponent, forKey: "export.\(file.rawValue).name")
             }
-            guard url.startAccessingSecurityScopedResource() else { return "No access to \(url.lastPathComponent). Pick it again." }
-            defer { url.stopAccessingSecurityScopedResource() }
+            guard scoped else { return "No access to \(url.lastPathComponent). Pick it again." }
             // A file that can't be read is never overwritten: it might hold FitBod sessions the app doesn't have.
             let existing = try await Self.offMain { try Self.coordinatedRead(url) }
             guard file.isOwnContent(existing) else {
@@ -225,13 +229,17 @@ final class Exporter {
             if file == .legacy {
                 legacyBlocked = false
                 if !overwriteLegacyOnce, !existing.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    let rows = (try? FitBod.parse(existing)) ?? []
                     let written = Set(defaults.stringArray(forKey: "export.legacy.written") ?? [])
-                    let missing = FitBod.missingSessions(in: rows, from: (try? FitBod.parse(text)) ?? [], written: written)
-                    if let newest = missing.first {
+                    // Reading both files' rows takes a while with years of sets: off the main thread.
+                    let (missing, newest) = try await Self.offMain {
+                        let rows = (try? FitBod.parse(existing)) ?? []
+                        let missing = FitBod.missingSessions(in: rows, from: (try? FitBod.parse(text)) ?? [], written: written)
+                        return (missing, missing.first.map { FitBod.describeSession($0, in: rows) })
+                    }
+                    if let newest {
                         legacyBlocked = true
                         return "WorkoutExport.csv has \(missing.count) session\(missing.count == 1 ? "" : "s") the app doesn't, "
-                            + "newest \(FitBod.describeSession(newest, in: rows)). If that's from FitBod, import the file under "
+                            + "newest \(newest). If that's from FitBod, import the file under "
                             + "FitBod history first. If it's an app workout you edited or deleted, tap Overwrite anyway below."
                     }
                 }
@@ -240,8 +248,8 @@ final class Exporter {
             if existing != text { try await Self.offMain { try Self.coordinatedWrite(text, to: url) } }
             if file == .legacy {
                 // Remember the sessions the app wrote, so editing or deleting one later isn't mistaken for FitBod's.
-                let dates = Set(((try? FitBod.parse(text)) ?? []).map(\.date))
-                defaults.set(Array(dates), forKey: "export.legacy.written")
+                let dates = try await Self.offMain { Array(Set(((try? FitBod.parse(text)) ?? []).map(\.date))) }
+                defaults.set(dates, forKey: "export.legacy.written")
             }
             return nil
         } catch {
@@ -250,10 +258,12 @@ final class Exporter {
     }
 
     func contextLogInfo() async -> (name: String, modified: Date?)? {
-        guard let url = try? resolve("contextLog"), url.startAccessingSecurityScopedResource() else { return nil }
-        defer { url.stopAccessingSecurityScopedResource() }
-        let modified = try? await Self.offMain { try url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate }
-        return (url.lastPathComponent, modified)
+        let found = try? await Self.offMain { () -> (name: String, modified: Date?)? in
+            guard let url = try Self.resolve("contextLog"), url.startAccessingSecurityScopedResource() else { return nil }
+            defer { url.stopAccessingSecurityScopedResource() }
+            return (url.lastPathComponent, try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate)
+        }
+        return found ?? nil
     }
 
     /// File coordination waits for the file's provider (Google Drive), which can take seconds: on the main thread

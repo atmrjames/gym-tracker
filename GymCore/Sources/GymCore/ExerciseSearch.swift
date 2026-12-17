@@ -64,9 +64,28 @@ public enum ExerciseSearch {
         func found(_ q: [String], in words: [String]) -> Bool {
             q.allSatisfy { w in words.contains { $0 == w || (!w.hasPrefix("§") && !$0.hasPrefix("§") && $0.hasPrefix(w)) } }
         }
-        // By alternative names ("chest press" finds Machine Bench Press), or word for word ("curl" finds Leg Curl).
+        // By alternative names ("chest press" finds Machine Bench Press), word for word ("curl" finds Leg Curl),
+        // or part-typed against any alternative wording ("chest p" finds it too: James, 17 Dec).
         return ([name] + aliases).contains { candidate in
             found(grouped, in: normalise(candidate)) || found(plain, in: normalise(candidate, grouping: false))
+                || variants(candidate).contains { found(plain, in: $0) }
         }
+    }
+
+    /// The name written every way its known phrases can be said: "Machine Bench Press" is also
+    /// "machine chest press". At most 64 variants.
+    static func variants(_ name: String) -> [[String]] {
+        var out: [[String]] = [[]]
+        for token in normalise(name) {
+            let options: [[String]]
+            if token.hasPrefix("§"), let i = Int(token.dropFirst()) {
+                options = groups[i].map { $0.split(separator: " ").map(String.init) }
+            } else {
+                options = [[token]]
+            }
+            out = out.flatMap { v in options.map { v + $0 } }
+            if out.count > 64 { out = Array(out.prefix(64)) }
+        }
+        return out
     }
 }

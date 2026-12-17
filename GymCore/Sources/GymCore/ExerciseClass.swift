@@ -90,7 +90,8 @@ public struct ExerciseClass: Equatable, Sendable {
         func has(_ list: [String]) -> Bool {
             list.contains { w in w.contains(" ") || w.contains("/") || w.contains("-") ? name.contains(w) : words.contains(w) }
         }
-        if has(Self.mobilityWords) { self.init(region: .mobility); return }
+        // The app's warm-up stretches carry "Mobility" as their equipment.
+        if has(Self.mobilityWords) || ref.equipmentNames.contains("Mobility") { self.init(region: .mobility); return }
         let muscles = ref.primaryMuscles.isEmpty ? ref.secondaryMuscles : ref.primaryMuscles
         if ref.measurement == .durationDistance || (muscles.isEmpty && has(Self.cardioWords)) {
             self.init(region: .cardio); return
