@@ -50,4 +50,15 @@ import Testing
         #expect(ReorderLayout(Array(repeating: .init(count: 1), count: 11), available: 600).height <= 600.01)
         #expect(ReorderLayout(Array(repeating: .init(count: 2), count: 10), available: 600).scale == 0.8)
     }
+
+    /// The warm-up's blocks sit together as one card, and can still be reordered one by one (James, 18 Dec).
+    @Test func warmUpsShareACard() {
+        let l = ReorderLayout([.init(count: 1, warmUp: true), .init(count: 1, warmUp: true), .init(count: 1, warmUp: true), .init(count: 1)])
+        #expect(l.cards.map(\.titled) == [true, false, false, false])
+        #expect(l.cards.map(\.joinsBelow) == [true, true, false, false])
+        #expect(l.cards[0].y + l.cards[0].height == l.cards[1].y)
+        #expect(l.cards[3].y > l.cards[2].y + l.cards[2].height)
+        #expect(l.slot(at: l.y(of: .before(2)), moving: .exercise(block: 0, index: 0)) == .before(2))
+        #expect(!ReorderLayout([.init(count: 1, warmUp: true), .init(count: 1)]).cards[0].titled)
+    }
 }

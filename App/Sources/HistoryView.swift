@@ -389,10 +389,7 @@ struct HealthActivityView: View {
             }
             if let swim = details?.swim { SwimSections(swim: swim) }
             Section("Heart rate") { HeartRateChart(start: activity.date, end: activity.end) }
-            if activity.kind != .swim {
-                RunSections(track: details?.track, metrics: details?.metrics ?? activity.measured, onFoot: activity.kind == .run || activity.kind == .walk)
-            }
-            // The same effort row as a gym workout's, in the same place (James, 16 Dec).
+            // The same effort row as a gym workout's, in the same place: below the heart rate (James, 16 and 18 Dec).
             if let e = activity.effort {
                 let n = Int(e.rounded())
                 Section {
@@ -400,6 +397,9 @@ struct HealthActivityView: View {
                 } header: { Text("Effort") } footer: {
                     if activity.effortEstimated { Text("Estimated by Apple Watch.") }
                 }
+            }
+            if activity.kind != .swim {
+                RunSections(track: details?.track, metrics: details?.metrics ?? activity.measured, onFoot: activity.kind == .run || activity.kind == .walk)
             }
         }
         .navigationTitle(activity.date.formatted(.dateTime.day().month().year()))
@@ -747,7 +747,7 @@ struct WorkoutDetailView: View {
             } header: {
                 if grouped {
                     HStack {
-                        Text("\(block.kindRaw.capitalized) · \(block.rounds) round\(block.rounds == 1 ? "" : "s")")
+                        Text(block.heading)
                         Spacer()
                         if let t = times[block.persistentModelID] { Text(Fmt.minutes(t)).monospacedDigit() }
                     }

@@ -43,7 +43,7 @@ import GymStore
         label = whole ? block.orderedExercises.map(\.exerciseName).joined(separator: " + ") : entry.exerciseName
         blocks = visible.map { .init(count: $0.orderedExercises.count, warmUp: $0.orderedExercises.contains(where: WorkoutEdit.isWarmUp)) }
         groups = visible.map { v in
-            Group(id: v.persistentModelID, title: v.kindRaw.capitalized, items: v.orderedExercises.map {
+            Group(id: v.persistentModelID, title: v.orderedExercises.count > 1 ? v.heading : "Warm-up", items: v.orderedExercises.map {
                 Item(id: $0.persistentModelID, name: $0.exerciseName, exercise: $0.exercise, moving: whole ? v === block : $0 === entry)
             })
         }
@@ -220,7 +220,10 @@ struct ReorderPanel: View {
             }
             Spacer(minLength: 0)
         }
-        .background(Color(.secondarySystemGroupedBackground), in: .rect(cornerRadius: 14))
+        // The warm-up's blocks run together as one card, as a superset's exercises do (James, 18 Dec).
+        .background(Color(.secondarySystemGroupedBackground), in: UnevenRoundedRectangle(
+            topLeadingRadius: c.joinsAbove ? 0 : 14, bottomLeadingRadius: c.joinsBelow ? 0 : 14,
+            bottomTrailingRadius: c.joinsBelow ? 0 : 14, topTrailingRadius: c.joinsAbove ? 0 : 14))
         .overlay { if joining { RoundedRectangle(cornerRadius: 14).stroke(.tint, lineWidth: 2) } }
     }
 }

@@ -22,8 +22,23 @@ import Foundation
             #expect(Stretches.all.contains { $0.matches(part + " stretch") }, "\(part)")
         }
         #expect(Set(Stretches.all.map { $0.name.lowercased() }).count == Stretches.all.count)
+        // Plain names, as anyone would look for them (James, 18 Dec).
+        for name in ["Shoulder stretch", "Hamstring stretch", "Quad stretch", "Calf stretch", "Chest stretch", "Hip flexor stretch"] {
+            #expect(Stretches.named(name) != nil, "\(name)")
+        }
         // One of the library's own that isn't in the list.
         #expect(Stretches.matches("stretch", name: "Foam roll upper back"))
         #expect(Stretches.pick(for: [.calves: 5, .hamstrings: 5]).allSatisfy { $0.automatic })
+    }
+}
+
+@Suite struct HowToTests {
+    @Test func findsTheMovement() {
+        #expect(HowTo.text(for: "Cable Row")?.contains("shoulder blades") == true)
+        #expect(HowTo.text(for: "Machine Bench Press")?.contains("mid-chest") == true)
+        #expect(HowTo.text(for: "Standing Leg Curl")?.contains("heel") == true)
+        #expect(HowTo.text(for: "Dumbbell Lateral Raise")?.contains("sides") == true)
+        #expect(HowTo.text(for: "Hamstring stretch") != nil)
+        #expect(HowTo.text(for: "Narrow Something") == nil)
     }
 }
