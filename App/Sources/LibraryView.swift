@@ -140,6 +140,7 @@ struct ExerciseDetailView: View {
     @State private var metric: ExerciseProgress.Metric?
     @State private var range = Range.year
     @State private var showAll = false
+    @State private var pickingSymbol = false
 
     enum Range: String, CaseIterable {
         case quarter = "3M", year = "1Y", all = "All"
@@ -160,10 +161,16 @@ struct ExerciseDetailView: View {
             Section {
                 HStack(spacing: 16) {
                     let colour = exercise.colour
-                    Image(systemName: ExerciseIcon.checked(c.symbol(name: exercise.name)))
-                        .font(.system(size: 40)).foregroundStyle(colour)
-                        .frame(width: 64, height: 64)
-                        .background(colour.opacity(0.15), in: .rect(cornerRadius: 16))
+                    // Tap to pick another symbol (James, 14 Dec: custom symbols).
+                    Button { pickingSymbol = true } label: {
+                        Image(systemName: ExerciseIcon.checked(exercise.symbol ?? c.symbol(name: exercise.name)))
+                            .font(.system(size: 40)).foregroundStyle(colour)
+                            .frame(width: 64, height: 64)
+                            .background(colour.opacity(0.15), in: .rect(cornerRadius: 16))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Change the symbol")
+                    .sheet(isPresented: $pickingSymbol) { NavigationStack { SymbolPicker(exercise: exercise) } }
                     // The exercise first and biggest; its muscle group a small coloured tag above it, as on a
                     // Health workout's page (James, 16 Dec).
                     VStack(alignment: .leading, spacing: 2) {
@@ -381,5 +388,52 @@ struct ExerciseDetailView: View {
 
     @ViewBuilder private func row(_ label: String, _ value: String) -> some View {
         if !value.isEmpty { LabeledContent(label, value: value) }
+    }
+}
+
+/// Apple's fitness symbols to choose from for an exercise; Automatic goes back to the one worked out from it.
+struct SymbolPicker: View {
+    let exercise: Exercise
+    @Environment(\.modelContext) private var context
+    @Environment(\.dismiss) private var dismiss
+
+    static let symbols = [
+        "dumbbell.fill", "figure.strengthtraining.traditional", "figure.strengthtraining.functional", "figure.cross.training",
+        "figure.core.training", "figure.highintensity.intervaltraining", "figure.step.training", "figure.stairs",
+        "figure.arms.open", "figure.flexibility", "figure.yoga", "figure.pilates", "figure.rolling", "figure.cooldown",
+        "figure.mixed.cardio", "figure.rower", "figure.indoor.cycle", "figure.elliptical", "figure.run", "figure.run.treadmill",
+        "figure.walk", "figure.walk.treadmill", "figure.stair.stepper", "figure.jumprope", "figure.boxing", "figure.kickboxing",
+        "figure.climbing", "figure.pool.swim", "figure.hand.cycling", "figure.martial.arts", "figure.barre", "figure.taichi",
+        "figure.wrestling", "figure.gymnastics", "figure.play", "figure.mind.and.body", "scalemass.fill", "bolt.heart.fill",
+        "flame.fill", "heart.fill", "lungs.fill", "hand.raised.fill", "hand.point.up.left.fill", "arrow.up.and.down",
+        "arrow.left.and.right", "arrow.triangle.2.circlepath", "circle.grid.cross.fill", "target",
+    ]
+
+    var body: some View {
+        ScrollView {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 64))], spacing: 12) {
+                ForEach(Self.symbols.filter { UIImage(systemName: $0) != nil }, id: \.self) { name in
+                    Button { set(name) } label: {
+                        Image(systemName: name).font(.title).frame(width: 60, height: 60)
+                            .foregroundStyle(exercise.colour)
+                            .background(exercise.symbol == name ? exercise.colour.opacity(0.25) : Color(.secondarySystemFill), in: .rect(cornerRadius: 12))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding()
+        }
+        .navigationTitle("Symbol")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) { Button("Automatic") { set(nil) } }
+            ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+        }
+    }
+
+    private func set(_ name: String?) {
+        exercise.symbol = name
+        try? context.save()
+        dismiss()
     }
 }
