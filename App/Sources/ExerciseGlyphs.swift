@@ -27,7 +27,13 @@ struct ExerciseGlyph {
         return ([pt(c.x - h, c.y), pt(c.x + h, c.y)], [[pt(c.x - h, c.y - p), pt(c.x - h, c.y + p)], [pt(c.x + h, c.y - p), pt(c.x + h, c.y + p)]])
     }
 
-    static func named(_ name: String) -> ExerciseGlyph? { all[name.lowercased()] }
+    static func named(_ name: String) -> ExerciseGlyph? {
+        let n = name.lowercased()
+        return all[n] ?? same[n].flatMap { all[$0] }
+    }
+
+    /// Exercises drawn the same as another.
+    static let same = ["isometric leg extension": "leg extension", "machine leg press": "leg press"]
 
     static let all: [String: ExerciseGlyph] = [
         "machine bench press": ExerciseGlyph(
@@ -78,6 +84,61 @@ struct ExerciseGlyph {
             body: [[pt(50, 34), pt(50, 62)], [pt(38, 92), pt(38, 66), pt(62, 66), pt(62, 92)],
                    [pt(50, 38), pt(24, 42), pt(24, 22)], [pt(50, 38), pt(76, 42), pt(76, 22)]],
             gear: [[pt(12, 10), pt(12, 42)], [pt(88, 10), pt(88, 42)]], torso: [pt(50, 37), pt(50, 60)], head: pt(50, 15)),
+        // Second batch (James, 18 Dec): the next 15 most-done.
+        "standing dumbbell calf raise": ExerciseGlyph(
+            body: [[pt(48, 58), pt(48, 82), pt(56, 90)], [pt(48, 34), pt(56, 58)]],
+            gear: [[pt(48, 95), pt(74, 95)]], weights: [(pt(58, 68), true)], torso: [pt(48, 34), pt(48, 56)], head: pt(48, 14)),
+        "single leg standing calf raise": ExerciseGlyph(
+            body: [[pt(46, 58), pt(46, 82), pt(54, 90)], [pt(46, 58), pt(54, 74), pt(36, 80)], [pt(46, 34), pt(66, 42), pt(80, 36)]],
+            gear: [[pt(88, 10), pt(88, 95)], [pt(46, 95), pt(72, 95)]], torso: [pt(46, 34), pt(46, 56)], head: pt(46, 14)),
+        "leg press": ExerciseGlyph(
+            body: [[pt(44, 70), pt(62, 46), pt(78, 58)], [pt(32, 54), pt(48, 62)]],
+            gear: [[pt(14, 40), pt(32, 82), pt(56, 82)], [pt(44, 82), pt(44, 94)], [pt(78, 40), pt(92, 70)]],
+            torso: [pt(28, 50), pt(42, 70)], head: pt(20, 34)),
+        "cable rope tricep extension": ExerciseGlyph(
+            body: [[pt(44, 60), pt(30, 92)], [pt(44, 60), pt(60, 76), pt(60, 92)], [pt(56, 38), pt(50, 16), pt(78, 12)]],
+            gear: [[pt(10, 8), pt(10, 92)], [pt(10, 18), pt(50, 16)], [pt(78, 12), pt(86, 6)], [pt(78, 12), pt(88, 16)]],
+            torso: [pt(56, 38), pt(44, 58)], head: pt(69, 33)),
+        "crunches": ExerciseGlyph(
+            body: [[pt(54, 80), pt(70, 56), pt(86, 82)], [pt(32, 72), pt(30, 56), pt(18, 50)]],
+            gear: [[pt(8, 90), pt(92, 90)]], torso: [pt(32, 72), pt(52, 80)], head: pt(22, 60)),
+        "dumbbell bulgarian split squat": ExerciseGlyph(
+            body: [[pt(46, 58), pt(28, 68), pt(28, 92)], [pt(46, 58), pt(58, 82), pt(78, 72)], [pt(46, 34), pt(40, 58)]],
+            gear: [[pt(70, 74), pt(94, 74)], [pt(84, 74), pt(84, 94)]], weights: [(pt(38, 68), true)],
+            torso: [pt(46, 34), pt(46, 56)], head: pt(46, 14)),
+        "dumbbell fly": ExerciseGlyph(
+            body: [[pt(58, 62), pt(74, 62), pt(80, 88)], [pt(38, 60), pt(26, 38)], [pt(38, 60), pt(54, 38)]],
+            gear: [[pt(10, 74), pt(68, 74)], [pt(20, 74), pt(20, 90)], [pt(58, 74), pt(58, 90)]],
+            weights: [(pt(22, 30), false), (pt(58, 30), false)], torso: [pt(31, 61), pt(58, 61)], head: pt(15, 59)),
+        "shotgun row": ExerciseGlyph(
+            body: [[pt(44, 58), pt(32, 92)], [pt(44, 58), pt(58, 76), pt(60, 92)], [pt(44, 35), pt(28, 46), pt(44, 44)]],
+            gear: [[pt(88, 10), pt(88, 92)], [pt(48, 44), pt(88, 30)]], torso: [pt(44, 35), pt(44, 56)], head: pt(46, 15)),
+        "machine shoulder press": ExerciseGlyph(
+            body: [[pt(40, 62), pt(64, 62), pt(64, 92)], [pt(40, 37), pt(60, 30), pt(58, 8)]],
+            gear: [[pt(24, 18), pt(26, 72)], [pt(24, 72), pt(54, 72)], [pt(40, 72), pt(40, 94)], [pt(50, 5), pt(68, 5)]],
+            torso: [pt(38, 37), pt(38, 60)], head: pt(37, 17)),
+        "standing dumbbell shoulder press": ExerciseGlyph(
+            body: [[pt(50, 58), pt(40, 92)], [pt(50, 58), pt(60, 92)], [pt(50, 35), pt(28, 34), pt(26, 12)], [pt(50, 35), pt(72, 34), pt(74, 12)]],
+            weights: [(pt(26, 6), false), (pt(74, 6), false)], torso: [pt(50, 36), pt(50, 56)], head: pt(50, 18)),
+        "dumbbell skullcrusher": ExerciseGlyph(
+            body: [[pt(32, 58), pt(62, 58), pt(76, 46), pt(82, 80)], [pt(40, 56), pt(40, 28), pt(22, 34)]],
+            gear: [[pt(12, 72), pt(66, 72)], [pt(22, 72), pt(22, 88)], [pt(58, 72), pt(58, 88)]],
+            weights: [(pt(16, 36), true)], torso: [pt(33, 57), pt(60, 57)], head: pt(16, 56)),
+        "dip": ExerciseGlyph(
+            body: [[pt(48, 52), pt(52, 74), pt(38, 84)], [pt(48, 30), pt(42, 50)]],
+            gear: [[pt(14, 52), pt(82, 52)], [pt(20, 52), pt(20, 94)], [pt(76, 52), pt(76, 94)]],
+            torso: [pt(48, 30), pt(48, 50)], head: pt(49, 11)),
+        "single leg romanian deadlift": ExerciseGlyph(
+            body: [[pt(60, 48), pt(58, 92)], [pt(60, 48), pt(92, 40)], [pt(37, 41), pt(37, 64)]],
+            weights: [(pt(37, 76), false)], torso: [pt(37, 41), pt(60, 47)], head: pt(19, 31)),
+        "concentration curl": ExerciseGlyph(
+            body: [[pt(46, 62), pt(70, 62), pt(70, 92)], [pt(40, 38), pt(62, 58), pt(68, 38)]],
+            gear: [[pt(26, 70), pt(56, 70)], [pt(40, 70), pt(40, 94)]], weights: [(pt(72, 30), false)],
+            torso: [pt(38, 38), pt(46, 60)], head: pt(36, 18)),
+        "dumbbell kickbacks": ExerciseGlyph(
+            body: [[pt(62, 50), pt(60, 92)], [pt(62, 50), pt(72, 92)], [pt(36, 44), pt(30, 66)], [pt(40, 46), pt(52, 60), pt(74, 56)]],
+            gear: [[pt(16, 68), pt(44, 68)], [pt(22, 68), pt(22, 92)]], weights: [(pt(82, 56), true)],
+            torso: [pt(36, 43), pt(60, 49)], head: pt(19, 36)),
     ]
 
     /// Everything drawn, line widths included.
