@@ -21,6 +21,7 @@ struct WorkoutSessionView: View {
     /// Exercises in the order they were done, not the plan's (James, 15 Dec).
     @AppStorage("workout.timeline") private var timeline = false
     @State private var connectingMachine = false
+    @State private var focusing = false
 
     private var active: Bool { workout.status == .active }
 
@@ -126,7 +127,8 @@ struct WorkoutSessionView: View {
                 CountdownBanner(set: set, workout: workout)
             } else if active {
                 if !keyboardUp {   // stays under the keyboard rather than riding up with it (James, 15 Dec)
-                    WorkoutBar(workout: workout, open: { scrollRequest += 1 }, end: { Session.end(workout, context) }, endReminder: endReminder)
+                    WorkoutBar(workout: workout, open: { scrollRequest += 1 }, end: { Session.end(workout, context) }, endReminder: endReminder,
+                               expand: { focusing = true })
                 }
             }
         }
@@ -193,6 +195,9 @@ struct WorkoutSessionView: View {
             }
         }
         .safeAreaInset(edge: .top, spacing: 0) { MachineStrip() }
+        .fullScreenCover(isPresented: $focusing) {
+            FocusView(workout: workout, end: { focusing = false; Session.end(workout, context) }, endReminder: endReminder)
+        }
         .sheet(isPresented: $connectingMachine) { NavigationStack { MachinePicker() } }
         .sheet(isPresented: $addingExercise) {
             NavigationStack {
@@ -328,6 +333,8 @@ struct WorkoutBar: View {
     var end: (() -> Void)? = nil
     /// What's still missing, shown in the End confirmation (which opens from the bar's own button).
     var endReminder: String = ""
+    /// Swipe up on the bar for the full-screen view (James, 14 and 17 Dec); nil where there's none.
+    var expand: (() -> Void)? = nil
     @Environment(\.modelContext) private var context
     /// The exercise whose RIR the bar is asking for: kept after the RIR is picked, so quick notes can follow,
     /// until Done (15 Dec).
@@ -429,6 +436,12 @@ struct WorkoutBar: View {
             .shadow(color: .black.opacity(0.2), radius: 8, y: 2)
             .contentShape(.rect)
             .onTapGesture { open?() }
+            .overlay(alignment: .top) {
+                if expand != nil { Capsule().fill(.white.opacity(0.5)).frame(width: 36, height: 5).padding(.top, 6) }
+            }
+            .simultaneousGesture(DragGesture(minimumDistance: 15).onEnded { v in
+                if v.translation.height < -40 { expand?() }
+            })
         }
         .buttonStyle(.borderless)
         .padding(.horizontal)
@@ -1364,5 +1377,66 @@ struct TimelineRows: View {
             out.append(Chunk(id: s.uid, entry: e, sets: [s], first: first))
         }
         return out
+    }
+}
+
+/// The floating bar full screen (James, 14 and 17 Dec): what's now in big type, what's next, and the bar's own
+/// buttons at the foot. Swipe down or tap the chevron to go back to the list.
+struct FocusView: View {
+    let workout: Workout
+    let end: () -> Void
+    let endReminder: String
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { t in
+            let remaining = (workout.restEndsAt ?? .distantPast).timeIntervalSince(t.date)
+            let resting = remaining > 0
+            let next = workout.nextSet
+            let upcoming = Array(workout.executionOrder.filter { $0.status == .planned }.dropFirst().prefix(3))
+            VStack(alignment: .leading, spacing: 18) {
+                HStack {
+                    Button { dismiss() } label: { Image(systemName: "chevron.down").font(.title2.bold()).padding(8) }
+                    Spacer()
+                    Text(Fmt.duration(workout.elapsed())).font(.headline.monospacedDigit())
+                    if let hr = WatchLink.shared.heartRate { HeartRateBadge(bpm: hr) }
+                }
+                Spacer(minLength: 0)
+                if resting {
+                    Text("REST").font(.title3.bold()).opacity(0.8)
+                    Text(Fmt.duration(remaining)).font(.system(size: 96, weight: .heavy, design: .rounded).monospacedDigit())
+                        .minimumScaleFactor(0.5).lineLimit(1)
+                }
+                if let next {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(resting ? "Next" : next.setLabel).font(.title3.bold()).opacity(0.8)
+                        HStack(spacing: 10) {
+                            ExerciseIcon(exercise: next.workoutExercise?.exercise, name: next.workoutExercise?.exerciseName ?? "", size: .title, tint: .white)
+                            Text(next.workoutExercise?.exerciseName ?? "").font(.largeTitle.bold()).lineLimit(2).minimumScaleFactor(0.6)
+                        }
+                        Text(SetRow.target(next, rir: false))
+                            .font(.system(size: resting ? 44 : 72, weight: .heavy, design: .rounded).monospacedDigit())
+                            .lineLimit(1).minimumScaleFactor(0.4)
+                        if let rir = next.targetRIR { Text("RIR \(rir)").font(.title2.bold()).opacity(0.85) }
+                    }
+                }
+                if !upcoming.isEmpty {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Then").font(.headline).opacity(0.7)
+                        ForEach(upcoming) { s in
+                            Text("\(s.workoutExercise?.exerciseName ?? "") · \(SetRow.target(s, rir: false))")
+                                .font(.body.monospacedDigit()).opacity(0.85).lineLimit(1)
+                        }
+                    }
+                }
+                Spacer(minLength: 0)
+                WorkoutBar(workout: workout, end: end, endReminder: endReminder).padding(.horizontal, -16)
+            }
+            .foregroundStyle(.white)
+            .padding()
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+            .background((resting ? Color.indigo : Color.green).gradient)
+            .gesture(DragGesture(minimumDistance: 30).onEnded { v in if v.translation.height > 80 { dismiss() } })
+        }
     }
 }

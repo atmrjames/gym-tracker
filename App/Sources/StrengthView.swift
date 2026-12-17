@@ -105,3 +105,25 @@ struct StrengthView: View {
         }
     }
 }
+
+/// Recovery and strength maps behind one switch at the top (James, 17 Dec).
+struct BodyMapsView: View {
+    let log: ActivityLog
+    @AppStorage("bodymaps.strength") private var strength = false
+
+    var body: some View {
+        Group {
+            if strength { StrengthView() } else { RecoveryView(log: log) }
+        }
+        .toolbar {
+            ToolbarItem(placement: .principal) {
+                Picker("Map", selection: $strength) {
+                    Text("Recovery").tag(false)
+                    Text("Strength").tag(true)
+                }
+                .pickerStyle(.segmented)
+                .frame(width: 220)
+            }
+        }
+    }
+}
