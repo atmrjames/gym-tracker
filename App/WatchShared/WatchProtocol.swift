@@ -20,6 +20,9 @@ enum WatchMessage: Codable, Sendable {
     case startCountdown(set: UUID)
     /// Stop: log the time so far (`log`), or throw it away.
     case stopCountdown(log: Bool)
+    /// RIR and quick notes for the exercise a set belongs to, from the Watch (James, 14 and 17 Dec: full Watch logging).
+    case rir(set: UUID, value: Int?)
+    case tag(set: UUID, tag: String)
 
     var data: Data? { try? JSONEncoder().encode(self) }
     static func decode(_ data: Data) -> WatchMessage? { try? JSONDecoder().decode(WatchMessage.self, from: data) }
@@ -42,9 +45,19 @@ struct WatchSnapshot: Codable, Equatable, Sendable {
     var pausedElapsed: Double? = nil
     /// A timed set counting down on the iPhone: which set, when the 3, 2, 1 ends and when it reaches zero.
     var countdown: WatchCountdown? = nil
+    /// An exercise just finished that has no RIR yet: the Watch asks for it, as the iPhone's bar does.
+    var rir: WatchRIR? = nil
 
     var next: WatchSet? { sets.first { $0.status == .planned } }
     var done: Int { sets.filter { $0.status == .completed }.count }
+}
+
+struct WatchRIR: Codable, Equatable, Sendable {
+    /// Its last logged set, which names the exercise to the iPhone.
+    var set: UUID
+    var exercise: String
+    var tags: [String]
+    var chosenTags: [String]
 }
 
 struct WatchCountdown: Codable, Equatable, Sendable {

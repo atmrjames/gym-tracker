@@ -106,6 +106,8 @@ struct SetPage: View {
             }
         } else if let c = snapshot.countdown, c.ends > now, snapshot.next?.id == c.set {
             CountdownPage(workout: workout, countdown: c, name: snapshot.next?.exercise ?? "")
+        } else if let r = snapshot.rir {
+            RIRPage(workout: workout, rir: r, restEnds: snapshot.restEnds)
         } else if let ends = snapshot.restEnds, ends > now {
             RestView(workout: workout, ends: ends, next: snapshot.next)
         } else if let set = snapshot.next {
@@ -316,6 +318,39 @@ struct CountdownPage: View {
                 if Task.isCancelled { return }
             }
             WKInterfaceDevice.current().play(.start)
+        }
+    }
+}
+
+/// RIR for the exercise just finished, then optional quick notes (James, 14 and 17 Dec: full logging on the Watch).
+/// The rest keeps counting on top.
+struct RIRPage: View {
+    let workout: WatchWorkout
+    let rir: WatchRIR
+    let restEnds: Date?
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 6) {
+                if let restEnds, restEnds > .now {
+                    Text(timerInterval: Date.now...restEnds, countsDown: true).font(.caption.monospacedDigit()).foregroundStyle(.indigo)
+                }
+                Text("RIR · \(rir.exercise)").font(.headline).lineLimit(2)
+                HStack(spacing: 4) {
+                    ForEach(0...4, id: \.self) { n in
+                        Button(n == 4 ? "4+" : "\(n)") { workout.setRIR(rir.set, n) }
+                            .font(.body.bold().monospacedDigit())
+                            .buttonStyle(.bordered).tint(.green)
+                    }
+                }
+                ForEach(rir.tags, id: \.self) { tag in
+                    let on = rir.chosenTags.contains(tag)
+                    Button { workout.toggleTag(rir.set, tag) } label: {
+                        Label(tag, systemImage: on ? "checkmark.circle.fill" : "circle").font(.footnote)
+                    }
+                    .tint(on ? .green : .gray)
+                }
+            }
         }
     }
 }
