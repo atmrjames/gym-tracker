@@ -32,22 +32,6 @@ struct WorkoutSessionView: View {
         }
     }
 
-    /// In timeline order, sections already started come first, by their first logged set; the rest keep the plan's order.
-    static func ordered(_ sections: [[WorkoutBlock]], timeline: Bool) -> [[WorkoutBlock]] {
-        guard timeline else { return sections }
-        let first = sections.map { blocks in
-            blocks.flatMap(\.orderedExercises).flatMap(\.orderedSets).compactMap { $0.status == .completed ? $0.loggedAt : nil }.min()
-        }
-        return sections.indices.sorted { a, b in
-            switch (first[a], first[b]) {
-            case let (x?, y?): return x < y
-            case (_?, nil): return true
-            case (nil, _?): return false
-            default: return a < b
-            }
-        }.map { sections[$0] }
-    }
-
     /// Blocks as the list shows them: the leading warm-up singles together, the rest one each.
     static func sections(_ blocks: [WorkoutBlock]) -> [[WorkoutBlock]] {
         var out: [[WorkoutBlock]] = []
@@ -81,14 +65,24 @@ struct WorkoutSessionView: View {
             }
             // Ramp-only blocks done inside a superset are drawn inside its card, in the order they're done.
             // The warm-up and mobility singles at the start share one card, like a superset (James, 15 Dec).
-            ForEach(Self.ordered(Self.sections(workout.orderedBlocks.filter { !ramps.hidden.contains($0.persistentModelID) }), timeline: timeline),
+            if timeline {
+                // Every set in the order it's done, supersets interleaved (James, 15 and 17 Dec: timeline order).
+                TimelineRows(workout: workout, next: next, active: active, rests: rests)
+            } else {
+            ForEach(Self.sections(workout.orderedBlocks.filter { !ramps.hidden.contains($0.persistentModelID) }),
                     id: \.first!.persistentModelID) { blocks in
+                let current = blocks.contains { $0 === next?.workoutExercise?.block }
                 Section {
-                    ForEach(blocks) { block in
-                        ForEach(block.orderedExercises) { entry in
-                            ExerciseRows(entry: entry, workout: workout, next: next, active: active,
-                                         extraSets: ramps.extra[entry.persistentModelID] ?? [], rests: rests,
-                                         compact: compact && !blocks.contains { $0 === next?.workoutExercise?.block })
+                    if compact && !current && blocks.count > 1 {
+                        // The warm-up as one summary line (James, 17 Dec).
+                        WarmUpSummary(blocks: blocks)
+                    } else {
+                        ForEach(blocks) { block in
+                            ForEach(block.orderedExercises) { entry in
+                                ExerciseRows(entry: entry, workout: workout, next: next, active: active,
+                                             extraSets: ramps.extra[entry.persistentModelID] ?? [], rests: rests,
+                                             compact: compact && !current)
+                            }
                         }
                     }
                 } header: {
@@ -98,6 +92,7 @@ struct WorkoutSessionView: View {
                         Text("\(block.kindRaw.capitalized) · \(block.rounds) round\(block.rounds == 1 ? "" : "s")")
                     }
                 }
+            }
             }
             // A + at the foot of the list adds an exercise at the end (James, 16 Dec).
             if !workout.orderedBlocks.isEmpty {
@@ -154,14 +149,9 @@ struct WorkoutSessionView: View {
                     Button("Paste plan", systemImage: "doc.on.clipboard", action: pastePlan)
                     Button(MachineLink.shared.isConnected ? "Machine: \(MachineLink.shared.connectedName ?? "")" : "Connect machine",
                            systemImage: "antenna.radiowaves.left.and.right") { connectingMachine = true }
-                    Menu("Add stretch", systemImage: "figure.flexibility") {
-                        ForEach(Stretches.all) { s in
-                            Button(s.name) { WorkoutEdit.addStretch(s, to: workout, context); LiveWorkout.update(workout) }
-                        }
-                    }
                     Divider()
-                    Toggle(isOn: $compact.animation()) { Label("Compact view", systemImage: "rectangle.compress.vertical") }
-                    Toggle(isOn: $timeline.animation()) { Label("Order as done", systemImage: "clock.arrow.circlepath") }
+                    Toggle(isOn: $compact.animation(.smooth(duration: 0.25))) { Label("Compact view", systemImage: "rectangle.compress.vertical") }
+                    Toggle(isOn: $timeline.animation(.smooth(duration: 0.25))) { Label("Timeline order", systemImage: "list.number") }
                 } label: { Image(systemName: "ellipsis.circle") }
                 .accessibilityLabel("Change routine")
             }
@@ -585,27 +575,19 @@ struct ExerciseRows: View {
     @State private var opened = false
 
     var body: some View {
-        ExerciseHeader(entry: entry, workout: workout)
         if compact && !opened {
-            // Matching sets as one row, "3 × 10 × 125 kg", ramps folded to one line; tap to open them out
-            // (James, 15 Dec). The exercise you're on is always open.
-            ForEach(Self.groups(extraSets + entry.orderedSets)) { g in
-                Button { withAnimation { opened = true } } label: {
-                    HStack(spacing: 8) {
-                        Image(systemName: g.done == g.count ? "checkmark.circle.fill" : g.ramp ? "stairs" : "circle")
-                            .foregroundStyle(g.done == g.count ? Color.green : Color.secondary)
-                        Text(g.text).font(g.ramp ? .subheadline : .body).foregroundStyle(g.ramp ? .secondary : .primary)
-                            .monospacedDigit()
-                        Spacer()
-                        if g.done > 0 && g.done < g.count { Text("\(g.done)/\(g.count)").font(.caption).foregroundStyle(.secondary) }
-                    }
-                }
-                .buttonStyle(.plain)
-            }
+            // Just the header, with its sets summed up in it; tap it to open the sets (James, 17 Dec).
+            ExerciseHeader(entry: entry, workout: workout,
+                           summary: Self.groups(extraSets + entry.orderedSets).map { g in
+                               g.done == g.count && g.count > 0 ? "✓ " + g.text : g.done > 0 ? g.text + " (\(g.done)/\(g.count))" : g.text
+                           }.joined(separator: " · "))
+                .contentShape(.rect)
+                .onTapGesture { withAnimation(.smooth(duration: 0.25)) { opened = true } }
         } else {
+            ExerciseHeader(entry: entry, workout: workout)
             sets
             if compact {
-                Button("Show less", systemImage: "chevron.up") { withAnimation { opened = false } }
+                Button("Show less", systemImage: "chevron.up") { withAnimation(.smooth(duration: 0.25)) { opened = false } }
                     .font(.footnote).foregroundStyle(.secondary)
             }
         }
@@ -682,6 +664,8 @@ struct ExerciseRows: View {
 struct ExerciseHeader: View {
     let entry: WorkoutExercise
     let workout: Workout
+    /// In the compact view: the sets summed up, under the name.
+    var summary: String? = nil
     @Environment(\.modelContext) private var context
     @State private var showInfo = false
     @State private var swapping = false
@@ -763,6 +747,9 @@ struct ExerciseHeader: View {
                 .accessibilityLabel("Exercise options")
             }
             .buttonStyle(.borderless)
+            if let summary, !summary.isEmpty {
+                Text(summary).font(.subheadline.monospacedDigit()).lineLimit(2)
+            }
             if !last.sets.isEmpty {
                 Label("\(last.date.map { $0.formatted(Date.FormatStyle.dateTime.day().month().withYear(unlessThisYear: $0)) } ?? "Last time"): "
                       + last.sets.map(\.summary).joined(separator: ", "), systemImage: "clock.arrow.circlepath")
@@ -773,6 +760,16 @@ struct ExerciseHeader: View {
         .padding(.vertical, 8).padding(.horizontal, 10)
         // Grey, so it never looks like the set that's up next, which is tinted (James, 15 Dec).
         .background(Color(.secondarySystemFill), in: .rect(cornerRadius: 12))
+        // Press and hold, then drag onto another exercise to move it there (James, 15 and 17 Dec).
+        .draggable(WorkoutEdit.dragKey(entry)) {
+            Label(entry.exerciseName, systemImage: "line.3.horizontal").padding(8).background(.regularMaterial, in: .capsule)
+        }
+        .dropDestination(for: String.self) { items, _ in
+            guard let key = items.first, workout.status != .completed else { return false }
+            let moved = WorkoutEdit.drop(key, onto: entry, in: workout, context)
+            if moved { LiveWorkout.update(workout) }
+            return moved
+        }
         .task(id: entry.exerciseName) { last = entry.lastTime(excluding: workout) }
         .alert(entry.exerciseName, isPresented: $noting) {
             TextField("Note", text: $noteText)
@@ -1296,5 +1293,76 @@ struct LoggedSetEditor: View {
         guard changed else { return }
         try? context.save()
         LiveWorkout.update(workout)
+    }
+}
+
+/// The warm-up's stretches and drills as one line in the compact view (James, 17 Dec).
+struct WarmUpSummary: View {
+    let blocks: [WorkoutBlock]
+
+    var body: some View {
+        let entries = blocks.flatMap(\.orderedExercises)
+        let sets = entries.flatMap(\.orderedSets)
+        let done = sets.filter { $0.status != .planned }.count
+        let seconds = sets.compactMap { $0.durationS ?? $0.targetDurationS }.reduce(0, +)
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 10) {
+                Image(systemName: "figure.flexibility").font(.title3).foregroundStyle(.tint)
+                Text("Warm-up").font(.title2.bold()).foregroundStyle(.tint)
+                Spacer()
+                if done == sets.count && done > 0 { Image(systemName: "checkmark.circle.fill").foregroundStyle(.green) }
+            }
+            Text([ "\(entries.count) exercise\(entries.count == 1 ? "" : "s")", seconds > 0 ? Fmt.duration(seconds) : nil,
+                   done > 0 && done < sets.count ? "\(done)/\(sets.count) done" : nil ].compactMap { $0 }.joined(separator: " · "))
+                .font(.subheadline)
+            Text(entries.map(\.exerciseName).joined(separator: ", ")).font(.footnote).foregroundStyle(.secondary).lineLimit(2)
+        }
+        .padding(.vertical, 8).padding(.horizontal, 10)
+        .background(Color(.secondarySystemFill), in: .rect(cornerRadius: 12))
+    }
+}
+
+/// Timeline order: every set in the order it's done, each run of one exercise under its header (a repeat of an
+/// exercise in a superset gets just its name), so a superset reads A, B, A, B (James, 15 and 17 Dec).
+struct TimelineRows: View {
+    let workout: Workout
+    let next: WorkoutSet?
+    let active: Bool
+    let rests: [UUID: Int]
+
+    struct Chunk: Identifiable {
+        var id: UUID
+        var entry: WorkoutExercise
+        var sets: [WorkoutSet]
+        var first: Bool
+    }
+
+    var body: some View {
+        let chunks = Self.chunks(workout.executionOrder)
+        ForEach(chunks) { c in
+            Section {
+                if c.first {
+                    ExerciseHeader(entry: c.entry, workout: workout)
+                } else {
+                    Label(c.entry.exerciseName, systemImage: "arrow.turn.down.right").font(.headline).foregroundStyle(.tint)
+                }
+                ForEach(c.sets) { set in
+                    SetRow(set: set, workout: workout, isNext: set === next, active: active, rest: rests[set.uid] ?? set.restSeconds)
+                        .id(set.uid)
+                }
+            }
+        }
+    }
+
+    static func chunks(_ sets: [WorkoutSet]) -> [Chunk] {
+        var out: [Chunk] = []
+        var seen = Set<ObjectIdentifier>()
+        for s in sets {
+            guard let e = s.workoutExercise else { continue }
+            if let last = out.last, last.entry === e { out[out.count - 1].sets.append(s); continue }
+            let first = seen.insert(ObjectIdentifier(e)).inserted
+            out.append(Chunk(id: s.uid, entry: e, sets: [s], first: first))
+        }
+        return out
     }
 }

@@ -72,6 +72,7 @@ struct RootView: View {
         .task {
             KeyboardDismisser.shared.install()
             _ = try? GymStore(context).seedGym()
+            WorkoutEdit.seedStretches(context)
             Exporter.shared.attach(context.container)
             CloudSync.shared.attach(context.container)
             LiveWorkout.resume(context)
