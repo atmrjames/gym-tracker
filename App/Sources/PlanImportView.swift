@@ -288,15 +288,24 @@ struct ExercisePicker: View {
     var body: some View {
         let library = loaded ?? self.library
         List {
+            if search.isEmpty {
+                ForEach(Letters.grouped(library.exercises, by: \.name), id: \.letter) { g in
+                    Section(g.letter) {
+                        ForEach(g.items, id: \.name) { e in Button(e.name) { choose(e.name); dismiss() } }
+                    }
+                    .sectionIndexLabel(Text(g.letter))
+                }
+            }
             // Stretches are exercises like any other; "stretch" finds them all, whatever they're called (James, 17 Dec).
             // Alternative names count (James, 15 Dec): "chest press" finds Machine Bench Press.
             ForEach(library.exercises.filter { e in
-                search.isEmpty || ExerciseSearch.matches(search, name: e.name, aliases: e.aliases)
-                    || ExerciseClass(e).region == .mobility && Stretches.matches(search, name: e.name, aliases: e.aliases)
+                !search.isEmpty && (ExerciseSearch.matches(search, name: e.name, aliases: e.aliases)
+                    || ExerciseClass(e).region == .mobility && Stretches.matches(search, name: e.name, aliases: e.aliases))
             }, id: \.name) { e in
                 Button(e.name) { choose(e.name); dismiss() }
             }
         }
+        .listSectionIndexVisibility(search.isEmpty ? .visible : .hidden)
         .searchable(text: $search)
         .navigationTitle(title)
         .task { if self.library.exercises.isEmpty { loaded = try? GymStore(context).library() } }

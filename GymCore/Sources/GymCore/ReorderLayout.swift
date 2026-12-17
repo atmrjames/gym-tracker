@@ -21,6 +21,8 @@ public struct ReorderLayout: Equatable, Sendable {
         public var titled: Bool
         /// Top of each exercise's row.
         public var rows: [Double]
+        /// Drawn as one card with the block above or below it: the warm-up (James, 18 Dec).
+        public var joinsAbove = false, joinsBelow = false
     }
 
     public static let row = 46.0, title = 26.0, gap = 14.0, foot = 8.0
@@ -33,24 +35,30 @@ public struct ReorderLayout: Equatable, Sendable {
     /// Squeezed a little to fit `available`, so most workouts show whole; a longer one scrolls.
     public init(_ blocks: [Block], available: Double = .infinity) {
         self.blocks = blocks
-        let full = blocks.reduce(Self.gap) { $0 + Self.size($1) + Self.gap }
-        scale = full > available && full > 0 ? max(0.8, available / full) : 1
+        // The warm-ups and stretches at the start share one card under a heading, as in the workout.
+        let lead = blocks.prefix { $0.warmUp && $0.count == 1 }.count
+        let warm = lead > 1 ? lead : 0
+        func top(_ i: Int) -> Double { blocks[i].count > 1 || (i == 0 && warm > 0) ? Self.title : 0 }
+        func foot(_ i: Int) -> Double { blocks[i].count > 1 || i == warm - 1 ? Self.foot : 0 }
+        func after(_ i: Int) -> Double { i < warm - 1 ? 0 : Self.gap }
+        let full = blocks.indices.reduce(Self.gap) { $0 + top($1) + Double(blocks[$1].count) * Self.row + foot($1) + after($1) }
+        let scale = full > available && full > 0 ? max(0.8, available / full) : 1
+        self.scale = scale
         var y = Self.gap * scale
-        for b in blocks {
-            let titled = b.count > 1
-            let first = y + (titled ? Self.title * scale : 0)
-            let h = Self.size(b) * scale
-            cards.append(Card(y: y, height: h, titled: titled, rows: (0..<b.count).map { first + Double($0) * Self.row * scale }))
-            y += h + Self.gap * scale
+        for (i, b) in blocks.enumerated() {
+            let first = y + top(i) * scale
+            let h = (top(i) + Double(b.count) * Self.row + foot(i)) * scale
+            cards.append(Card(y: y, height: h, titled: top(i) > 0, rows: (0..<b.count).map { first + Double($0) * Self.row * scale },
+                              joinsAbove: i > 0 && i < warm, joinsBelow: i < warm - 1))
+            y += h + after(i) * scale
         }
         height = y
     }
 
-    private static func size(_ b: Block) -> Double { Double(b.count) * row + (b.count > 1 ? title + foot : 0) }
-
     /// Height of the line that marks a slot.
     public func y(of slot: Slot) -> Double {
         switch slot {
+        case .before(let i) where i < cards.count && cards[i].joinsAbove: return cards[i].y
         case .before(let i): return i < cards.count ? cards[i].y - Self.gap * scale / 2 : height - Self.gap * scale / 2
         case .into(let b, let i):
             let rows = cards[b].rows

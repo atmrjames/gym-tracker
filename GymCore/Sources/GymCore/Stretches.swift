@@ -59,7 +59,32 @@ public enum Stretches {
               cue: "Palm on the wall behind you, turn away gently."),
         .init(name: "Shoulder shrugs and neck rolls", muscles: [.traps], seconds: 20, eachSide: false,
               cue: "Shrug and roll back, then slow half circles with the head."),
-    ] + held
+    ] + basic + held
+
+    /// One plain stretch for each part of the body, named as anyone would look for it (James, 18 Dec: "Shoulder
+    /// stretch", "Hamstring stretch").
+    private static let basic: [Stretch] = [
+        hold("Ab stretch", [.abs], "On your front, press the chest up gently, hips down.", eachSide: false),
+        hold("Ankle stretch", [.calves], "Kneel on one foot, ease the knee forward over the toes, heel down."),
+        hold("Back stretch", [.upperBack, .lats, .lowerBack], "Sit back on the heels, arms long in front, and breathe into the back.", eachSide: false),
+        hold("Biceps stretch", [.biceps], "Arm straight behind you, palm on a wall, turn away gently.", ["bicep stretch"]),
+        hold("Calf stretch", [.calves], "Hands on a wall, one leg back and straight, press the heel down."),
+        hold("Chest stretch", [.chest, .frontDelts], "Forearm on a door frame at shoulder height, step through gently.", ["pec stretch"]),
+        hold("Forearm stretch", [.forearms], "Arm straight, ease the fingers back with the other hand, then down."),
+        hold("Glute stretch", [.glutes], "On your back, ankle over the other knee, pull the thigh in."),
+        hold("Groin stretch", [.adductors], "Sit tall, soles together, let the knees drop out.", ["adductor stretch", "inner thigh stretch"], eachSide: false),
+        hold("Hamstring stretch", [.hamstrings], "One leg straight in front, back long, hinge forward from the hips."),
+        hold("Hip flexor stretch", [.hipFlexors], "Kneel on one knee, squeeze that glute, shift forward a little."),
+        hold("Hip stretch", [.glutes, .hipFlexors, .abductors], "Sit with one leg crossed over, hug the knee towards the chest."),
+        hold("Lat stretch", [.lats], "Hold something at waist height, sit the hips back and let the arm go long."),
+        hold("Lower back stretch", [.lowerBack], "On your back, pull both knees in to the chest.", eachSide: false),
+        hold("Neck stretch", [.traps], "Ear towards the shoulder, the other shoulder down."),
+        hold("Quad stretch", [.quads], "Standing, heel to the glute, knees together, stand tall.", ["quadriceps stretch", "thigh stretch"]),
+        hold("Shoulder stretch", [.rearDelts, .sideDelts], "Pull the arm across the chest with the other, shoulder down."),
+        hold("Side stretch", [.obliques, .lats], "Arm overhead, lean away, hips still.", ["oblique stretch"]),
+        hold("Triceps stretch", [.triceps], "Hand down the back, ease the elbow back with the other hand.", ["tricep stretch"]),
+        hold("Upper back stretch", [.upperBack], "Hands clasped in front, round the upper back and reach forward.", eachSide: false),
+    ]
 
     /// The usual held stretches, as exercises to add like any other (James, 17 Dec).
     private static let held: [Stretch] = [
