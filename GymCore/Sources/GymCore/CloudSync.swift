@@ -214,6 +214,7 @@ public struct SyncActivity: Codable, Equatable, Sendable {
     public var temperatureC: Double?
     public var humidity: Double?
     public var weatherCondition: String?
+    public var metrics: ActivityMetrics?
 
     public init(_ a: Activity, updatedAt: Date = Date(), timeZone: TimeZone = .current) {
         uid = (a.healthID ?? StableID.make("\(a.kind.rawValue)|\(a.date.timeIntervalSince1970)")).uuidString
@@ -223,6 +224,7 @@ public struct SyncActivity: Codable, Equatable, Sendable {
         effort = a.effort; effortEstimated = a.effort == nil ? nil : a.effortEstimated
         avgHR = a.avgHR.map { $0.rounded() }; maxHR = a.maxHR.map { $0.rounded() }; calories = a.calories.map { $0.rounded() }
         temperatureC = a.temperatureC; humidity = a.humidity; weatherCondition = a.weatherCondition
+        metrics = a.measured
     }
 
     public init(deleted uid: String, updatedAt: Date = Date()) {

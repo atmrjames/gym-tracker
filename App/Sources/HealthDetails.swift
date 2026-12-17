@@ -9,6 +9,9 @@ struct HealthDetails {
     var coordinate: CLLocationCoordinate2D?
     var placeName: String?
     var swim: Swim?
+    /// Speed, elevation and splits, from the route (or the Watch's speeds without one).
+    var track: RouteTrack?
+    var metrics: ActivityMetrics?
 
     struct Swim {
         var poolLengthM: Double?
@@ -34,28 +37,65 @@ struct HealthDetails {
     @MainActor static func load(_ id: UUID) async -> HealthDetails {
         var out = HealthDetails()
         // Routes must be asked for with workouts, their parent type, or HealthKit throws (17 Dec crash).
-        let read: Set<HKObjectType> = [
+        let read = ActivityMetrics.healthTypes.union([
             HKObjectType.workoutType(), HKSeriesType.workoutRoute(), HKQuantityType(.waterTemperature),
             HKQuantityType(.distanceSwimming), HKQuantityType(.swimmingStrokeCount),
-        ]
+        ])
         try? await store.requestAuthorization(toShare: Set<HKSampleType>(), read: read)
         guard let w = try? await HKSampleQueryDescriptor(predicates: [.workout(HKQuery.predicateForObject(with: id))],
                                                          sortDescriptors: [], limit: 1).result(for: store).first else { return out }
-        if let start = await routeStart(w) {
+        out.metrics = ActivityMetrics(w)
+        let route = await route(w)
+        if w.workoutActivityType == .swimming {
+            out.swim = await swim(w)
+        } else if !route.isEmpty {
+            // Off the main thread: a long walk has tens of thousands of points.
+            out.track = await Task.detached {
+                RouteTrack(route.filter { $0.horizontalAccuracy >= 0 && $0.horizontalAccuracy < 50 }.map { l in
+                    .init(time: l.timestamp, latitude: l.coordinate.latitude, longitude: l.coordinate.longitude,
+                          altitude: l.verticalAccuracy > 0 ? l.altitude : nil, speed: l.speed >= 0 ? l.speed : nil)
+                })
+            }.value
+        } else if w.workoutActivityType == .running || w.workoutActivityType == .cycling {
+            out.track = await speeds(w)
+        }
+        if let start = route.first {
             out.coordinate = start.coordinate
             out.placeName = await WorkoutPlace.name(start)
         }
-        if w.workoutActivityType == .swimming { out.swim = await swim(w) }
         return out
     }
 
-    @MainActor private static func routeStart(_ w: HKWorkout) async -> CLLocation? {
-        guard let route = try? await HKSampleQueryDescriptor(predicates: [.workoutRoute(HKQuery.predicateForObjects(from: w))],
-                                                             sortDescriptors: [], limit: 1).result(for: store).first else { return nil }
-        do {
-            for try await location in HKWorkoutRouteQueryDescriptor(route).results(for: store) { return location }
-        } catch {}
-        return nil
+    /// Every point of the route, in order; a paused workout can have it in several pieces.
+    @MainActor private static func route(_ w: HKWorkout) async -> [CLLocation] {
+        guard let pieces = try? await HKSampleQueryDescriptor(predicates: [.workoutRoute(HKQuery.predicateForObjects(from: w))],
+                                                              sortDescriptors: [SortDescriptor(\.startDate)]).result(for: store) else { return [] }
+        var all: [CLLocation] = []
+        for piece in pieces {
+            do {
+                for try await location in HKWorkoutRouteQueryDescriptor(piece).results(for: store) { all.append(location) }
+            } catch {}
+        }
+        return all.sorted { $0.timestamp < $1.timestamp }
+    }
+
+    /// Indoors there's no route, so the Watch's own speeds draw the line.
+    @MainActor private static func speeds(_ w: HKWorkout) async -> RouteTrack? {
+        let type = HKQuantityType(w.workoutActivityType == .cycling ? .cyclingSpeed : .runningSpeed)
+        guard let samples = try? await HKSampleQueryDescriptor(predicates: [.quantitySample(type: type, predicate: HKQuery.predicateForObjects(from: w))],
+                                                               sortDescriptors: [SortDescriptor(\.startDate)]).result(for: store), samples.count > 2 else { return nil }
+        let mps = HKUnit.meter().unitDivided(by: .second())
+        let step = max(1, samples.count / 160)
+        var km = 0.0
+        var points: [RouteTrack.Point] = []
+        for start in stride(from: 0, to: samples.count, by: step) {
+            let slice = samples[start..<min(start + step, samples.count)]
+            let speed = slice.map { $0.quantity.doubleValue(for: mps) }.reduce(0, +) / Double(slice.count)
+            points.append(.init(time: slice.first!.startDate, km: km, kmh: speed * 3.6))
+            let end = start + step < samples.count ? samples[start + step].startDate : slice.last!.endDate
+            km += speed * end.timeIntervalSince(slice.first!.startDate) / 1000
+        }
+        return RouteTrack(points: points)
     }
 
     @MainActor private static func swim(_ w: HKWorkout) async -> Swim {
