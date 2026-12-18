@@ -220,6 +220,8 @@ struct ExerciseDetailView: View {
             if let p = exercise.precautions {
                 Section { Label(p, systemImage: "exclamationmark.triangle").foregroundStyle(.orange) }
             }
+            // His priority near the top, where it's seen, and changeable here (James, 18 Dec).
+            ExercisePreferenceSection(exercise: exercise)
             if !progress.sessions.isEmpty {
                 Section { chart(progress) }
                 records(progress)
@@ -245,19 +247,10 @@ struct ExerciseDetailView: View {
                 row("Measured as", Self.label(exercise.measurementRaw))
                 row("Weight", Self.label(exercise.weightModeRaw))
                 row("Sides", Self.label(exercise.sideModeRaw))
-                // Your preference, changeable here (James, 15 Dec).
-                Picker("Priority", selection: Binding(get: { exercise.preferenceRaw ?? "" }, set: {
-                    exercise.preferenceRaw = $0.isEmpty ? nil : $0
-                    try? context.save()
-                    Exporter.shared.schedule()
-                })) {
-                    Text("Normal").tag("")
-                    ForEach(ExercisePreference.allCases, id: \.rawValue) { Text($0.rawValue.capitalized).tag($0.rawValue) }
-                }
                 row("Default rest", exercise.defaultRestS.map { Fmt.duration(Double($0)) } ?? "")
                 row("Also called", exercise.aliases.joined(separator: ", "))
             }
-            if let notes = exercise.notes { Section("Notes") { Text(notes) } }
+            ExerciseNotesSection(exercise: exercise)
             if let link = exercise.link, let url = URL(string: link) { Section { Link("Video or guide", destination: url) } }
         }
         .navigationTitle(exercise.name)

@@ -34,6 +34,27 @@ struct WidgetSnapshot: Codable, Equatable {
     /// Today is a rest day or already done: the widget's Start button hides (James, 14 Dec).
     var hideStart: Bool? = nil
 
+    /// The next workout at a glance, as Home's card shows it (James, 18 Dec): the medium widget's right side.
+    var plan: NextWorkout? = nil
+
+    struct NextWorkout: Codable, Equatable {
+        var name: String
+        /// "Today", "Tomorrow", "Saturday 20 Dec"
+        var day: String
+        var fromClaude: Bool
+        var minutes: Int?
+        var exercises: Int
+        var sets: Int
+        /// The working exercises in order.
+        var names: [String]
+
+        /// "40 min · 6 exercises · 13 sets": the app's order.
+        var line: String {
+            [minutes.map { "\($0) min" }, "\(exercises) exercise\(exercises == 1 ? "" : "s")", "\(sets) set\(sets == 1 ? "" : "s")"]
+                .compactMap { $0 }.joined(separator: " · ")
+        }
+    }
+
     struct NextDay: Codable, Equatable {
         var symbol: String?
         var rgb: [Double]?

@@ -6,7 +6,7 @@ import GymCore
 import GymStore
 
 /// Settings (was the Data tab; James, 12 Dec): opened from Home. The exercise library and the gym's equipment
-/// are pages from here.
+/// moved to their own Library button on Home (James, 18 Dec).
 struct DataView: View {
     @Environment(\.modelContext) private var context
     @Environment(\.dismiss) private var dismiss
@@ -31,26 +31,9 @@ struct DataView: View {
     @State private var backfillReport: String?
     @AppStorage("shortcut.end") private var endShortcut = ""
 
-    private func pageLink(_ page: Page, _ title: String, _ icon: String) -> some View {
-        Button { if path.isEmpty { path.append(page) } } label: {
-            HStack {
-                Label(title, systemImage: icon).foregroundStyle(.primary)
-                Spacer()
-                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
-            }
-            .contentShape(.rect)
-        }
-    }
-
     var body: some View {
         NavigationStack(path: $path) {
             List {
-                Section {
-                    // Value links, like the rows inside these pages: a view-destination link here left the
-                    // exercise rows' value links with nowhere to go.
-                    pageLink(.exercises, "Exercises", "figure.strengthtraining.traditional")
-                    pageLink(.equipment, "Gym equipment", "square.stack.3d.up.fill")
-                }
                 Section {
                     LabeledContent("Workouts", value: "\(counts.workouts)")
                     LabeledContent("Sets", value: "\(counts.sets)")
@@ -218,8 +201,11 @@ struct EquipmentDetailView: View {
             Section {
                 HStack(spacing: 16) {
                     EquipmentBadge(item: item, size: 64)
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(item.kindLabel).font(.title3.bold()).foregroundStyle(item.colour)
+                    // The equipment's own name is the heading, its type a small tag above it, as on an exercise's
+                    // page (James, 18 Dec).
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(item.kindLabel.uppercased()).font(.caption.weight(.heavy)).foregroundStyle(item.colour)
+                        Text(item.name).font(.title2.bold()).lineLimit(2).minimumScaleFactor(0.8)
                         if !item.availableKg.isEmpty {
                             Text("\(Fmt.kg(item.availableKg.first!)) to \(Fmt.kg(item.availableKg.last!))" + (item.perSide ? " each" : ""))
                                 .font(.subheadline).foregroundStyle(.secondary)
@@ -297,6 +283,49 @@ struct EquipmentDetailView: View {
         format.scale = 1
         return UIGraphicsImageRenderer(size: size, format: format).image { _ in image.draw(in: CGRect(origin: .zero, size: size)) }
             .jpegData(compressionQuality: 0.8)
+    }
+}
+
+/// The exercises and the gym's equipment, from the Library button on Home (James, 18 Dec: out of Settings).
+struct LibraryHome: View {
+    @Environment(\.dismiss) private var dismiss
+    @Query private var exercises: [Exercise]
+    @Query private var equipment: [GymEquipment]
+    @State private var path = NavigationPath()
+
+    var body: some View {
+        NavigationStack(path: $path) {
+            List {
+                Section {
+                    // Value links, as in the pages themselves; pushed only from the top, so a double tap opens one.
+                    link(.exercises, "Exercises", "figure.strengthtraining.traditional", exercises.count)
+                    link(.equipment, "Gym equipment", "square.stack.3d.up.fill", equipment.count)
+                }
+            }
+            .navigationTitle("Library")
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+            .navigationDestination(for: DataView.Page.self) { page in
+                switch page {
+                case .exercises: LibraryView()
+                case .equipment: EquipmentListView()
+                }
+            }
+            .navigationDestination(for: GymEquipment.self) { EquipmentDetailView(item: $0) }
+            .navigationDestination(for: Exercise.self) { ExerciseDetailView(exercise: $0) }
+            .navigationDestination(for: Workout.self) { WorkoutDetailView(workout: $0) }
+        }
+    }
+
+    private func link(_ page: DataView.Page, _ title: String, _ icon: String, _ count: Int) -> some View {
+        Button { if path.isEmpty { path.append(page) } } label: {
+            HStack {
+                Label(title, systemImage: icon).foregroundStyle(.primary)
+                Spacer()
+                Text("\(count)").foregroundStyle(.secondary).monospacedDigit()
+                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+            }
+            .contentShape(.rect)
+        }
     }
 }
 

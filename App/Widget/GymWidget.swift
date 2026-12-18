@@ -102,7 +102,8 @@ struct CycleWidgetView: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 VStack(alignment: .leading, spacing: 6) {
-                    status(detailed: true)
+                    // The next workout at a glance when there's one to do (James, 18 Dec), else the latest.
+                    if s.liveName == nil, let plan = s.plan { planGlance(plan) } else { status(detailed: true) }
                     Spacer(minLength: 0)
                     // Nothing to tap mid-workout: the whole widget opens it (James, 14 Dec).
                     if s.liveName == nil {
@@ -174,6 +175,20 @@ struct CycleWidgetView: View {
             VStack(alignment: .leading, spacing: 1) {
                 Text("Next").font(.caption2).opacity(0.8)
                 Text(next).font(.subheadline.bold()).lineLimit(detailed ? 2 : 1)
+            }
+        }
+    }
+
+    /// The next workout: its day, name, time, exercises and sets, then the first few exercises.
+    private func planGlance(_ plan: WidgetSnapshot.NextWorkout) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text((plan.fromClaude ? "From Claude · " : "Planned · ") + plan.day).font(.caption2).opacity(0.8).lineLimit(1)
+            Text(plan.name).font(.subheadline.bold()).lineLimit(1).minimumScaleFactor(0.8)
+            Text(plan.line).font(.caption2.monospacedDigit()).lineLimit(1).minimumScaleFactor(0.8)
+            if !plan.names.isEmpty {
+                let shown = plan.names.prefix(3)
+                Text(shown.joined(separator: ", ") + (plan.names.count > shown.count ? " +\(plan.names.count - shown.count)" : ""))
+                    .font(.caption2).opacity(0.75).lineLimit(2)
             }
         }
     }
