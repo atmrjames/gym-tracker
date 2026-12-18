@@ -159,6 +159,7 @@ final class CloudSync {
                 applied.append(AppliedEdit(change: change, workoutName: name.isEmpty ? (copy?.name ?? "") : name, appliedAt: .now, deletedCopy: copy))
             }
         }
+        for edit in applied where !edit.change.isLibrary { noteUpdate(edit.change.workoutUid) }
         let upTo = page.changes.map(\.seq).max()!
         _ = try await request("POST", "/api/changes/ack", body: ["upTo": upTo])
         edits = Array((applied.reversed() + edits).prefix(100))
@@ -276,11 +277,26 @@ final class CloudSync {
             d.fetchLimit = 1
             guard let existing = try? context.fetch(d).first else { continue }
             guard existing.statusRaw == WorkoutStatus.planned.rawValue else { mark(planID: id, "dismissed"); continue }
-            let name = existing.name
+            // Shown as a quiet line on the plan card, not an alert (James, 18 Dec).
             if PlanLoader.handle(PendingPlan(text: offer.csv, cloudPlanID: id, quiet: true), router: AppRouter.shared, context) {
-                AppRouter.shared.notice = "Claude updated \(name)."
+                noteUpdate(id)
             }
         }
+    }
+
+    /// When Claude last changed a planned workout, by its PlanID or workout uid, for the plan card's "Updated" line.
+    private(set) var updates: [String: Date] = (UserDefaults.standard.dictionary(forKey: "cloud.updates") as? [String: Date]) ?? [:]
+
+    private func noteUpdate(_ key: String) {
+        updates[key] = .now
+        let cutoff = Date.now.addingTimeInterval(-14 * 86_400)
+        updates = updates.filter { $0.value > cutoff }
+        defaults.set(updates, forKey: "cloud.updates")
+    }
+
+    /// When Claude last changed this planned workout, if it has.
+    func updatedAt(_ w: Workout) -> Date? {
+        [w.planID.flatMap { updates[$0] }, updates[w.uid.uuidString]].compactMap { $0 }.max()
     }
 
     // MARK: Plans

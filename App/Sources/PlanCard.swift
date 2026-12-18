@@ -81,7 +81,14 @@ struct NextPlanSection: View {
                          view: { router.openWorkout = w.uid }, start: { start(w) })
                     .swipeActions { Button("Delete", systemImage: "trash", role: .destructive) { delete(w) } }
             } header: {
-                Text((note == nil ? "Planned · " : "From Claude · ") + PlanDay(w.plannedFor).label)
+                HStack {
+                    Text((note == nil ? "Planned · " : "From Claude · ") + PlanDay(w.plannedFor).label)
+                    Spacer()
+                    if let at = sync.updatedAt(w) {
+                        Text("Updated \(at.formatted(date: Calendar.current.isDateInToday(at) ? .omitted : .abbreviated, time: .shortened))")
+                            .textCase(nil)
+                    }
+                }
             }
         } else if let offer {
             Section {
