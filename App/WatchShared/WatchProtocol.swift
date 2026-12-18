@@ -85,4 +85,6 @@ struct WatchSet: Codable, Equatable, Identifiable, Sendable {
     var loads: [Double]
     /// SF Symbol for the exercise's type (push/pull, upper/lower/core, cardio, mobility).
     var symbol: String? = nil
+    /// False for a stretch: ticked off with no countdown (James, 18 Dec). Nil from an older phone: as timed.
+    var countdown: Bool? = nil
 }

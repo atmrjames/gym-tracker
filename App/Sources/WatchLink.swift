@@ -145,7 +145,7 @@ final class WatchLink: NSObject {
             let siblings = entry?.orderedSets ?? []
             let timed = s.isTimed
             let loads = Set((entry?.exercise?.equipment ?? []).flatMap(\.availableKg)).sorted()
-            return WatchSet(
+            var out = WatchSet(
                 id: s.uid, exercise: entry?.exerciseName ?? "",
                 label: (s.marker.isEmpty ? "Set" : s.kind.rawValue.capitalized + " set")
                     + " \((siblings.firstIndex { $0 === s } ?? 0) + 1) of \(siblings.count)",
@@ -156,6 +156,8 @@ final class WatchLink: NSObject {
                 status: WatchSet.Status(rawValue: s.statusRaw) ?? .planned,
                 precaution: entry?.exercise?.precautions, loads: loads,
                 symbol: entry?.exercise?.exerciseClass.symbol(name: entry?.exerciseName ?? ""))
+            out.countdown = s.hasCountdown
+            return out
         }
         return WatchSnapshot(workoutID: w.uid, name: w.title, startedAt: w.startedAt ?? .now, restEnds: w.restEndsAt,
                              ended: w.status == .completed, sets: sets, paused: w.pausedAt != nil,

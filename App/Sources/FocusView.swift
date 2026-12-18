@@ -306,7 +306,7 @@ struct FocusView: View {
                 stepper(reps.map(String.init) ?? "–", "reps", size) { Session.change(s, right: right, reps: max(0, (reps ?? 0) + $0), context) }
             }
             if let kg = s.nowKg(right: right) {
-                stepper(kg.formatted(.number.precision(.fractionLength(0...2)).grouping(.never)), "kg", size) { Session.change(s, right: right, kg: s.load(from: kg, by: $0), context) }
+                stepper(kg.formatted(.number.precision(.fractionLength(0...2)).grouping(.never)), s.perHand ? "kg per hand" : "kg", size) { Session.change(s, right: right, kg: s.load(from: kg, by: $0), context) }
             }
         }
     }
@@ -412,7 +412,7 @@ struct FocusView: View {
             } else if let next {
                 HStack(spacing: 12) {
                     side("Skip set") { Session.skip(next, true, context) }.frame(width: 110)
-                    main(next.isTimed ? "Start" : Session.sideLabel(next) ?? "Log", next.isTimed ? "stopwatch.fill" : "checkmark", tint) { Session.logNext(workout, context) }
+                    main(next.hasCountdown ? "Start" : Session.sideLabel(next) ?? "Log", next.hasCountdown ? "stopwatch.fill" : "checkmark", tint) { Session.logNext(workout, context) }
                 }
             } else {
                 main("End workout", "flag.checkered", .green) { confirmEnd = false; Task { confirmEnd = true } }

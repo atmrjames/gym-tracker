@@ -84,6 +84,17 @@ extension WorkoutSet {
 
     /// Logged as a time: the exercise is measured by time, or the plan gave this set a duration and no reps
     /// (a 60 s mobility drill on an exercise the library measures in reps).
+    /// A stretch is ticked off, with no countdown (James, 18 Dec: "Remove timer from stretch exercises").
+    var isStretch: Bool {
+        let name = workoutExercise?.exerciseName ?? ""
+        // The wall sit is a held strength exercise from the physio: its time matters, so it keeps the timer.
+        if name.localizedCaseInsensitiveContains("wall sit") { return false }
+        return kind == .mobility || Stretches.named(name) != nil
+    }
+
+    /// Timed and counted down: timed sets other than stretches.
+    var hasCountdown: Bool { isTimed && !isStretch }
+
     var isTimed: Bool {
         let m = workoutExercise?.measurement
         return m == .duration || m == .durationDistance || (targetDurationS != nil && targetRepsMin == nil && reps == nil)
@@ -134,7 +145,7 @@ enum Session {
     static func logNext(_ workout: Workout, _ context: ModelContext) {
         if workout.status == .active, workout.pausedAt != nil { PauseNudge.shared.nudge(); return }
         guard workout.status == .active, let set = workout.nextSet else { return }
-        if set.isTimed {
+        if set.hasCountdown {
             Countdown.shared.start(set, seconds: set.durationS ?? set.targetDurationS ?? 60, in: workout, context)
             return
         }

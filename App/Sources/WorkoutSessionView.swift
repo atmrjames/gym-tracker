@@ -509,7 +509,7 @@ struct WorkoutBar: View {
                         }
                         Spacer(minLength: 4)
                         Button { Session.logNext(workout, context) } label: {
-                            Label(next.isTimed ? "Start" : Session.sideLabel(next) ?? "Log", systemImage: next.isTimed ? "stopwatch.fill" : "checkmark")
+                            Label(next.hasCountdown ? "Start" : Session.sideLabel(next) ?? "Log", systemImage: next.hasCountdown ? "stopwatch.fill" : "checkmark")
                                 .font(.title3.bold()).padding(.horizontal, 18).padding(.vertical, 14)
                         }
                         .buttonStyle(BarButtonStyle(colour: colour))
@@ -1020,14 +1020,15 @@ struct ExerciseFeedback: View {
                         }
                     } else {
                         ForEach(chosen, id: \.self) { tag in
-                            Button(tag) { withAnimation(.snappy) { tagsOpen = true } }
+                            Button(tag) { tagsOpen = true }
                                 .buttonStyle(.bordered).tint(Color.accentColor).font(.caption)
                         }
                     }
+                    // In the same row, so closing the notes doesn't move what's below (James, 18 Dec: the screen jumped).
+                    if tagsOpen && !chosen.isEmpty {
+                        Button("Done", systemImage: "checkmark") { tagsOpen = false }.font(.footnote.weight(.semibold))
+                    }
                 }
-            }
-            if tagsOpen && !chosen.isEmpty {
-                Button("Done", systemImage: "checkmark") { withAnimation(.snappy) { tagsOpen = false } }.font(.footnote.weight(.semibold))
             }
         }
         .buttonStyle(.borderless)
@@ -1048,14 +1049,14 @@ struct RIRPicker: View {
         HStack {
             Text(label).font(.caption).frame(minWidth: 30, alignment: .leading)
             if let stored, !open {
-                Button(stored == 4 ? "4+" : "\(stored)") { withAnimation(.snappy) { open = true } }
+                Button(stored == 4 ? "4+" : "\(stored)") { open = true }
                     .buttonStyle(.bordered).tint(tint)
             } else {
                 ForEach(0...4, id: \.self) { rir in
                     let chosen = stored == rir
                     Button("\(rir)\(rir == 4 ? "+" : "")") {
                         Session.setEffort(rir: chosen ? nil : rir, right: right, entry, context)
-                        withAnimation(.snappy) { open = false }
+                        open = false
                     }
                     .buttonStyle(.bordered).tint(chosen ? tint : Color.gray)
                 }
@@ -1161,7 +1162,7 @@ struct SetRow: View {
                         Spacer(minLength: 4)
                         // Timer, Skip and Log together at the right edge, evenly spaced (James, 15 Dec).
                         if active { HStack(spacing: 10) {
-                            if timed, let total = Double(seconds) ?? self.set.targetDurationS, total > 0 {
+                            if self.set.hasCountdown, let total = Double(seconds) ?? self.set.targetDurationS, total > 0 {
                                 // Counts down (after 3, 2, 1) and logs itself at zero.
                                 toggle("stopwatch.fill", .orange, label: "Start countdown") {
                                     hideKeyboard()
