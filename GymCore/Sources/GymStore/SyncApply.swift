@@ -75,6 +75,13 @@ public extension GymStore {
                 case "status": if let s = v.string, SetStatus(rawValue: s) != nil { set.statusRaw = s }
                 case "kind": if let s = v.string, SetType(rawValue: s) != nil { set.kindRaw = s }
                 case "roundNo": if let n = v.int { set.roundNo = n }
+                // A planned set's targets (James, 18 Dec: Claude can change a planned workout).
+                case "targetRepsMin": set.targetRepsMin = v.int
+                case "targetRepsMax": set.targetRepsMax = v.int
+                case "targetWeightKg": set.targetWeightKg = v.double
+                case "targetDurationS": set.targetDurationS = v.double
+                case "targetRIR": set.targetRIR = v.int
+                case "restS": set.restS = v.int
                 default: break
                 }
             }

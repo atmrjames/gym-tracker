@@ -1,7 +1,7 @@
 // The MCP tools Claude sees. Reads cover the whole log; writes are plans and recorded, undoable log edits.
 import { deleteSetChange, EDITABLE, insertSetChange, inverse, updateChange } from "./edits";
 import { type Change, InputError, type WorkoutDoc } from "./model";
-import { checkPlan } from "./plan";
+import { avoidedExercises, checkPlan } from "./plan";
 import * as store from "./store";
 import type { Env } from "./store";
 
@@ -53,7 +53,8 @@ function summary(doc: WorkoutDoc) {
   const sets = doc.blocks.flatMap((b) => b.exercises.flatMap((e) => e.sets));
   const minutes = doc.startedAt && doc.endedAt ? Math.round((Date.parse(doc.endedAt) - Date.parse(doc.startedAt)) / 60000) : null;
   return {
-    uid: doc.uid, name: doc.name, startedAt: doc.startedAt ?? null, minutes, status: doc.status, source: doc.source,
+    uid: doc.uid, name: doc.name, startedAt: doc.startedAt ?? null, plannedFor: doc.plannedFor ?? null, planID: (doc.planID as string | undefined) ?? null,
+    minutes, status: doc.status, source: doc.source,
     sessionRPE: doc.sessionRPE ?? null, setsDone: sets.filter((s) => s.status === "completed").length,
     exercises: [...new Set(doc.blocks.flatMap((b) => b.exercises.map((e) => e.name)))],
   };
@@ -77,14 +78,15 @@ export const TOOLS: Tool[] = [
   {
     name: "list_workouts",
     title: "List gym workouts",
-    description: "Gym workouts logged in the app (and imported from FitBod), newest first: uid, start, minutes, session RPE, sets done, exercises. Use get_workout for sets.",
-    inputSchema: obj({ from: day, to: day, limit: { type: "integer", description: "Most to return, default 20, max 100." }, include_deleted: { type: "boolean" } }),
+    description: "Gym workouts logged in the app (and imported from FitBod), newest first: uid, start, minutes, session RPE, sets done, exercises. status planned lists the workouts waiting to be done, with their PlanID and day. Use get_workout for sets.",
+    inputSchema: obj({ from: day, to: day, status: { type: "string", enum: ["planned", "active", "completed"] }, limit: { type: "integer", description: "Most to return, default 20, max 100." }, include_deleted: { type: "boolean" } }),
     annotations: read,
     async run(env, a) {
       const where = ["1=1"];
       const binds: unknown[] = [];
       if (!a.include_deleted) where.push("deleted = 0");
-      const from = str(a, "from", false), to = str(a, "to", false);
+      const from = str(a, "from", false), to = str(a, "to", false), status = str(a, "status", false);
+      if (status) { where.push("status = ?"); binds.push(status); }
       if (from) { where.push("substr(COALESCE(started_at, planned_for), 1, 10) >= ?"); binds.push(from); }
       if (to) { where.push("substr(COALESCE(started_at, planned_for), 1, 10) <= ?"); binds.push(to); }
       binds.push(int(a, "limit", 20, 100));
@@ -181,11 +183,12 @@ export const TOOLS: Tool[] = [
   {
     name: "save_plan",
     title: "Send a workout plan to the app",
-    description: "Saves a workout plan for the app, as the app's plan CSV (FormatVersion 1, one row per set; the rules and an example are in get_context). Checked straight away: errors come back to fix, and nothing is saved until it passes. The app offers the plan when he taps Start on its WorkoutDate (or any day if blank), with its own review first. Saving the same PlanID again replaces it.",
+    description: "Saves a workout plan for the app, as the app's plan CSV (FormatVersion 1, one row per set; the rules and an example are in get_context). Checked straight away: errors come back to fix, and nothing is saved until it passes. The app offers the plan when he taps Start on its WorkoutDate (or any day if blank), with its own review first. Saving the same PlanID again replaces it, also after he has opened it in the app, as long as he hasn't started it: on its next sync the app swaps the planned workout for the new version (his own edits to it go too, so read it first: list_workouts with status planned, then get_workout). A workout already started keeps its version, and the new one shows as dismissed in list_plans. For a small change to a planned workout (a weight, reps, rest), edit_set on its target fields is quicker and can be undone. Exercises he has set to Avoid are refused.",
     inputSchema: obj({ csv: { type: "string", description: "The plan CSV, header row first." }, note: { type: "string", description: "Optional note shown with the plan in the app." } }, ["csv"]),
     annotations: write(false),
     async run(env, a) {
-      const check = checkPlan(str(a, "csv")!, await store.knownExercises(env));
+      const context = (await store.getContext(env)) as { markdown?: string } | null;
+      const check = checkPlan(str(a, "csv")!, await store.knownExercises(env), avoidedExercises(context?.markdown));
       if (check.errors.length) throw new InputError(`Plan not saved. Fix these and send it again:\n- ${check.errors.join("\n- ")}`);
       await store.savePlan(env, { planId: check.planId!, name: check.name, date: check.date, csv: check.csv, note: str(a, "note", false) });
       return { saved: true, planId: check.planId, workoutName: check.name, workoutDate: check.date ?? null, rows: check.rows, exercises: check.exercises, warnings: check.warnings };
@@ -228,7 +231,7 @@ export const TOOLS: Tool[] = [
   {
     name: "edit_set",
     title: "Edit a logged set",
-    description: `Changes one set, by its uid from get_workout. Editable fields: ${EDITABLE.set.join(", ")}. status is planned, completed or skipped. Weights in kg.`,
+    description: `Changes one set, by its uid from get_workout. Editable fields: ${EDITABLE.set.join(", ")}. status is planned, completed or skipped. Weights in kg. On a planned workout, the target fields (targetRepsMin, targetRepsMax, targetWeightKg, targetDurationS, targetRIR, restS) change what he's asked to do.`,
     inputSchema: obj({ workout_uid: { type: "string" }, set_uid: { type: "string" }, fields: { type: "object" }, reason }, ["workout_uid", "set_uid", "fields", "reason"]),
     annotations: write(false),
     async run(env, a) {

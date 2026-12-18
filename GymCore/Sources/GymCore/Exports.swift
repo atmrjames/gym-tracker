@@ -265,6 +265,17 @@ public enum ContextPack {
             if let pre = x.precautions, !pre.isEmpty { out.append("  - Precaution: \(pre)") }
         }
 
+        // Set to Avoid in the app, with his reason when he gave one in the exercise's notes (James, 18 Dec). The
+        // Worker reads this list to turn back a plan that includes one.
+        let avoided = input.library.exercises.filter { $0.preference == .avoid }.sorted { $0.name < $1.name }
+        if !avoided.isEmpty {
+            out += ["", "## Avoided exercises", "", "He has set these to Avoid. Never put them in a plan; pick an alternative for the same muscles.", ""]
+            for x in avoided {
+                let why = x.notes.map { $0.replacingOccurrences(of: "\n", with: " ") }.flatMap { $0.isEmpty ? nil : $0 }
+                out.append("- \(x.name)" + (why.map { ": \($0)" } ?? ""))
+            }
+        }
+
         let others = input.library.exercises.filter { x in !recent.contains { $0.name == x.name } }.sorted { $0.name < $1.name }
         out += ["", "## Other exercises in the library", "",
                 "Name, then preference and the last time done. Avoid = never suggest; low = only with a reason.", ""]

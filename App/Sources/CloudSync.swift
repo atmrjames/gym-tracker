@@ -212,6 +212,26 @@ final class CloudSync {
         struct Page: Decodable { var plans: [SyncPlanOffer] }
         plans = try JSONDecoder().decode(Page.self, from: try await request("GET", "/api/plans")).plans
         defaults.set(try? JSONEncoder().encode(plans), forKey: "cloud.plans")
+        updatePlanned()
+    }
+
+    /// Claude can change a plan after it's been opened here (James, 18 Dec): a plan saved again under the PlanID of
+    /// a workout still planned here replaces it, without asking. Once started, the workout is his: the new version
+    /// is turned down, which Claude sees in list_plans.
+    private func updatePlanned() {
+        guard let container else { return }
+        let context = container.mainContext
+        for offer in plans {
+            let id = offer.planId
+            var d = FetchDescriptor<Workout>(predicate: #Predicate { $0.planID == id })
+            d.fetchLimit = 1
+            guard let existing = try? context.fetch(d).first else { continue }
+            guard existing.statusRaw == WorkoutStatus.planned.rawValue else { mark(planID: id, "dismissed"); continue }
+            let name = existing.name
+            if PlanLoader.handle(PendingPlan(text: offer.csv, cloudPlanID: id, quiet: true), router: AppRouter.shared, context) {
+                AppRouter.shared.notice = "Claude updated \(name)."
+            }
+        }
     }
 
     // MARK: Plans

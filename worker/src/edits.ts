@@ -9,6 +9,7 @@ const FIELDS: Record<Target, Record<string, Kind>> = {
   set: {
     reps: "int", weightKg: "num", repsRight: "int", weightKgRight: "num", durationS: "num", distanceM: "num",
     note: "text", status: "status", kind: "setKind", roundNo: "int",
+    targetRepsMin: "int", targetRepsMax: "int", targetWeightKg: "num", targetDurationS: "num", targetRIR: "int", restS: "int",
   },
 };
 
