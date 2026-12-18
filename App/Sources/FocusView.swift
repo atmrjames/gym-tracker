@@ -375,7 +375,7 @@ struct FocusView: View {
             } else if let next {
                 HStack(spacing: 12) {
                     side("Skip set") { Session.skip(next, true, context) }.frame(width: 110)
-                    main(next.isTimed ? "Start" : "Log", next.isTimed ? "stopwatch.fill" : "checkmark", tint) { Session.logNext(workout, context) }
+                    main(next.isTimed ? "Start" : Session.sideLabel(next) ?? "Log", next.isTimed ? "stopwatch.fill" : "checkmark", tint) { Session.logNext(workout, context) }
                 }
             } else {
                 main("End workout", "flag.checkered", .green) { confirmEnd = false; Task { confirmEnd = true } }

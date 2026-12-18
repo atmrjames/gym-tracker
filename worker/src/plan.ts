@@ -4,7 +4,7 @@
 export const COLUMNS = [
   "FormatVersion", "PlanID", "WorkoutName", "WorkoutDate", "EstMinutes", "Block", "BlockType", "RoundNo", "Order",
   "Exercise", "ExerciseID", "WeightMode", "SideMode", "SetType", "SetNo", "TargetReps", "TargetWeightKg",
-  "TargetDurationS", "TargetRIR", "RestS", "Cue", "Progression", "PlanNote",
+  "TargetDurationS", "TargetRIR", "RestS", "Cue", "Progression", "PlanNote", "SideRestS",
 ];
 const REQUIRED = ["FormatVersion", "PlanID", "WorkoutName", "Block", "BlockType", "RoundNo", "Order", "Exercise", "SetType", "SetNo"];
 const ENUMS: Record<string, string[]> = {
@@ -104,7 +104,7 @@ export function checkPlan(input: string, knownExercises: Set<string> = new Set()
     }
     const reps = r.TargetReps ?? "";
     if (reps && !/^\d+(\s*-\s*\d+)?$/.test(reps)) errors.push(`${line}: TargetReps must be a number or range like 10-12, not "${reps}".`);
-    for (const c of ["TargetWeightKg", "TargetDurationS", "RestS"]) {
+    for (const c of ["TargetWeightKg", "TargetDurationS", "RestS", "SideRestS"]) {
       const v = r[c] ?? "";
       if (v && !(Number(v) >= 0)) errors.push(`${line}: ${c} must be a number of 0 or more, not "${v}".`);
     }

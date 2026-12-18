@@ -111,6 +111,8 @@ public struct SyncExercise: Codable, Equatable, Sendable {
     public var notes: String?
     public var feedbackTags: [String]
     public var sets: [SyncSet]
+    /// Rest between sides, seconds (James, 18 Dec).
+    public var sideRestS: Int? = nil
 }
 
 public struct SyncBlock: Codable, Equatable, Sendable {
@@ -155,7 +157,7 @@ public struct SyncWorkout: Codable, Equatable, Sendable {
                 SyncExercise(order: ei + 1, name: e.exercise, weightMode: e.weightMode?.rawValue, sideMode: e.sideMode?.rawValue,
                              cue: e.cue, progression: e.progression, effortRPE: e.effortRPE, effortRPERight: e.effortRPERight,
                              notes: e.notes, feedbackTags: e.feedbackTags,
-                             sets: e.sets.enumerated().map { SyncSet($1, order: $0 + 1, timeZone: timeZone) })
+                             sets: e.sets.enumerated().map { SyncSet($1, order: $0 + 1, timeZone: timeZone) }, sideRestS: e.sideRestS)
             })
         }
     }
@@ -178,7 +180,7 @@ public struct SyncWorkout: Codable, Equatable, Sendable {
                                           sideMode: e.sideMode.flatMap(SideMode.init), cue: e.cue, progression: e.progression,
                                           sets: e.sets.sorted { $0.order < $1.order }.map(\.record))
                 entry.effortRPE = e.effortRPE; entry.effortRPERight = e.effortRPERight
-                entry.feedbackTags = e.feedbackTags; entry.notes = e.notes
+                entry.feedbackTags = e.feedbackTags; entry.notes = e.notes; entry.sideRestS = e.sideRestS
                 return entry
             })
         })

@@ -90,6 +90,8 @@ final class WatchLink: NSObject {
         case let .log(id, reps, kg, seconds, at):
             // Already logged, or paused (no changes while paused, James 15 Dec): resend the state instead.
             guard let s = set(id), s.status == .planned, workout.pausedAt == nil else { update(workout); return }
+            // The first side, when the sides have a rest between them (James, 18 Dec).
+            if workout.nextSet === s, Session.firstSide(s, in: workout, context) { update(workout); return }
             Session.log(s, reps: reps, weightKg: kg, durationS: seconds, distanceM: nil, in: workout, context)
             s.loggedAt = at
             try? context.save()

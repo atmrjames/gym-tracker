@@ -138,7 +138,36 @@ enum Session {
             Countdown.shared.start(set, seconds: set.durationS ?? set.targetDurationS ?? 60, in: workout, context)
             return
         }
+        if firstSide(set, in: workout, context) { return }
         logAtTarget(set, in: workout, context)
+    }
+
+    /// An each-side exercise with a rest between sides (James, 18 Dec: 1 min between sides on the RDLs): the first
+    /// Log only marks the first side done and starts that rest; the second logs the set.
+    static func restsBetweenSides(_ set: WorkoutSet) -> Bool {
+        guard let entry = set.workoutExercise, !set.isTimed, (entry.sideRestS ?? 0) > 0 else { return false }
+        return (entry.sideModeRaw ?? entry.exercise?.sideModeRaw) == SideMode.eachSide.rawValue
+    }
+
+    /// "Side 1" or "Side 2" on the Log button when the sides have a rest between them.
+    static func sideLabel(_ set: WorkoutSet) -> String? {
+        restsBetweenSides(set) ? (set.firstSideAt == nil ? "Side 1" : "Side 2") : nil
+    }
+
+    /// Marks the first side done and starts the rest between sides, if this set has one still to come.
+    static func firstSide(_ set: WorkoutSet, in workout: Workout, _ context: ModelContext) -> Bool {
+        guard restsBetweenSides(set), set.firstSideAt == nil, let rest = set.workoutExercise?.sideRestS else { return false }
+        set.firstSideAt = .now
+        startRest(seconds: rest, workout)
+        save(context)
+        LiveWorkout.update(workout)
+        return true
+    }
+
+    /// Sets the rest between sides for an exercise.
+    static func setSideRest(_ seconds: Int, entry: WorkoutExercise, _ context: ModelContext) {
+        entry.sideRestS = seconds > 0 ? seconds : nil
+        save(context)
     }
 
     static func logAtTarget(_ set: WorkoutSet, in workout: Workout, _ context: ModelContext) {
@@ -221,6 +250,7 @@ enum Session {
 
     static func undo(_ set: WorkoutSet, in workout: Workout, _ context: ModelContext) {
         set.statusRaw = SetStatus.planned.rawValue
+        set.firstSideAt = nil
         set.loggedAt = nil
         startRest(seconds: 0, workout)
         save(context)
@@ -470,4 +500,16 @@ enum Limits {
     static let weightKg = 500.0
     static let durationS = 30 * 60
     static let restS = 10 * 60
+}
+
+
+extension WorkoutExercise {
+    /// A warning when a weight is more than the equipment has (James, 18 Dec). Never blocks the log.
+    func overloadNote(_ kg: Double?) -> String? {
+        guard let kg, let most = heaviestLoadKg, kg > most + 0.01 else { return nil }
+        let kit = (exercise?.equipment ?? []).filter { !$0.availableKg.isEmpty }
+        let perHand = kit.contains(where: \.perSide) && (weightModeRaw ?? exercise?.weightModeRaw) == WeightMode.perSide.rawValue
+        let names = kit.map(\.name).joined(separator: ", ")
+        return "\(Fmt.kg(kg)) is more than the \(names) go to (\(Fmt.kg(most))\(perHand ? " per hand" : "")). Different equipment? Swap the exercise."
+    }
 }

@@ -15,6 +15,8 @@ struct WorkoutSessionView: View {
     @State private var keyboardUp = false
     @State private var countdown = Countdown.shared
     @State private var addingExercise = false
+    /// Swapping the exercise on now, from the top menu or the floating bar (James, 18 Dec: easy to find mid-workout).
+    @State private var swappingEntry: WorkoutExercise?
     @State private var library = ExerciseLibrary()
     /// Finished and later exercises fold to one line, the one you're on stays open (James, 15 Dec).
     @AppStorage("workout.compact") private var compact = false
@@ -140,6 +142,14 @@ struct WorkoutSessionView: View {
                 // Whatever the bar shows (paused, a timed set, a rest, a set), swiping it up grows it to fill the
                 // screen (James, 17 Dec). It stays under the keyboard rather than riding up with it (James, 15 Dec).
                 bar
+                // Hold the bar for what's often wanted mid-set (James, 18 Dec: Swap should be easy to find).
+                .contextMenu {
+                    if let entry = workout.nextSet?.workoutExercise {
+                        Button("Swap \(entry.exerciseName)", systemImage: "arrow.triangle.2.circlepath") { swappingEntry = entry }
+                        Button(entry.notes == nil ? "Add note" : "Edit note", systemImage: "note.text") { NotePrompt.ask(entry, context) }
+                    }
+                    Button("Full screen", systemImage: "arrow.up.left.and.arrow.down.right") { expand() }
+                }
                 .modifier(GlassBubble(swipeUp: expand))
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { barFrame = $0 }
                 .opacity(focusing ? 0 : 1)
@@ -168,6 +178,9 @@ struct WorkoutSessionView: View {
                     }
                     Button("Rename workout", systemImage: "pencil") { renaming = workout.name; editing = true }
                     Button("Add exercise", systemImage: "plus.circle") { addingExercise = true }
+                    if active, let entry = workout.nextSet?.workoutExercise {
+                        Button("Swap \(entry.exerciseName)", systemImage: "arrow.triangle.2.circlepath") { swappingEntry = entry }
+                    }
                     Button("Paste plan", systemImage: "doc.on.clipboard", action: pastePlan)
                     Button(MachineLink.shared.isConnected ? "Machine: \(MachineLink.shared.connectedName ?? "")" : "Connect machine",
                            systemImage: "antenna.radiowaves.left.and.right") { connectingMachine = true }
@@ -227,6 +240,10 @@ struct WorkoutSessionView: View {
                 .presentationBackground(.clear)
         }
         .sheet(isPresented: $connectingMachine) { NavigationStack { MachinePicker() } }
+        .sheet(item: $swappingEntry) { entry in
+            NavigationStack { SwapExercisePicker(entry: entry, library: library) }
+                .task { library = (try? GymStore(context).library()) ?? ExerciseLibrary() }
+        }
         .sheet(isPresented: $addingExercise) {
             NavigationStack {
                 ExercisePicker(title: "Add exercise", library: library) {
@@ -483,7 +500,7 @@ struct WorkoutBar: View {
                         }
                         Spacer(minLength: 4)
                         Button { Session.logNext(workout, context) } label: {
-                            Label(next.isTimed ? "Start" : "Log", systemImage: next.isTimed ? "stopwatch.fill" : "checkmark")
+                            Label(next.isTimed ? "Start" : Session.sideLabel(next) ?? "Log", systemImage: next.isTimed ? "stopwatch.fill" : "checkmark")
                                 .font(.title3.bold()).padding(.horizontal, 18).padding(.vertical, 14)
                         }
                         .buttonStyle(BarButtonStyle(colour: colour))
@@ -835,6 +852,7 @@ struct ExerciseHeader: View {
     @AppStorage("workout.compact") private var compact = false
     @State private var swapping = false
     @State private var pickingRest = false
+    @State private var pickingSideRest = false
     @State private var library = ExerciseLibrary()
     @Environment(\.reorder) private var reorder
     /// Last time's working sets: looked up once when the row appears, not on every redraw while scrolling.
@@ -886,6 +904,11 @@ struct ExerciseHeader: View {
                     if WorkoutEdit.canSupersetWithNext(entry) {
                         Button("Superset with next", systemImage: "link") { WorkoutEdit.supersetWithNext(entry, context); LiveWorkout.update(workout) }
                     }
+                    if eachSide && workout.status != .completed {
+                        // Timed after the first side's Log (James, 18 Dec), in a superset too.
+                        Button(entry.sideRestS.map { "Rest between sides: " + Fmt.duration(Double($0)) } ?? "Rest between sides",
+                               systemImage: "arrow.left.and.right") { pickingSideRest = true }
+                    }
                     if grouped {
                         Button("Take out of superset", systemImage: "link.badge.minus") { WorkoutEdit.split(entry, context); LiveWorkout.update(workout) }
                         if entry !== entry.block?.orderedExercises.last {
@@ -923,6 +946,11 @@ struct ExerciseHeader: View {
         .sheet(isPresented: $swapping) {
             NavigationStack { SwapExercisePicker(entry: entry, library: library) }
                 .task { library = (try? GymStore(context).library()) ?? ExerciseLibrary() }
+        }
+        .sheet(isPresented: $pickingSideRest) {
+            DurationPickerSheet(title: "Rest between sides", seconds: entry.sideRestS ?? 60, maxSeconds: Limits.restS) {
+                Session.setSideRest($0, entry: entry, context); LiveWorkout.update(workout)
+            }
         }
     }
 }
@@ -1122,6 +1150,12 @@ struct SetRow: View {
             if self.set.status == .planned && workout.status != .completed, let extra = extraTarget {
                 Text(extra).font(.caption2).foregroundStyle(.secondary).padding(.leading, 22).lineLimit(2)
             }
+            // More than the equipment has (James, 18 Dec: 35 kg logged on a dumbbell exercise; they stop at 15).
+            if let entry = self.set.workoutExercise, let note = entry.overloadNote(
+                self.set.status == .planned ? Double(weight.replacingOccurrences(of: ",", with: ".")) ?? self.set.targetWeightKg : self.set.weightKg) {
+                Label(note, systemImage: "exclamationmark.triangle.fill")
+                    .font(.caption.weight(.semibold)).foregroundStyle(.orange).padding(.leading, 22)
+            }
             // Rest after this set, so the plan's pacing is visible at a glance.
             // Tap to change: every working set of the exercise together, or every ramp together (James, 14 Dec).
             if self.set.status == .planned, rest > 0 {
@@ -1236,6 +1270,10 @@ struct SetRow: View {
         let rRight = bySide ? Int(repsRight) ?? self.set.repsRight ?? r : nil
         let kgRight = bySide && showsWeight ? number(weightRight) ?? self.set.weightKgRight ?? kg : nil
         hideKeyboard()
+        if workout.nextSet === self.set {
+            keep()
+            if Session.firstSide(self.set, in: workout, context) { return }
+        }
         Session.log(self.set, reps: timed ? nil : r, weightKg: !showsWeight ? nil : kg,
                     durationS: timed ? sec : nil, distanceM: nil, repsRight: rRight, weightKgRight: kgRight,
                     in: workout, context)

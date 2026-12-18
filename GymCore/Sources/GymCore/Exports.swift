@@ -216,11 +216,8 @@ public enum ContextPack {
             out.append("- Latest Apple Health workout: " + (cardio.map(\.date).max().map(HistoryCSV.timestamp) ?? "none in the last year") + ".")
         }
         out.append("Generated data only. Training phase, goals and injury history live in your context log, which stays the authority.")
-        if let log = input.contextLog {
-            let age = log.modified.map { Int(now.timeIntervalSince($0) / 86_400) }
-            out.append("Context log: \(log.name)" + (log.modified.map { ", last changed \(HistoryCSV.day($0))" } ?? "")
-                       + ((age ?? 99) > 14 ? ". **Warning: older than 14 days.**" : "."))
-        }
+        // The log moved to a Google Doc (James, 18 Dec): name it, with no file date that goes stale.
+        out.append("Context log: the Google Doc \"Health and Workout Context Log\" in Google Drive, Personal AI › Health and Workout.")
 
         out += ["", "## Gym equipment", "", "Only these loads exist. Dumbbells and kettlebells are per hand.", ""]
         for e in input.equipment {

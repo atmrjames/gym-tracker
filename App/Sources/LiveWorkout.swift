@@ -93,6 +93,7 @@ enum LiveWorkout {
         guard let set = try? context.fetch(FetchDescriptor<WorkoutSet>(predicate: #Predicate { $0.uid == uid })).first,
               let workout = set.workoutExercise?.block?.workout else { return }
         guard set.status == .planned, workout.status == .active else { update(workout); return }   // already logged
+        if workout.nextSet === set, Session.firstSide(set, in: workout, context) { return }
         Session.logAtTarget(set, in: workout, context)
     }
 }

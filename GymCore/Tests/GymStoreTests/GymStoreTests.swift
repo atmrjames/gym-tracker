@@ -120,6 +120,23 @@ func legacyRows(_ store: GymStore, sessionOrder: [String]) throws -> [FitBodRow]
         #expect(try store.library().match("Dumbbell Bench Press")?.equipment == .dumbbells)
     }
 
+    /// The most the equipment has, for the warning when a weight is more (James, 18 Dec: 35 kg on dumbbells).
+    @Test func heaviestLoadIsPerHandForDumbbells() throws {
+        let (_, store) = try makeStore()
+        try store.seedGym()
+        try store.upsert(library: LibraryCSV.parse("FormatVersion,Exercise,Equipment\n1,Dumbbell Bench Press,Adjustable bench; Dumbbells\n1,Push-up,", into: ExerciseLibrary()).library)
+        let bench = try #require(try store.context.fetch(FetchDescriptor<Exercise>()).first { $0.name == "Dumbbell Bench Press" })
+        let entry = WorkoutExercise(order: 0, exerciseName: bench.name)
+        store.context.insert(entry)
+        entry.exercise = bench
+        entry.weightModeRaw = WeightMode.perSide.rawValue
+        #expect(entry.heaviestLoadKg == 15)
+        entry.weightModeRaw = WeightMode.total.rawValue
+        #expect(entry.heaviestLoadKg == 30)
+        entry.weightModeRaw = WeightMode.bodyweight.rawValue
+        #expect(entry.heaviestLoadKg == nil)
+    }
+
     @Test func gymSeedIsIdempotent() throws {
         let (_, store) = try makeStore()
         try store.seedGym()

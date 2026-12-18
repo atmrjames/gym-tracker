@@ -1,7 +1,7 @@
 // The MCP tools Claude sees. Reads cover the whole log; writes are plans and recorded, undoable log edits.
-import { deleteSetChange, EDITABLE, insertSetChange, inverse, removeExerciseChange, updateChange } from "./edits";
+import { addExerciseChange, deleteSetChange, EDITABLE, insertSetChange, inverse, moveSetChange, removeExerciseChange, updateChange } from "./edits";
 import { DAY_PLANS, FIELDS, isLibraryChange, kindFor, LIBRARY_KINDS, libraryChange, type LibraryKind, SETTINGS } from "./library";
-import { type Change, InputError, type WorkoutDoc } from "./model";
+import { type Change, type ExerciseDoc, InputError, type WorkoutDoc } from "./model";
 import { avoidedExercises, checkPlan } from "./plan";
 import * as store from "./store";
 import type { Env } from "./store";
@@ -226,7 +226,7 @@ export const TOOLS: Tool[] = [
   {
     name: "edit_exercise",
     title: "Edit an exercise in a workout",
-    description: `Changes one exercise in a logged workout, found by its key from get_workout (like b2e1). Editable fields: ${EDITABLE.exercise.join(", ")} (effortRPE is the exercise's RPE; renaming fixes a wrong exercise).`,
+    description: `Changes one exercise in a logged workout, found by its key from get_workout (like b2e1). Editable fields: ${EDITABLE.exercise.join(", ")} (effortRPE is the exercise's RPE; renaming fixes a wrong exercise; sideRestS is the rest in seconds between the two sides of an eachSide exercise, which the app times after the first side).`,
     inputSchema: obj({ workout_uid: { type: "string" }, exercise_key: { type: "string" }, fields: { type: "object" }, reason }, ["workout_uid", "exercise_key", "fields", "reason"]),
     annotations: write(false),
     async run(env, a) {
@@ -258,6 +258,34 @@ export const TOOLS: Tool[] = [
       const f = fields(a);
       if (doc.status === "planned" && f.status === undefined) f.status = "planned";   // a planned workout's sets are still to do
       return edit(env, doc, insertSetChange(doc, Number(m[1]), Number(m[2]), f, crypto.randomUUID().toUpperCase(), str(a, "reason", false)));
+    },
+  },
+  {
+    name: "move_set",
+    title: "Move a set to another exercise",
+    description: "Moves one set (by uid) to another exercise in the same workout (by key from get_workout, like b7e3), e.g. a set logged under the wrong exercise. It goes after that exercise's sets. Undoable.",
+    inputSchema: obj({ workout_uid: { type: "string" }, set_uid: { type: "string" }, to_exercise_key: { type: "string" }, reason }, ["workout_uid", "set_uid", "to_exercise_key", "reason"]),
+    annotations: write(false),
+    async run(env, a) {
+      const doc = await workout(env, a);
+      return edit(env, doc, moveSetChange(doc, str(a, "set_uid")!, str(a, "to_exercise_key")!, str(a, "reason", false)));
+    },
+  },
+  {
+    name: "add_exercise",
+    title: "Add an exercise to a workout",
+    description: "Adds an exercise with no sets to a workout, logged or planned, in the same block straight after another (by key, like b7e2); the block's later exercises move down one, so read get_workout again before the next edit. Then add_set or move_set fills it. Use a name from the library (get_library). Undoable.",
+    inputSchema: obj({
+      workout_uid: { type: "string" }, after_exercise_key: { type: "string" }, name: { type: "string" },
+      weightMode: { type: "string", enum: ["stack", "total", "perSide", "bodyweight", "bodyweightPlus", "assisted"] },
+      sideMode: { type: "string", enum: ["bilateral", "alternating", "eachSide"] }, notes: { type: "string" }, reason,
+    }, ["workout_uid", "after_exercise_key", "name", "reason"]),
+    annotations: write(false),
+    async run(env, a) {
+      const doc = await workout(env, a);
+      const ex: Partial<ExerciseDoc> & { name: string } = { name: str(a, "name")! };
+      for (const k of ["weightMode", "sideMode", "notes"]) { const v = str(a, k, false); if (v) ex[k] = v; }
+      return edit(env, doc, addExerciseChange(doc, str(a, "after_exercise_key")!, ex, str(a, "reason", false)));
     },
   },
   {

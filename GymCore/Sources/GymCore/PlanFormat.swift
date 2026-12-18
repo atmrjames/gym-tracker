@@ -21,6 +21,7 @@ public enum PlanFormat {
         r.append("WeightMode: \(weightModes) (perSide = the weight of one dumbbell or kettlebell, one in each hand). SideMode: \(sideModes) (eachSide = all reps on one side, then the other; TargetReps is per side). They're independent: Standing Leg Curl is stack + eachSide.")
         r.append("TargetReps is a number or range (10-12). TargetWeightKg must be a load the gym has. TargetDurationS is seconds for timed sets (leave TargetReps blank). TargetRIR is 0-4.")
         r.append("RestS is the rest after that row: 0 between exercises within a superset round, the round's rest on its last row. A RestS above 0 on a working row mid-round is a rest between superset exercises.")
+        r.append("SideRestS (optional) is a rest in seconds between the two sides of an eachSide exercise, e.g. 60; give it on the exercise's first row. The app times it after the first side.")
         r.append("Cue and Progression go on the first row of each exercise; PlanNote is for anything else.")
         return r
     }

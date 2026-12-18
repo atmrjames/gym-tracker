@@ -117,6 +117,10 @@ final class HeadGestures: NSObject {
         guard let set = w.nextSet else { say("All sets are done."); return }
         let exercise = set.workoutExercise?.exerciseName ?? ""
         let timed = set.isTimed
+        if Session.firstSide(set, in: w, context) {
+            say("First side done. \(Fmt.duration(Double(set.workoutExercise?.sideRestS ?? 0))) rest, then the other side.")
+            return
+        }
         Session.log(set, reps: timed ? nil : (set.reps ?? set.targetRepsTop),
                     weightKg: timed ? nil : (set.weightKg ?? set.targetWeightKg),
                     durationS: timed ? (set.durationS ?? set.targetDurationS) : nil, distanceM: nil, in: w, context)
