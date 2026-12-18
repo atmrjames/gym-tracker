@@ -288,8 +288,9 @@ struct PlannedBar: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(workout.title).font(.headline).lineLimit(1)
                 // His own pace from past sessions, else the plan's guess (James, 15 Dec).
-                Text(["\(entries.count) exercises", "\(working) sets",
-                      (Estimates.shared.minutesLeft(workout) ?? workout.estimatedMinutes).map { "~\($0) min" }]
+                // Time, exercises, sets: the order of Home's card (James, 18 Dec).
+                Text([(Estimates.shared.minutesLeft(workout) ?? workout.estimatedMinutes).map { "~\($0) min" },
+                      "\(entries.count) exercise\(entries.count == 1 ? "" : "s")", "\(working) set\(working == 1 ? "" : "s")"]
                     .compactMap { $0 }.joined(separator: " · "))
                     .font(.subheadline).opacity(0.85)
             }
@@ -778,7 +779,6 @@ struct ExerciseHeader: View {
     var summary: String? = nil
     @Environment(\.modelContext) private var context
     @State private var info: ExerciseInfoSheet.Part?
-    @State private var history = false
     @AppStorage("workout.compact") private var compact = false
     @State private var swapping = false
     @State private var pickingRest = false
@@ -790,7 +790,6 @@ struct ExerciseHeader: View {
     var body: some View {
         let precaution = entry.exercise?.precautions
         let eachSide = (entry.sideModeRaw ?? entry.exercise?.sideModeRaw) == SideMode.eachSide.rawValue
-        let hasInfo = precaution != nil || entry.cue != nil || entry.progression != nil
         let grouped = entry.block.map { $0.kindRaw != BlockType.single.rawValue } ?? false
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 10) {
@@ -811,37 +810,16 @@ struct ExerciseHeader: View {
                     }
                     .accessibilityLabel(entry.logsEachSide ? "Logging each side separately" : "Log each side separately")
                 }
-                if hasInfo {
-                    Button { info = .all } label: {
-                        Image(systemName: "info.circle").font(.title3).foregroundStyle(precaution != nil ? Color.orange : Color.accentColor)
-                    }
-                    .accessibilityLabel("Tips and precautions")
+                // Always there: history, priority, notes, instructions, muscles and equipment are all under it (James, 18 Dec).
+                Button { info = .all } label: {
+                    Image(systemName: "info.circle").font(.title3).foregroundStyle(precaution != nil ? Color.orange : Color.accentColor)
                 }
+                .accessibilityLabel("About this exercise")
                 Menu {
                     Button("Add ramp set", systemImage: "stairs") { WorkoutEdit.addSet(to: entry, kind: .ramp, context); LiveWorkout.update(workout) }
                     Button("Add set", systemImage: "plus") { WorkoutEdit.addSet(to: entry, kind: .working, context); LiveWorkout.update(workout) }
                     // A note for this exercise, shown under it and gathered in the summary (James, 15 Dec).
                     Button(entry.notes == nil ? "Add note" : "Edit note", systemImage: "note.text") { NotePrompt.ask(entry, context) }
-                    // About the exercise itself (James, 18 Dec).
-                    Section {
-                        if let exercise = entry.exercise {
-                            Button("Exercise history", systemImage: "clock.arrow.circlepath") { history = true }
-                            Menu {
-                                Picker("Priority", selection: Binding(get: { exercise.priority }, set: {
-                                    exercise.priority = $0
-                                    try? context.save()
-                                    Exporter.shared.schedule()
-                                })) {
-                                    Text("Preferred").tag(ExercisePreference.preferred.rawValue)
-                                    Text("Normal").tag("")
-                                    Text("Low priority").tag(ExercisePreference.low.rawValue)
-                                }
-                            } label: { Label("Priority", systemImage: "star") }
-                        }
-                        Button("Instructions", systemImage: "list.bullet.clipboard") { info = .instructions }
-                        Button("Target muscles", systemImage: "figure.arms.open") { info = .muscles }
-                        Button("Equipment used", systemImage: "dumbbell") { info = .equipment }
-                    }
                     if workout.status != .completed && entry.orderedSets.contains(where: { $0.status == .planned }) {
                         // Swap for another exercise (James, 12 Dec), e.g. when the machine is taken.
                         Button("Swap exercise", systemImage: "arrow.triangle.2.circlepath") { swapping = true }
@@ -881,13 +859,13 @@ struct ExerciseHeader: View {
         }
         // A tinted band, so each exercise stands out from the sets, above all inside a superset (James, 15 Dec).
         .padding(.vertical, 8).padding(.horizontal, 10)
-        // Grey, so it never looks like the set that's up next, which is tinted (James, 15 Dec).
-        .background(Color(.secondarySystemFill), in: .rect(cornerRadius: 12))
+        // Grey, so it never looks like the set that's up next, which is tinted (James, 15 Dec). None in the compact
+        // view (James, 18 Dec).
+        .background(compact ? Color.clear : Color(.secondarySystemFill), in: .rect(cornerRadius: 12))
         // Press and hold, then drag: it can go anywhere, in or out of a superset (James, 14, 15 and 17 Dec).
         .gesture(HoldAndDrag(entry: entry, whole: false, workout: workout, reorder: reorder, context: context))
         .task(id: entry.exerciseName) { last = entry.lastTime(excluding: workout) }
         .sheet(item: $info) { ExerciseInfoSheet(entry: entry, part: $0) }
-        .sheet(isPresented: $history) { if let e = entry.exercise { ExerciseHistorySheet(exercise: e) } }
         .sheet(isPresented: $pickingRest) {
             DurationPickerSheet(title: "Rest before next exercise", seconds: entry.orderedSets.first { $0.kind == .working }?.restS ?? 0, maxSeconds: Limits.restS) {
                 Session.setRest($0, entry: entry, ramps: false, context); LiveWorkout.update(workout)
