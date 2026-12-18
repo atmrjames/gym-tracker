@@ -25,14 +25,20 @@ extension WorkoutSet {
     var kind: SetType { SetType(rawValue: kindRaw) ?? .working }
 
     /// "W  10 × 45 kg", "5:00", "3.2 km in 25:00".
+    /// One dumbbell's weight, one in each hand (James, 18 Dec: say so, 15 kg per hand is 30 kg).
+    var perHand: Bool {
+        (workoutExercise?.weightModeRaw ?? workoutExercise?.exercise?.weightModeRaw) == WeightMode.perSide.rawValue
+    }
+
     var summary: String {
+        let hand = perHand ? " per hand" : ""
         var parts: [String] = []
         if let reps, let right = repsRight {   // logged side by side
             let kg = weightKg.map { " × " + Fmt.kg($0) } ?? ""
             let kgRight = (weightKgRight ?? weightKg).map { " × " + Fmt.kg($0) } ?? ""
             parts.append(weightKgRight == nil || weightKgRight == weightKg ? "L \(reps) R \(right)\(kg)" : "L \(reps)\(kg) R \(right)\(kgRight)")
-        } else if let reps { parts.append(weightKg.map { "\(reps) × \(Fmt.kg($0))" } ?? "\(reps) reps") }
-        else if let weightKg { parts.append(Fmt.kg(weightKg)) }
+        } else if let reps { parts.append(weightKg.map { "\(reps) × \(Fmt.kg($0))\(hand)" } ?? "\(reps) reps") }
+        else if let weightKg { parts.append(Fmt.kg(weightKg) + hand) }
         if let distanceM, distanceM > 0 { parts.append(Fmt.km(distanceM)) }
         if let durationS, durationS > 0 { parts.append(Fmt.duration(durationS)) }
         if parts.isEmpty, let min = targetRepsMin {

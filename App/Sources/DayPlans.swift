@@ -61,6 +61,8 @@ extension DayPlan {
         case .sick: ActivityStyle("facemask.fill", .gray, "Sick")
         case .holiday: ActivityStyle("airplane", .gray, "Holiday")
         case .busy: ActivityStyle("briefcase.fill", .gray, "Busy")
+        case .cycleIndoor: ActivityStyle("figure.indoor.cycle", .green, "Indoor ride")
+        case .cycleOutdoor: ActivityStyle("figure.outdoor.cycle", .green, "Outdoor ride")
         }
     }
 }

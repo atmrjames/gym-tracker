@@ -65,6 +65,19 @@ func fixture(_ name: String) throws -> String {
         let again = try #require(PlanParser.parse(PlanWriter.csv(plan)).plan)
         #expect(again == plan)
     }
+
+    /// SideRestS: a rest between sides, read, written back and carried into the workout (James, 18 Dec).
+    @Test func readsTheRestBetweenSides() throws {
+        let csv = PlanFormat.example.replacingOccurrences(of: "PlanNote\n", with: "PlanNote,SideRestS\n")
+            .replacingOccurrences(of: "Hips still,,", with: "Hips still,,,60")
+        var plan = try #require(PlanParser.parse(csv).plan)
+        #expect(plan.rows.first { $0.exercise == "Standing Leg Curl" }?.sideRestS == 60)
+        #expect(try #require(PlanParser.parse(PlanWriter.csv(plan)).plan) == plan)
+        let entry = WorkoutRecord(plan: plan).blocks.flatMap(\.exercises).first { $0.exercise == "Standing Leg Curl" }
+        #expect(entry?.sideRestS == 60)
+        plan.rows = plan.rows.map { var r = $0; r.sideRestS = nil; return r }
+        #expect(WorkoutRecord(plan: plan).blocks.flatMap(\.exercises).allSatisfy { $0.sideRestS == nil })
+    }
 }
 
 @Suite struct PlanValidation {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyChange, deleteSetChange, insertSetChange, inverse, updateChange } from "../src/edits";
+import { addExerciseChange, applyChange, deleteSetChange, insertSetChange, inverse, moveSetChange, updateChange } from "../src/edits";
 import { workout } from "./helpers";
 
 describe("edits", () => {
@@ -61,5 +61,27 @@ describe("edits", () => {
     expect(doc.blocks[0].exercises[0].sets[0]).toMatchObject({ targetWeightKg: 60, targetRepsMin: 8, targetRepsMax: 10, restS: 90 });
     expect(() => updateChange(doc, "set", "W1-S1", { targetWeightKg: -5 })).toThrow(/number of 0 or more/);
   });
-});
 
+  it("adds an exercise to a logged workout, moves a set into it, and undoes both", () => {
+    const doc = workout();
+    const add = addExerciseChange(doc, "b1e1", { name: "Press Station Calf Raise", weightMode: "stack" });
+    expect(applyChange(doc, add)).toBe(true);
+    expect(doc.blocks[0].exercises.map((e) => e.name)).toEqual(["Machine Bench Press", "Press Station Calf Raise"]);
+    const move = moveSetChange(doc, "W1-S3", "b1e2");
+    expect(applyChange(doc, move)).toBe(true);
+    expect(doc.blocks[0].exercises[0].sets.map((s) => s.uid)).toEqual(["W1-S1", "W1-S2"]);
+    expect(doc.blocks[0].exercises[1].sets.map((s) => s.uid)).toEqual(["W1-S3"]);
+    expect(applyChange(doc, inverse(move))).toBe(true);
+    expect(doc.blocks[0].exercises[0].sets.map((s) => s.uid)).toEqual(["W1-S1", "W1-S2", "W1-S3"]);
+    expect(applyChange(doc, inverse(add))).toBe(true);
+    expect(doc.blocks[0].exercises).toHaveLength(1);
+    expect(() => moveSetChange(doc, "W1-S1", "b1e1")).toThrow(/already/);
+    expect(() => moveSetChange(doc, "W1-S1", "b9e1")).toThrow(/No exercise/);
+  });
+
+  it("takes a rest between sides on an exercise", () => {
+    const doc = workout();
+    expect(applyChange(doc, updateChange(doc, "exercise", "b1e1", { sideRestS: 60 }))).toBe(true);
+    expect(doc.blocks[0].exercises[0].sideRestS).toBe(60);
+  });
+});

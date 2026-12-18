@@ -188,6 +188,21 @@ struct HeartRateChart: View {
                             .foregroundStyle(s.colour.opacity(m.ramp ? 0.55 : 1))
                     }
                 }
+                // Each exercise's icon at the top of its stretch, so the timeline reads at a glance (James, 18 Dec).
+                // Too narrow a stretch for an icon gets none rather than overlapping its neighbours.
+                let total = max(1, (points.last?.date ?? .now).timeIntervalSince(points.first?.date ?? .now))
+                ForEach(spans.filter { $0.end.timeIntervalSince($0.start) / total > 0.035 }) { s in
+                    PointMark(x: .value("Exercise", s.start.addingTimeInterval(s.end.timeIntervalSince(s.start) / 2)), y: .value("bpm", hi))
+                        .symbolSize(0)
+                        .annotation(position: .bottom, spacing: 2) {
+                            HStack(spacing: 1) {
+                                ForEach(s.exercises.prefix(2)) { e in
+                                    ExerciseIcon(exercise: e.exercise, name: e.exerciseName, size: .caption2)
+                                }
+                            }
+                            .opacity(span == nil || span?.id == s.id ? 1 : 0.45)
+                        }
+                }
                 if let current {
                     RuleMark(x: .value("Selected", current.date)).foregroundStyle(.secondary.opacity(0.6))
                     PointMark(x: .value("Time", current.date), y: .value("bpm", current.bpm))
@@ -242,5 +257,59 @@ struct HeartRateChart: View {
                 }
             }
         }
+    }
+}
+
+
+/// Heart rate during a workout, from a tap on it (James, 18 Dec): the last minute rolling by, or the whole
+/// workout so far coloured by zone.
+struct LiveHeartSheet: View {
+    let workout: Workout
+    @State private var whole = false
+    @State private var link = WatchLink.shared
+
+    var body: some View {
+        NavigationStack {
+            VStack(alignment: .leading, spacing: 16) {
+                Picker("Show", selection: $whole) {
+                    Text("Last minute").tag(false)
+                    Text("Whole workout").tag(true)
+                }
+                .pickerStyle(.segmented)
+                if whole {
+                    HeartRateChart(workout: workout)   // with its exercises shaded and their icons
+                } else {
+                    TimelineView(.periodic(from: .now, by: 1)) { t in
+                        let from = t.date.addingTimeInterval(-60)
+                        let points = link.readings.filter { $0.date >= from }
+                        if let last = points.last {
+                            let zone = HeartZones.mine.zone(for: last.bpm)
+                            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                                Text("\(Int(last.bpm))").font(.system(size: 44, weight: .bold, design: .rounded).monospacedDigit())
+                                Text("bpm · Zone \(zone)").font(.headline).foregroundStyle(.secondary)
+                            }
+                            Chart(points, id: \.date) { p in
+                                LineMark(x: .value("Time", p.date), y: .value("bpm", p.bpm))
+                                    .interpolationMethod(.monotone).lineStyle(.init(lineWidth: 3))
+                                    .foregroundStyle(HeartZones.colour(HeartZones.mine.zone(for: p.bpm)))
+                                PointMark(x: .value("Time", p.date), y: .value("bpm", p.bpm))
+                                    .symbolSize(18).foregroundStyle(HeartZones.colour(HeartZones.mine.zone(for: p.bpm)))
+                            }
+                            .chartXScale(domain: from...t.date)
+                            .chartYScale(domain: .automatic(includesZero: false))
+                            .chartXAxis { AxisMarks(values: .stride(by: .second, count: 15)) { _ in AxisGridLine() } }
+                            .frame(minHeight: 200)
+                        } else {
+                            Label("Heart rate comes from the Watch while it's running the workout.", systemImage: "applewatch")
+                                .foregroundStyle(.secondary).frame(maxWidth: .infinity, minHeight: 200)
+                        }
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+            .padding()
+            .navigationTitle("Heart rate").navigationBarTitleDisplayMode(.inline)
+        }
+        .presentationDetents([.medium, .large])
     }
 }

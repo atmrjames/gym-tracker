@@ -217,7 +217,7 @@ struct LogSetView: View {
                         Button { nudge(1) } label: { Image(systemName: "plus") }
                     }
                 }
-                if set.timed {
+                if set.timed && set.countdown != false {
                     // The countdown runs on the iPhone and shows on both (James, 15 Dec).
                     Button { workout.startCountdown(set) } label: { Label("Start timer", systemImage: "stopwatch.fill") }
                         .tint(.orange)

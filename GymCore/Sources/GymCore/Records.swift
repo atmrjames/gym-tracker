@@ -64,6 +64,8 @@ public struct ExerciseEntry: Equatable, Codable, Sendable {
     public var effortRPERight: Double? = nil
     public var feedbackTags: [String] = []
     public var notes: String? = nil
+    /// Rest between sides (eachSide exercises), seconds.
+    public var sideRestS: Int? = nil
 
     public init(exercise: String, weightMode: WeightMode? = nil, sideMode: SideMode? = nil, cue: String? = nil,
                 progression: String? = nil, sets: [SetRecord]) {
@@ -164,6 +166,7 @@ public extension WorkoutRecord {
             entry.sideMode = entry.sideMode ?? row.sideMode
             entry.cue = entry.cue ?? row.cue
             entry.progression = entry.progression ?? row.progression
+            entry.sideRestS = entry.sideRestS ?? row.sideRestS
             entry.sets.append(SetRecord(id: StableID.make("plan|\(plan.planID)|\(row.line)"), roundNo: row.roundNo, kind: row.setType,
                                         targetReps: row.targetReps, targetWeightKg: row.targetWeightKg,
                                         targetDurationS: row.targetDurationS, targetRIR: row.targetRIR, restS: row.restS,

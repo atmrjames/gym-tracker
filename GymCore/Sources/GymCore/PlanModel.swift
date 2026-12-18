@@ -55,6 +55,8 @@ public struct PlanRow: Equatable, Sendable {
     public var cue: String?
     public var progression: String?
     public var planNote: String?
+    /// Rest between the two sides of an eachSide exercise, in seconds (James, 18 Dec: 1 min between sides on RDLs).
+    public var sideRestS: Int? = nil
 }
 
 public struct Plan: Equatable, Sendable {

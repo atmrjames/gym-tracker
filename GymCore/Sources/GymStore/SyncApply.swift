@@ -57,6 +57,7 @@ public extension GymStore {
                 case "effortRPERight": entry.effortRPERight = v.double
                 case "notes": entry.notes = v.string
                 case "feedbackTags": entry.feedbackTags = v.strings ?? []
+                case "sideRestS": entry.sideRestS = v.int
                 default: break
                 }
             }
@@ -64,6 +65,16 @@ public extension GymStore {
             guard let setUID = UUID(uuidString: change.targetKey),
                   let set = workout.orderedBlocks.flatMap({ $0.orderedExercises.flatMap(\.orderedSets) }).first(where: { $0.uid == setUID })
             else { return .skipped }
+            // Moved to another exercise (James, 18 Dec): "exercise" is the key it goes to, "order" its place there.
+            if let to = after["exercise"]?.string {
+                guard let entry = exercise(in: workout, key: to) else { return .skipped }
+                var list = entry.orderedSets.filter { $0 !== set }
+                list.insert(set, at: min(max((after["order"]?.int ?? list.count + 1) - 1, 0), list.count))
+                set.workoutExercise = entry
+                for (i, x) in list.enumerated() { x.order = i }
+                try context.save()
+                return .applied
+            }
             for (key, v) in after {
                 switch key {
                 case "reps": set.reps = v.int
@@ -117,6 +128,7 @@ public extension GymStore {
             entry.weightModeRaw = doc.weightMode; entry.sideModeRaw = doc.sideMode
             entry.cue = doc.cue; entry.progression = doc.progression; entry.notes = doc.notes
             entry.effortRPE = doc.effortRPE; entry.effortRPERight = doc.effortRPERight; entry.feedbackTags = doc.feedbackTags
+            entry.sideRestS = doc.sideRestS
             for (si, sd) in doc.sets.sorted(by: { $0.order < $1.order }).enumerated() {
                 let set = WorkoutSet(uid: sd.record.id, order: si)
                 context.insert(set)

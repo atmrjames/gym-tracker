@@ -157,6 +157,8 @@ import GymCore
     public var effortRPERight: Double?
     /// The person chose to log this exercise's sides separately (only offered for eachSide exercises).
     public var logsEachSide: Bool = false
+    /// Rest between the two sides of an each-side exercise, seconds; nil or 0 for none (James, 18 Dec).
+    public var sideRestS: Int?
     /// Quick feedback (spec section 11): pain, reduced range, compensation, stopped early, good technique.
     public var feedbackTags: [String] = []
     public var block: WorkoutBlock?
@@ -179,6 +181,8 @@ import GymCore
     public var targetDurationS: Double?
     public var targetRIR: Int?
     public var restS: Int?
+    /// When the first side of an each-side set with a rest between sides was done; the set is logged after the second.
+    public var firstSideAt: Date?
     public var reps: Int?
     public var weightKg: Double?
     public var durationS: Double?
@@ -241,6 +245,20 @@ public extension WorkoutSet {
         r.motionStart = motionStart
         r.motionEnd = motionEnd
         return r
+    }
+}
+#endif
+
+#if canImport(SwiftData)
+public extension WorkoutExercise {
+    /// The heaviest load this exercise's equipment offers, as its weights are logged: per hand for dumbbells logged
+    /// per hand, both together when logged as a total (James, 18 Dec). Nil when the equipment has no loads set.
+    var heaviestLoadKg: Double? {
+        let mode = (weightModeRaw ?? exercise?.weightModeRaw).flatMap(WeightMode.init)
+        guard mode != .bodyweight, mode != .assisted else { return nil }
+        let kit = (exercise?.equipment ?? []).filter { !$0.availableKg.isEmpty }
+        guard !kit.isEmpty else { return nil }
+        return kit.compactMap { q in q.availableKg.max().map { q.perSide && mode == .total ? $0 * 2 : $0 } }.max()
     }
 }
 #endif

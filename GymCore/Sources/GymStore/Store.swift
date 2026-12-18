@@ -181,6 +181,7 @@ public struct GymStore {
                     we.sideModeRaw = e.sideMode?.rawValue
                     we.cue = e.cue
                     we.progression = e.progression
+                    we.sideRestS = e.sideRestS
                     if let v = e.effortRPE { we.effortRPE = v }
                     if let v = e.effortRPERight { we.effortRPERight = v; we.logsEachSide = true }
                     if !e.feedbackTags.isEmpty { we.feedbackTags = e.feedbackTags }
@@ -276,6 +277,7 @@ public struct GymStore {
                 we.sideModeRaw = e.sideMode?.rawValue ?? we.exercise?.sideModeRaw
                 we.cue = e.cue
                 we.progression = e.progression
+                we.sideRestS = e.sideRestS
                 for (si, var s) in e.sets.enumerated() {
                     s.id = UUID()
                     let n = WorkoutSet(uid: s.id, order: si)
@@ -314,6 +316,7 @@ public struct GymStore {
                                           sideMode: e.sideModeRaw.flatMap(SideMode.init), cue: e.cue, progression: e.progression,
                                           sets: e.orderedSets.map(\.record))
                 entry.exerciseID = e.exercise?.uid
+                entry.sideRestS = e.sideRestS
                 entry.effortRPE = e.effortRPE
                 entry.effortRPERight = e.effortRPERight
                 entry.feedbackTags = e.feedbackTags

@@ -484,8 +484,13 @@ struct DayPlanMenuItems: View {
     @State private var store = PlanStore.shared
 
     var body: some View {
-        ForEach(DayPlan.offered, id: \.self) { p in
-            Button { withAnimation { store.set(p, for: day) } } label: { Label(p.label, systemImage: p.style.symbol) }
+        // Runs and rides in their own submenus, so the list stays short (James, 18 Dec).
+        ForEach(DayPlan.offered.filter { !$0.isRun && !$0.isRide }, id: \.self) { p in
+            if p == .swim {
+                group("Run", "figure.run", [.runZ2, .runZ3, .runAllOut])
+                group("Ride", "figure.outdoor.cycle", [.cycleIndoor, .cycleOutdoor])
+            }
+            item(p)
         }
         // Days off for a reason, tucked into a submenu so the list stays short (James, 15 Dec).
         Menu("Day off", systemImage: "moon.zzz") {
@@ -497,5 +502,13 @@ struct DayPlanMenuItems: View {
             Divider()
             Button("Clear plan", systemImage: "xmark", role: .destructive) { withAnimation { store.set(nil, for: day) } }
         }
+    }
+
+    private func item(_ p: DayPlan) -> some View {
+        Button { withAnimation { store.set(p, for: day) } } label: { Label(p.label, systemImage: p.style.symbol) }
+    }
+
+    private func group(_ title: String, _ symbol: String, _ plans: [DayPlan]) -> some View {
+        Menu(title, systemImage: symbol) { ForEach(plans, id: \.self) { item($0) } }
     }
 }

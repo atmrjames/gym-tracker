@@ -23,7 +23,7 @@ export interface LibraryItem {
 const MUSCLES = ["chest", "frontDelts", "sideDelts", "rearDelts", "rotatorCuff", "lats", "upperBack", "traps", "lowerBack", "biceps",
   "triceps", "forearms", "abs", "obliques", "hipFlexors", "glutes", "quads", "hamstrings", "adductors", "abductors", "calves"];
 export const DAY_PLANS = ["gym", "run", "run-z2", "run-z3", "run-all-out", "swim", "walk", "football", "golf", "other", "rest",
-  "break", "injured", "sick", "holiday", "busy"];
+  "break", "injured", "sick", "holiday", "busy", "cycle-indoor", "cycle-outdoor"];
 
 type Spec = { kind: "string" | "text" | "strings" | "muscles" | "num" | "nums" | "int" | "bool" | "enum"; values?: string[]; nullable?: boolean };
 

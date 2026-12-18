@@ -107,6 +107,9 @@ public enum Stretches {
         hold("Behind-the-back shoulder stretch", [.frontDelts, .chest], "Hands clasped behind you, lift gently.", eachSide: false),
         hold("Neck side stretch", [.traps], "Ear towards the shoulder, the other shoulder down.", ["upper trap stretch"]),
         hold("Wrist flexor stretch", [.forearms], "Arm straight, palm up, ease the fingers back.", ["forearm stretch"]),
+        // Physio rehab (James, 18 Dec): an isometric hold, one leg at a time, often in the warm-up.
+        hold("Single Leg Wall Sit", [.quads, .glutes], "Back flat on the wall, knees bent, lift one foot and hold; the knee stays over the toes.",
+             ["single-leg wall sit", "wall sit", "isometric squat", "one leg wall sit"]),
         hold("Wrist extensor stretch", [.forearms], "Arm straight, palm down, ease the hand towards you.", ["forearm stretch"]),
     ]
 

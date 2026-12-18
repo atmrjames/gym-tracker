@@ -8,6 +8,8 @@ public enum DayPlan: String, Codable, Sendable, CaseIterable {
     case runZ2 = "run-z2", runZ3 = "run-z3", runAllOut = "run-all-out"
     /// Days off for a reason (James, 15 Dec), in their own submenu: count as rest.
     case breakDay = "break", injured, sick, holiday, busy
+    /// Rides (James, 18 Dec): on a bike indoors or out.
+    case cycleIndoor = "cycle-indoor", cycleOutdoor = "cycle-outdoor"
 
     /// The reasons submenu.
     public static let reasons: [DayPlan] = [.breakDay, .injured, .sick, .holiday, .busy]
@@ -16,7 +18,9 @@ public enum DayPlan: String, Codable, Sendable, CaseIterable {
     public var isRestLike: Bool { self == .rest || Self.reasons.contains(self) }
 
     /// What the calendar offers.
-    public static let offered: [DayPlan] = [.gym, .runZ2, .runZ3, .runAllOut, .swim, .walk, .football, .golf, .other, .rest]
+    public static let offered: [DayPlan] = [.gym, .runZ2, .runZ3, .runAllOut, .cycleIndoor, .cycleOutdoor, .swim, .walk, .football, .golf, .other, .rest]
+
+    public var isRide: Bool { self == .cycleIndoor || self == .cycleOutdoor }
 
     public var isRun: Bool { self == .run || self == .runZ2 || self == .runZ3 || self == .runAllOut }
 
@@ -45,6 +49,8 @@ public enum DayPlan: String, Codable, Sendable, CaseIterable {
         case .sick: "Sick"
         case .holiday: "Holiday"
         case .busy: "Busy"
+        case .cycleIndoor: "Indoor ride"
+        case .cycleOutdoor: "Outdoor ride"
         }
     }
 
