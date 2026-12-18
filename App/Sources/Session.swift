@@ -465,7 +465,9 @@ final class Countdown {
 
     func finish(_ id: UUID? = nil) {
         guard let pending, let started, let ends, id == nil || id == setID else { return }
-        let seconds = max(0, min(heldAt ?? .now, ends).timeIntervalSince(started)).rounded()
+        // Log during the 3, 2, 1 logs it as planned, at its full time; it used to log nothing (James, 18 Dec).
+        let inLeadIn = started > (heldAt ?? .now)
+        let seconds = inLeadIn ? self.seconds.rounded() : max(0, min(heldAt ?? .now, ends).timeIntervalSince(started)).rounded()
         cancel()
         UINotificationFeedbackGenerator().notificationOccurred(.success)
         guard pending.set.status == .planned, seconds > 0 else { return }

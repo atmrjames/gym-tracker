@@ -165,7 +165,8 @@ struct FocusView: View {
                 }
                 .layoutPriority(1)
             } else if let timing {
-                card { timed(timing) }
+                // No box round a timed set's countdown; the rest keeps its box (James, 18 Dec).
+                timed(timing).frame(maxWidth: .infinity)
             } else if let entry = asking {
                 if resting { card { self.resting(now, size: 72) } }
                 card { RIRPanel(entry: entry, workout: workout) { heldID = nil } }
@@ -271,11 +272,8 @@ struct FocusView: View {
                     which(s)
                     if let entry {
                         // Small buttons for a note, the exercise's details, and a swap (James, 18 Dec).
-                        chip("note.text", on: entry.notes != nil, label: entry.notes == nil ? "Add a note" : "Edit the note") { NotePrompt.ask(entry, context) }
+                        chip("pencil", on: entry.notes != nil, label: entry.notes == nil ? "Add a note" : "Edit the note") { NotePrompt.ask(entry, context) }
                         chip("info.circle", on: false, label: "About this exercise") { infoEntry = entry }
-                        if workout.status == .active {
-                            chip("arrow.triangle.2.circlepath", on: false, label: "Swap exercise") { swapEntry = entry }
-                        }
                     }
                     if let entry, !s.isTimed, (entry.sideModeRaw ?? entry.exercise?.sideModeRaw) == SideMode.eachSide.rawValue {
                         Button { Session.toggleEachSide(entry, context) } label: {
