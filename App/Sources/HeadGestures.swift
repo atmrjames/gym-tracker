@@ -45,6 +45,10 @@ final class HeadGestures: NSObject {
     @ObservationIgnored private var workoutID: UUID?
     @ObservationIgnored private var lastLogged: (set: UUID, at: Date)?
     @ObservationIgnored private let speech = AVSpeechSynthesizer()
+    /// Silence played while listening in a workout. Without audio playing, iOS stops head movement reaching a
+    /// locked or backgrounded app, so nods worked in the Settings test but not with the phone in a pocket
+    /// (James, 18 Dec).
+    @ObservationIgnored private var keepAlive: AVAudioEngine?
 
     var available: Bool { manager.isDeviceMotionAvailable }
 
@@ -74,6 +78,7 @@ final class HeadGestures: NSObject {
         if want && !listening {
             detector = HeadGestureDetector()
             listening = true
+            if !testing { startKeepAlive() }
             manager.startDeviceMotionUpdates(to: .main) { [weak self] motion, _ in
                 guard let motion else { return }
                 let t = motion.timestamp, pitch = motion.attitude.pitch, yaw = motion.attitude.yaw
@@ -83,7 +88,42 @@ final class HeadGestures: NSObject {
             manager.stopDeviceMotionUpdates()
             listening = false
             connected = false
+            stopKeepAlive()
         }
+    }
+
+    fileprivate func startKeepAlive() {
+        guard keepAlive == nil else { return }
+        let session = AVAudioSession.sharedInstance()
+        try? session.setCategory(.playback, mode: .default, options: [.mixWithOthers])
+        try? session.setActive(true)
+        let engine = AVAudioEngine()
+        let player = AVAudioPlayerNode()
+        let format = AVAudioFormat(standardFormatWithSampleRate: 44_100, channels: 1)!
+        guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 44_100) else { return }
+        buffer.frameLength = 44_100   // a second of silence, zeroed
+        engine.attach(player)
+        engine.connect(player, to: engine.mainMixerNode, format: format)
+        engine.mainMixerNode.outputVolume = 0
+        do { try engine.start() } catch { return }
+        player.scheduleBuffer(buffer, at: nil, options: .loops)
+        player.play()
+        keepAlive = engine
+    }
+
+    private func stopKeepAlive() {
+        guard let engine = keepAlive else { return }
+        engine.stop()
+        keepAlive = nil
+        if !speech.isSpeaking { try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation) }
+    }
+
+    /// The workout already running when the app opens (it's only told about workouts as they change).
+    func resume(_ context: ModelContext) {
+        guard workoutID == nil else { return }
+        var d = FetchDescriptor<Workout>(predicate: #Predicate { $0.statusRaw == "active" })
+        d.fetchLimit = 1
+        if let w = try? context.fetch(d).first { sync(w) }
     }
 
     private func handle(time: TimeInterval, pitch: Double, yaw: Double) {
@@ -161,10 +201,33 @@ final class HeadGestures: NSObject {
         try? session.setActive(true)
         speech.stopSpeaking(at: .immediate)
         let utterance = AVSpeechUtterance(string: text)
-        utterance.voice = AVSpeechSynthesisVoice(language: Locale.current.identifier.replacingOccurrences(of: "_", with: "-"))
-            ?? AVSpeechSynthesisVoice(language: "en-AU")
+        utterance.voice = Self.voice
         speech.speak(utterance)
     }
+
+    static let voiceKey = "voice.id"
+
+    /// The voice picked in Settings, else the best one installed: Premium, then Enhanced, Australian then British
+    /// English first (James, 18 Dec: the default sounded robotic). Siri's own voices aren't open to apps.
+    static var voice: AVSpeechSynthesisVoice? {
+        if let id = UserDefaults.standard.string(forKey: voiceKey), let v = AVSpeechSynthesisVoice(identifier: id) { return v }
+        return voices.first ?? AVSpeechSynthesisVoice(language: "en-AU")
+    }
+
+    /// English voices, best first.
+    static var voices: [AVSpeechSynthesisVoice] {
+        func rank(_ v: AVSpeechSynthesisVoice) -> (Int, Int) {
+            let quality = v.quality == .premium ? 0 : v.quality == .enhanced ? 1 : 2
+            let place = ["en-AU", "en-GB", "en-IE", "en-NZ", "en-US"].firstIndex(of: v.language) ?? 9
+            return (quality, place)
+        }
+        return AVSpeechSynthesisVoice.speechVoices()
+            .filter { $0.language.hasPrefix("en") && !$0.voiceTraits.contains(.isNoveltyVoice) }
+            .sorted { rank($0) < rank($1) || rank($0) == rank($1) && $0.name < $1.name }
+    }
+
+    /// Says a sample in the chosen voice, for Settings.
+    func preview() { say("Logged Lat Pulldown, 10 reps at 65 kilos.") }
 }
 
 extension HeadGestures: CMHeadphoneMotionManagerDelegate {
@@ -180,7 +243,15 @@ extension HeadGestures: AVSpeechSynthesizerDelegate {
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
         Task { @MainActor in
             guard !self.speech.isSpeaking else { return }
-            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+            // Still listening in a workout: back to mixing quietly, not off.
+            if let engine = self.keepAlive {
+                // The change of category for speaking can stop the silence: start it again.
+                engine.stop()
+                self.keepAlive = nil
+                self.startKeepAlive()
+            } else {
+                try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+            }
         }
     }
 }

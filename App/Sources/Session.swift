@@ -182,12 +182,14 @@ enum Session {
 
     /// The exercise just finished that has no RIR yet, for the floating bar to ask (James, 14 Dec).
     static func awaitingRIR(_ workout: Workout) -> WorkoutExercise? {
+        // Off in Settings, or passed over for this exercise (James, 18 Dec).
+        guard UserDefaults.standard.object(forKey: "workout.askRIR") as? Bool ?? true else { return nil }
         let done = workout.executionOrder.filter { $0.status == .completed }
         guard let last = done.max(by: { ($0.loggedAt ?? .distantPast) < ($1.loggedAt ?? .distantPast) }),
               let entry = last.workoutExercise,
               entry.orderedSets.allSatisfy({ $0.status != .planned }),
               entry.orderedSets.contains(where: { $0.status == .completed && $0.kind == .working }),
-              entry.effortRPE == nil else { return nil }
+              entry.effortRPE == nil, !RIRSkips.ids.contains(entry.persistentModelID) else { return nil }
         return entry
     }
 
@@ -323,6 +325,8 @@ enum Session {
         let rpe = rir.map { Double(10 - $0) }   // RIR is shown; RPE is stored (spec section 6)
         if right { entry.effortRPERight = rpe } else { entry.effortRPE = rpe }
         save(context)
+        // The Watch drops its RIR page once it's given here (James, 18 Dec: it stayed up).
+        LiveWorkout.update(entry.block?.workout)
     }
 
     /// Log the two sides separately, or together again (each-side exercises only).
@@ -335,6 +339,7 @@ enum Session {
     static func toggle(tag: String, _ entry: WorkoutExercise, _ context: ModelContext) {
         if let i = entry.feedbackTags.firstIndex(of: tag) { entry.feedbackTags.remove(at: i) } else { entry.feedbackTags.append(tag) }
         save(context)
+        LiveWorkout.update(entry.block?.workout)
     }
 
     private static func startRest(seconds: Int, _ workout: Workout) {
@@ -513,3 +518,6 @@ extension WorkoutExercise {
         return "\(Fmt.kg(kg)) is more than the \(names) go to (\(Fmt.kg(most))\(perHand ? " per hand" : "")). Different equipment? Swap the exercise."
     }
 }
+
+/// Exercises whose RIR was passed over this session; they can still be rated in the list.
+@MainActor enum RIRSkips { static var ids: Set<PersistentIdentifier> = [] }

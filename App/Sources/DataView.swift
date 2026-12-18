@@ -25,6 +25,7 @@ struct DataView: View {
     /// opened Exercises twice (James, 12 Dec).
     @State private var path = NavigationPath()
     @State private var activity = ActivityLog.shared
+    @AppStorage("workout.askRIR") private var askRIR = true
     @AppStorage("shortcut.start") private var startShortcut = ""
     @AppStorage("stretches.auto") private var autoStretches = true
     @State private var backfilling = false
@@ -86,6 +87,11 @@ struct DataView: View {
                     Toggle(isOn: $autoStretches) { Label("Add warm-up stretches to plans", systemImage: "figure.flexibility") }
                 } footer: {
                     Text("Picked for the day's muscles, in front of a plan that has no warm-up of its own. Add more from a workout's ⋯ menu.")
+                }
+                Section {
+                    Toggle(isOn: $askRIR) { Label("Ask for RIR and quick notes", systemImage: "gauge.with.dots.needle.50percent") }
+                } footer: {
+                    Text("After each exercise, the floating bar, full screen and Watch ask how many reps were left. Off, or Skip on the question, and you can still give it in the workout's list.")
                 }
                 AirPodsSection()
                 Section {
@@ -348,12 +354,24 @@ struct EquipmentListView: View {
 struct AirPodsSection: View {
     @State private var gestures = HeadGestures.shared
     @AppStorage("voice.off") private var voiceOff = false
+    @AppStorage(HeadGestures.voiceKey) private var voiceID = ""
 
     var body: some View {
         Section {
             Toggle(isOn: $gestures.enabled) { Label("Nod to log a set", systemImage: "airpods.pro") }
             Toggle(isOn: Binding(get: { !voiceOff }, set: { voiceOff = !$0 })) {
                 Label("Spoken confirmation", systemImage: "speaker.wave.2")
+            }
+            if !voiceOff {
+                // The best installed voice unless one is picked (James, 18 Dec).
+                Picker(selection: $voiceID) {
+                    Text("Best available" + (HeadGestures.voices.first.map { " (\($0.name))" } ?? "")).tag("")
+                    ForEach(HeadGestures.voices, id: \.identifier) { v in
+                        Text(v.name + (v.quality == .premium ? " · Premium" : v.quality == .enhanced ? " · Enhanced" : "") + " · " + v.language).tag(v.identifier)
+                    }
+                } label: { Label("Voice", systemImage: "person.wave.2") }
+                .onChange(of: voiceID) { gestures.preview() }
+                Button("Hear it", systemImage: "play.circle") { gestures.preview() }
             }
             if gestures.enabled {
                 if gestures.listening {
@@ -377,7 +395,7 @@ struct AirPodsSection: View {
         } header: {
             Text("AirPods")
         } footer: {
-            Text("During a workout, nod twice to log the next set at its target, and shake your head within 10 seconds to undo it. You'll hear what was logged. Needs AirPods Pro, AirPods Max or AirPods 3 or later. The test says \"Nod\" or \"Shake\" when it hears one; if the head angles move but nothing is heard, the gesture needs tuning.")
+            Text("During a workout, nod twice to log the next set at its target, and shake your head within 10 seconds to undo it. You'll hear what was logged. For a more natural voice, download a Premium or Enhanced one in Settings › Accessibility › Spoken Content › Voices › English. Needs AirPods Pro, AirPods Max or AirPods 3 or later. The test says \"Nod\" or \"Shake\" when it hears one; if the head angles move but nothing is heard, the gesture needs tuning.")
                 .onDisappear { gestures.setTesting(false) }
         }
     }

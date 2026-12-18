@@ -244,3 +244,57 @@ struct HeartRateChart: View {
         }
     }
 }
+
+
+/// Heart rate during a workout, from a tap on it (James, 18 Dec): the last minute rolling by, or the whole
+/// workout so far coloured by zone.
+struct LiveHeartSheet: View {
+    let workout: Workout
+    @State private var whole = false
+    @State private var link = WatchLink.shared
+
+    var body: some View {
+        NavigationStack {
+            VStack(alignment: .leading, spacing: 16) {
+                Picker("Show", selection: $whole) {
+                    Text("Last minute").tag(false)
+                    Text("Whole workout").tag(true)
+                }
+                .pickerStyle(.segmented)
+                if whole {
+                    HeartRateChart(start: workout.startedAt ?? .now, end: .now)
+                } else {
+                    TimelineView(.periodic(from: .now, by: 1)) { t in
+                        let from = t.date.addingTimeInterval(-60)
+                        let points = link.readings.filter { $0.date >= from }
+                        if let last = points.last {
+                            let zone = HeartZones.mine.zone(for: last.bpm)
+                            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                                Text("\(Int(last.bpm))").font(.system(size: 44, weight: .bold, design: .rounded).monospacedDigit())
+                                Text("bpm · Zone \(zone)").font(.headline).foregroundStyle(.secondary)
+                            }
+                            Chart(points, id: \.date) { p in
+                                LineMark(x: .value("Time", p.date), y: .value("bpm", p.bpm))
+                                    .interpolationMethod(.monotone).lineStyle(.init(lineWidth: 3))
+                                    .foregroundStyle(HeartZones.colour(HeartZones.mine.zone(for: p.bpm)))
+                                PointMark(x: .value("Time", p.date), y: .value("bpm", p.bpm))
+                                    .symbolSize(18).foregroundStyle(HeartZones.colour(HeartZones.mine.zone(for: p.bpm)))
+                            }
+                            .chartXScale(domain: from...t.date)
+                            .chartYScale(domain: .automatic(includesZero: false))
+                            .chartXAxis { AxisMarks(values: .stride(by: .second, count: 15)) { _ in AxisGridLine() } }
+                            .frame(minHeight: 200)
+                        } else {
+                            Label("Heart rate comes from the Watch while it's running the workout.", systemImage: "applewatch")
+                                .foregroundStyle(.secondary).frame(maxWidth: .infinity, minHeight: 200)
+                        }
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+            .padding()
+            .navigationTitle("Heart rate").navigationBarTitleDisplayMode(.inline)
+        }
+        .presentationDetents([.medium, .large])
+    }
+}

@@ -239,25 +239,57 @@ extension Exercise {
 @MainActor enum NotePrompt {
     private(set) static var showing = false
 
+    /// A small sheet whose note box wraps and grows as it's typed in (James, 18 Dec: the alert's one line didn't).
     static func ask(_ entry: WorkoutExercise, _ context: ModelContext) {
         let window = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }.first
         guard !showing, var top = window?.rootViewController else { return }
         while let next = top.presentedViewController { top = next }
-        let alert = UIAlertController(title: entry.exerciseName, message: "A note for this exercise. It's added to the summary.", preferredStyle: .alert)
-        alert.addTextField {
-            $0.text = entry.notes
-            $0.placeholder = "Note"
-            $0.autocapitalizationType = .sentences
-        }
-        alert.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in showing = false })
-        let save = UIAlertAction(title: "Save", style: .default) { [weak alert] _ in
+        let host = UIHostingController(rootView: NoteEditor(entry: entry, initial: entry.notes ?? "") { text in
             showing = false
-            Session.note(alert?.textFields?.first?.text ?? "", entry, context)
+            if let text { Session.note(text, entry, context) }
+            top.dismiss(animated: true)
+        })
+        host.presentationController?.delegate = Dismissal.shared
+        if let sheet = host.sheetPresentationController {
+            sheet.detents = [.medium(), .large()]
+            sheet.prefersGrabberVisible = true
         }
-        alert.addAction(save)
-        alert.preferredAction = save
         showing = true
-        top.present(alert, animated: true)
+        top.present(host, animated: true)
+    }
+
+    /// Swiped away: free to ask again.
+    private final class Dismissal: NSObject, UIAdaptivePresentationControllerDelegate {
+        static let shared = Dismissal()
+        func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
+            MainActor.assumeIsolated { NotePrompt.showing = false }
+        }
+    }
+}
+
+private struct NoteEditor: View {
+    let entry: WorkoutExercise
+    @State var initial: String
+    let done: (String?) -> Void
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    TextField("Note", text: $initial, axis: .vertical)
+                        .lineLimit(3...12)
+                        .textInputAutocapitalization(.sentences)
+                        .focused($focused)
+                } footer: { Text("A note for this exercise. It's added to the summary.") }
+            }
+            .navigationTitle(entry.exerciseName).navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { done(nil) } }
+                ToolbarItem(placement: .confirmationAction) { Button("Save") { done(initial) }.bold() }
+            }
+            .onAppear { focused = true }
+        }
     }
 }
 

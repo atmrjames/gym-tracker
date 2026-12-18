@@ -31,6 +31,12 @@ struct FocusView: View {
     /// The exercise whose RIR is being asked for, until its notes are done too (as in the bar).
     @State private var heldID: PersistentIdentifier?
 
+    /// The ⓘ sheet and Swap for the exercise on screen (James, 18 Dec).
+    @State private var infoEntry: WorkoutExercise?
+    @State private var swapEntry: WorkoutExercise?
+    @State private var showingHeart = false
+    @State private var library = ExerciseLibrary()
+
     /// Exercises whose RIR was passed over here.
     @State private var passed: Set<PersistentIdentifier> = []
 
@@ -81,13 +87,25 @@ struct FocusView: View {
             else { withAnimation(.smooth(duration: 0.3)) { pull = 0 } }
         })
         .onAppear(perform: grow)
+        .sheet(item: $infoEntry) { ExerciseInfoSheet(entry: $0, part: .all) }
+        .sheet(isPresented: $showingHeart) { LiveHeartSheet(workout: workout) }
+        .sheet(item: $swapEntry) { entry in
+            NavigationStack { SwapExercisePicker(entry: entry, library: library) }
+                .task { library = (try? GymStore(context).library()) ?? ExerciseLibrary() }
+        }
         // Ended from the Watch or elsewhere.
         .onChange(of: workout.statusRaw) { if workout.status != .active && workout.status != .planned { close() } }
         .onChange(of: Session.awaitingRIR(workout)?.persistentModelID, initial: true) { _, id in if id != nil { heldID = id } }
         .onChange(of: workout.nextSet?.uid, initial: true) {
             if Session.awaitingRIR(workout) == nil { heldID = nil }
             rests = workout.restsAfter()
-            finish = Estimates.shared.minutesLeft(workout).map { Date.now.addingTimeInterval(Double($0) * 60) }
+            finish = Estimates.shared.finish(workout)
+        }
+        .task(id: workout.nextSet?.uid) {
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(20))
+                finish = Estimates.shared.finish(workout)
+            }
         }
     }
 
@@ -122,9 +140,23 @@ struct FocusView: View {
         let resting = rest(now) > 0
         // Each piece of information in a card of its own (James, 18 Dec).
         VStack(spacing: 12) {
+            // Centred at the top, as on a sheet (James, 18 Dec).
+            Button(action: shrink) {
+                Image(systemName: "chevron.compact.down").font(.system(size: 34, weight: .bold)).frame(width: 80, height: 30).contentShape(.rect)
+            }
+            .accessibilityLabel("Leave full screen")
+            .padding(.top, -14)
             stats
             Spacer(minLength: 0)
-            if workout.pausedAt != nil {
+            if let since = workout.pausedAt {
+                // The rest stays on screen, held where it was (James, 18 Dec).
+                if let ends = workout.restEndsAt, ends > since {
+                    card {
+                        Text("REST · HELD").font(.title3.bold()).opacity(0.8)
+                        Text(Fmt.duration(ends.timeIntervalSince(since).rounded(.up)))
+                            .font(.system(size: 64, weight: .heavy, design: .rounded).monospacedDigit()).lineLimit(1).minimumScaleFactor(0.5)
+                    }
+                }
                 card {
                     Text("PAUSED").font(.title.bold()).opacity(0.85)
                     // A timed set held part way keeps its time left on screen.
@@ -138,20 +170,18 @@ struct FocusView: View {
                 card { RIRPanel(entry: entry, workout: workout) { heldID = nil } }
             } else if let next {
                 if resting { card { self.resting(now, size: 76) } }
-                // Ahead of the space above and below it, which squeezed its numbers.
-                card {
+                // Ahead of the space above and below it, which squeezed its numbers. No box round it (James, 18 Dec).
+                VStack(spacing: 10) {
                     if resting { Text("UP NEXT").font(.subheadline.bold()).opacity(0.75) }
                     set(next, small: resting)
                 }
+                .frame(maxWidth: .infinity)
                 .layoutPriority(1)
             } else {
                 Image(systemName: "checkmark.circle.fill").font(.system(size: 72))
                 Text("All sets done").font(.largeTitle.bold())
             }
-            if timing == nil, workout.pausedAt == nil, asking == nil, let done = Session.justRated(workout) {
-                FeedbackLine(entry: done) { passed.remove(done.persistentModelID); heldID = done.persistentModelID }
-                    .padding(.horizontal, 14).frame(maxWidth: .infinity, alignment: .leading)
-            }
+            // The exercise just finished isn't repeated under this one (James, 18 Dec).
             Spacer(minLength: 0)
             // While RIR is asked, the next set isn't on screen yet, so it's what comes next; any rest before it is
             // already counting down.
@@ -174,8 +204,6 @@ struct FocusView: View {
     /// Time, when it should finish (James, 18 Dec: beside the clock) and heart rate, big: tap the time to pause.
     private var stats: some View {
         HStack(alignment: .center, spacing: 10) {
-            Button(action: shrink) { Image(systemName: "chevron.down").font(.title2.bold()).frame(width: 44, height: 44).contentShape(.rect) }
-                .accessibilityLabel("Leave full screen")
             Button {
                 if workout.pausedAt == nil { Session.pause(workout, context) } else { Session.resume(workout, context) }
             } label: {
@@ -193,13 +221,14 @@ struct FocusView: View {
             Spacer(minLength: 4)
             if let hr = WatchLink.shared.heartRate {
                 let zone = HeartZones.mine.zone(for: hr)
-                HStack(spacing: 8) {
+                Button { showingHeart = true } label: { HStack(spacing: 8) {
                     Image(systemName: "heart.fill").font(.title3)
                     Text("\(Int(hr))").font(.system(size: 36, weight: .bold, design: .rounded).monospacedDigit())
                     Text("Z\(zone)").font(.title3.bold()).foregroundStyle(.black).padding(.horizontal, 8).padding(.vertical, 2)
                         .background(HeartZones.colour(zone), in: .rect(cornerRadius: 7))
-                }
+                } }
                 .accessibilityElement(children: .ignore).accessibilityLabel("Heart rate \(Int(hr)), zone \(zone)")
+                .accessibilityAddTraits(.isButton)
             }
         }
         .lineLimit(1).minimumScaleFactor(0.7)
@@ -239,6 +268,14 @@ struct FocusView: View {
                 // Which set and the RIR to aim for, under the name (James, 18 Dec).
                 HStack(spacing: 10) {
                     which(s)
+                    if let entry {
+                        // Small buttons for a note, the exercise's details, and a swap (James, 18 Dec).
+                        chip("note.text", on: entry.notes != nil, label: entry.notes == nil ? "Add a note" : "Edit the note") { NotePrompt.ask(entry, context) }
+                        chip("info.circle", on: false, label: "About this exercise") { infoEntry = entry }
+                        if workout.status == .active {
+                            chip("arrow.triangle.2.circlepath", on: false, label: "Swap exercise") { swapEntry = entry }
+                        }
+                    }
                     if let entry, !s.isTimed, (entry.sideModeRaw ?? entry.exercise?.sideModeRaw) == SideMode.eachSide.rawValue {
                         Button { Session.toggleEachSide(entry, context) } label: {
                             Text("L | R").font(.headline).padding(.horizontal, 10).padding(.vertical, 5)
@@ -369,7 +406,7 @@ struct FocusView: View {
             }
             if let entry = asking {
                 // The RIR buttons are the controls; it can still be picked in the list later.
-                if Session.awaitingRIR(workout) != nil { side("Not now") { passed.insert(entry.persistentModelID); heldID = nil } }
+                if Session.awaitingRIR(workout) != nil { side("Skip") { passed.insert(entry.persistentModelID); RIRSkips.ids.insert(entry.persistentModelID); heldID = nil; LiveWorkout.update(workout) } }
             } else if rest(.now) > 0, next != nil {
                 // Only the rest's own buttons until it's over or skipped (James, 18 Dec).
             } else if let next {
@@ -385,6 +422,15 @@ struct FocusView: View {
                     } message: { Text(endReminder) }
             }
         }
+    }
+
+    private func chip(_ icon: String, on: Bool, label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: icon).font(.headline).frame(width: 36, height: 32)
+                .foregroundStyle(on ? Color.black : .white)
+                .background(on ? Color.white : .white.opacity(0.2), in: .capsule)
+        }
+        .accessibilityLabel(label)
     }
 
     private func main(_ title: String, _ icon: String, _ tint: Color, action: @escaping () -> Void) -> some View {

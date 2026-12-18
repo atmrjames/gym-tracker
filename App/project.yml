@@ -37,6 +37,9 @@ targets:
       properties:
         CFBundleDisplayName: Gym
         UILaunchScreen: {}
+        # Portrait on iPhone (James, 18 Dec: the floating bar vanished after turning to landscape and back).
+        UISupportedInterfaceOrientations~iphone: [UIInterfaceOrientationPortrait]
+        UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
         UIBackgroundModes: [remote-notification, workout-processing, audio]
         NSSupportsLiveActivities: true
         ITSAppUsesNonExemptEncryption: false

@@ -12,7 +12,11 @@ import GymStore
 final class WatchLink: NSObject {
     static let shared = WatchLink()
 
-    private(set) var heartRate: Double?
+    private(set) var heartRate: Double? {
+        didSet { if let heartRate { readings.append(.init(date: .now, bpm: heartRate)); readings.removeAll { $0.date < .now.addingTimeInterval(-900) } } }
+    }
+    /// The last 15 minutes of live heart rate, for the rolling chart (James, 18 Dec).
+    private(set) var readings: [HeartRate.Reading] = []
     private(set) var connected = false
     private var session: HKWorkoutSession?
     /// Held strongly: the mirrored builder's delegate is weak and nothing else keeps the builder alive.

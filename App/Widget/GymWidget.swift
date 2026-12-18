@@ -307,15 +307,18 @@ struct GymLiveActivity: Widget {
                 BarbellLogo(height: 12).foregroundStyle(.tint)
             } compactTrailing: {
                 if let end = s.restEnds, end > .now {
-                    Text(timerInterval: Date.now...end, countsDown: true, showsHours: false).monospacedDigit()
-                        .multilineTextAlignment(.trailing).frame(width: 46)
+                    // A fixed width the longest rest fits in, so "1:59" isn't cut to "1:5…" (James, 18 Dec).
+                    Text(timerInterval: Date.now...end, countsDown: true, showsHours: false)
+                        .font(.system(size: 15, weight: .semibold, design: .rounded).monospacedDigit())
+                        .multilineTextAlignment(.trailing).lineLimit(1).minimumScaleFactor(0.8).frame(width: 50)
                 } else {
                     Text("\(s.done)/\(s.total)").monospacedDigit()
                 }
             } minimal: {
                 if let end = s.restEnds, end > .now {
-                    Text(timerInterval: Date.now...end, countsDown: true, showsHours: false).monospacedDigit()
-                        .multilineTextAlignment(.center).frame(width: 40)
+                    // Too small for the time beside another app's activity: a ring that empties instead.
+                    ProgressView(timerInterval: Date.now...end, countsDown: true) { EmptyView() } currentValueLabel: { EmptyView() }
+                        .progressViewStyle(.circular).tint(.indigo)
                 } else {
                     BarbellLogo(height: 11)
                 }
