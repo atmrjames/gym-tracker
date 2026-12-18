@@ -256,8 +256,9 @@ struct WatchRestSection: View {
                 }
                 LabeledContent("Average set", value: Fmt.duration(work.reduce(0, +) / Double(work.count)))
                 LabeledContent("Sets found", value: "\(spans.count) of \(sets.count)")
-            } header: { Text("From the Watch's motion") } footer: {
-                Text("A first try at spotting when each set really started and stopped. Tell me where it's off and I'll tune it.")
+            } header: { Text("From the Watch's motion · experimental") } footer: {
+                // Second version (James, 18 Dec): still being checked against his workouts, so a guide only.
+                Text("Experimental: when each set started and stopped, from how the Watch moved. Sets where your Watch hand holds a handle aren't seen.")
             }
         }
     }
