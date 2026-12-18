@@ -327,7 +327,7 @@ struct PlanCard: View {
 
     /// Folded to one line: it can hold a limit worth reading (an injury), but not a paragraph on Home.
     private func noteRow(_ note: String) -> some View {
-        Button { withAnimation { showingNote.toggle() } } label: {
+        Button { withAnimation(.smooth(duration: 0.3)) { showingNote.toggle() } } label: {
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 6) {
                     Image(systemName: "text.bubble")
@@ -336,10 +336,16 @@ struct PlanCard: View {
                     Spacer(minLength: 0)
                 }
                 .font(.subheadline.weight(.medium)).foregroundStyle(.tint)
-                if showingNote {
-                    Text(note).font(.subheadline).foregroundStyle(.primary).multilineTextAlignment(.leading)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
+                // Always laid out at its full width and revealed from the top, so the card grows smoothly instead of
+                // the text appearing and the row jumping (James, 18 Dec: it was janky).
+                Text(note).font(.subheadline).foregroundStyle(.primary).multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .frame(height: showingNote ? nil : 0, alignment: .top)
+                    .clipped()
+                    .opacity(showingNote ? 1 : 0)
+                    .padding(.top, showingNote ? 0 : -6)   // no gap under the label while closed
+                    .accessibilityHidden(!showingNote)
             }
             .contentShape(.rect)
         }

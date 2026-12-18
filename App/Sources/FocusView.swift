@@ -82,7 +82,7 @@ struct FocusView: View {
         })
         .onAppear(perform: grow)
         // Ended from the Watch or elsewhere.
-        .onChange(of: workout.statusRaw) { if workout.status != .active { close() } }
+        .onChange(of: workout.statusRaw) { if workout.status != .active && workout.status != .planned { close() } }
         .onChange(of: Session.awaitingRIR(workout)?.persistentModelID, initial: true) { _, id in if id != nil { heldID = id } }
         .onChange(of: workout.nextSet?.uid, initial: true) {
             if Session.awaitingRIR(workout) == nil { heldID = nil }
@@ -349,7 +349,10 @@ struct FocusView: View {
 
     @ViewBuilder private func controls(next: WorkoutSet?, timing: WorkoutSet?) -> some View {
         let tint = colour(.now)
-        if workout.pausedAt != nil {
+        if workout.status == .planned {
+            // Opened before starting (James, 18 Dec): the first set, and Start.
+            main("Start workout", "play.fill", .green) { Session.start(workout, context) }
+        } else if workout.pausedAt != nil {
             main("Resume", "play.fill", tint) { Session.resume(workout, context) }
         } else if timing != nil {
             HStack(spacing: 12) {
