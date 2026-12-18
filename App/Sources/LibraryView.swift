@@ -60,10 +60,7 @@ struct LibraryView: View {
                     VStack(alignment: .leading, spacing: 2) {
                         HStack {
                             Text(e.name).lineLimit(1)
-                            if let p = e.preferenceRaw, p != ExercisePreference.occasional.rawValue {
-                                Text(p.capitalized).font(.caption2).padding(.horizontal, 4)
-                                    .background(.quaternary, in: .capsule).fixedSize()
-                            }
+                            PriorityTag(exercise: e)
                         }
                         let muscles = Fmt.muscles(e.primaryMuscles)
                         Text([muscles == e.muscleGroup.label ? "" : e.muscleGroup.label, muscles,

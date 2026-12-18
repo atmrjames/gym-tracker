@@ -13,6 +13,8 @@ struct PendingPlan: Identifiable {
     var autoStart = false
     /// A plan Claude sent: marked imported on the server once saved here.
     var cloudPlanID: String? = nil
+    /// Claude's new version of a plan already saved here: put in place without opening it.
+    var quiet = false
 }
 
 @MainActor @Observable
@@ -381,7 +383,7 @@ enum PlanLoader {
             if pending.autoStart, issues.allSatisfy({ $0.kind == .note }), target.statusRaw == WorkoutStatus.planned.rawValue {
                 Session.start(target, context)
             }
-            if pending.appendTo == nil { router.openWorkout = target.uid }
+            if pending.appendTo == nil && !pending.quiet { router.openWorkout = target.uid }
         } catch {
             router.notice = "Couldn't save the plan: \(error.localizedDescription)"
         }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { checkPlan, parseCSV } from "../src/plan";
+import { avoidedExercises, checkPlan, parseCSV } from "../src/plan";
 
 // The app's PlanFormat.example (GymCore), which the app's own tests prove imports cleanly.
 export const EXAMPLE = `FormatVersion,PlanID,WorkoutName,WorkoutDate,EstMinutes,Block,BlockType,RoundNo,Order,Exercise,ExerciseID,WeightMode,SideMode,SetType,SetNo,TargetReps,TargetWeightKg,TargetDurationS,TargetRIR,RestS,Cue,Progression,PlanNote
@@ -39,5 +39,14 @@ describe("plan check", () => {
     expect(checkPlan("PlanID,Exercise\nA,B").errors[0]).toMatch(/Missing required columns/);
     const c = checkPlan(EXAMPLE, new Set(["machine bench press", "Lat Pulldown"]));
     expect(c.warnings[0]).toMatch(/Wall Slide Stretch, Standing Leg Curl/);
+  });
+
+  it("turns back a plan with an exercise he set to Avoid, with his reason", () => {
+    const context = "# Pack\n\n## Avoided exercises\n\nHe has set these to Avoid.\n\n- Standing Leg Curl: knee tendinitis, physio says no\n- Leg Press\n\n## Other\n- Not this: x\n";
+    const avoided = avoidedExercises(context);
+    expect([...avoided.keys()]).toEqual(["standing leg curl", "leg press"]);
+    const c = checkPlan(EXAMPLE, new Set(), avoided);
+    expect(c.errors).toEqual(["Standing Leg Curl is set to Avoid in the app (knee tendinitis, physio says no). Use an alternative for the same muscles."]);
+    expect(checkPlan(EXAMPLE, new Set(), avoidedExercises(null)).errors).toEqual([]);
   });
 });

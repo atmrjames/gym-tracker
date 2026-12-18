@@ -254,7 +254,8 @@ struct PlanCard: View {
             ForEach(runs, id: \.first!.id) { run in
                 VStack(alignment: .leading, spacing: 10) {
                     ForEach(run) { item in
-                        row(icon: AnyView(ExerciseIcon(exercise: item.exercise, name: item.name, box: 26)), name: item.name, detail: item.detail)
+                        row(icon: AnyView(ExerciseIcon(exercise: item.exercise, name: item.name, box: 26)), name: item.name, detail: item.detail,
+                            avoid: item.exercise?.preferenceRaw == ExercisePreference.avoid.rawValue)
                     }
                 }
                 .padding(.leading, run.count > 1 ? 10 : 0)
@@ -277,9 +278,16 @@ struct PlanCard: View {
 
     /// The name on the left and its sets on the right of the same line, across the card; under the name when
     /// the two don't fit side by side (James, 18 Dec).
-    private func row(icon: AnyView, name: String, detail: String) -> some View {
+    private func row(icon: AnyView, name: String, detail: String, avoid: Bool = false) -> some View {
         HStack(spacing: 12) {
+            // One he's set to Avoid, should a plan have it anyway (James, 18 Dec).
             icon.frame(width: 28)
+                .overlay(alignment: .topTrailing) {
+                    if avoid {
+                        Image(systemName: "hand.raised.circle.fill").font(.caption).foregroundStyle(.white, .red)
+                            .offset(x: 6, y: -6).accessibilityLabel("Set to avoid")
+                    }
+                }
             ViewThatFits(in: .horizontal) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text(name).font(.subheadline.weight(.semibold)).lineLimit(1).fixedSize()

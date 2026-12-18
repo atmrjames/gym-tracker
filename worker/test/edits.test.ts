@@ -53,4 +53,13 @@ describe("edits", () => {
     doc.blocks[0].exercises[0].sets.shift();
     expect(applyChange(doc, c)).toBe(false);
   });
+
+  it("changes a planned set's targets", () => {
+    const doc = workout();
+    const c = updateChange(doc, "set", "W1-S1", { targetWeightKg: 60, targetRepsMin: 8, targetRepsMax: 10, restS: 90 });
+    applyChange(doc, c);
+    expect(doc.blocks[0].exercises[0].sets[0]).toMatchObject({ targetWeightKg: 60, targetRepsMin: 8, targetRepsMax: 10, restS: 90 });
+    expect(() => updateChange(doc, "set", "W1-S1", { targetWeightKg: -5 })).toThrow(/number of 0 or more/);
+  });
 });
+
