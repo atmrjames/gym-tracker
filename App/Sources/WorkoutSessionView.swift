@@ -494,16 +494,17 @@ struct WorkoutBar: View {
                             .opacity(resting ? 0.9 : 1)
                             // The RIR target smaller than the reps, weight or time (James, 16 Dec).
                             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                                Text(SetRow.target(next, rir: false))
+                                Text(SetRow.target(next, rir: false, hand: false))
                                     .font(resting ? .title2.weight(.bold) : .system(size: 32, weight: .heavy, design: .rounded))
-                                    .lineLimit(1).minimumScaleFactor(0.6)
+                                    .lineLimit(1).minimumScaleFactor(0.6).layoutPriority(1)
                                 if let rir = next.targetRIR {
                                     Text("RIR \(rir)").font(.subheadline.bold()).opacity(0.85).fixedSize()
                                 }
                             }
                             .monospacedDigit()
                             // When it should finish at his usual pace (James, 15 Dec: predict the session's length).
-                            Text([next.setLabel, finish.map { "done ~" + $0.formatted(date: .omitted, time: .shortened) }]
+                            // "Per hand" down here, so the numbers keep their room (James, 18 Dec).
+                            Text([next.setLabel, next.perHand && next.targetWeightKg != nil ? "per hand" : nil, finish.map { "done ~" + $0.formatted(date: .omitted, time: .shortened) }]
                                 .compactMap { $0 }.joined(separator: " · "))
                                 .font(.caption.bold()).opacity(0.8)
                         }
@@ -1334,10 +1335,10 @@ struct SetRow: View {
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
-    static func target(_ s: WorkoutSet, rir: Bool = true) -> String {
+    static func target(_ s: WorkoutSet, rir: Bool = true, hand: Bool = true) -> String {
         var parts: [String] = []
         if let lo = s.targetRepsMin { parts.append(lo == (s.targetRepsMax ?? lo) ? "\(lo) reps" : "\(lo)-\(s.targetRepsMax!) reps") }
-        if let kg = s.targetWeightKg { parts.append(Fmt.kg(kg) + (s.perHand ? " per hand" : "")) }
+        if let kg = s.targetWeightKg { parts.append(Fmt.kg(kg) + (s.perHand && hand ? " per hand" : "")) }
         if let d = s.targetDurationS { parts.append(Fmt.duration(d)) }
         if rir, let r = s.targetRIR { parts.append("RIR \(r)") }
         return parts.isEmpty ? s.summary : parts.joined(separator: " · ")

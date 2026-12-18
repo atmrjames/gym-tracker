@@ -20,6 +20,8 @@ public enum DayPlan: String, Codable, Sendable, CaseIterable {
     /// What the calendar offers.
     public static let offered: [DayPlan] = [.gym, .runZ2, .runZ3, .runAllOut, .cycleIndoor, .cycleOutdoor, .swim, .walk, .football, .golf, .other, .rest]
 
+    public var isRide: Bool { self == .cycleIndoor || self == .cycleOutdoor }
+
     public var isRun: Bool { self == .run || self == .runZ2 || self == .runZ3 || self == .runAllOut }
 
     /// A run's intensity from its average heart rate, on his Apple Fitness zones (Z2 to 143, Z3 144-156, above

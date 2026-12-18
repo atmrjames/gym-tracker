@@ -794,6 +794,8 @@ enum BlockTimes {
         var colour: Color
         /// When each set was logged (James, 12 Dec: show ramps and sets on the heart-rate timeline).
         var marks: [Mark] = []
+        /// The exercises, first first, for their icons along the chart (James, 18 Dec).
+        var exercises: [WorkoutExercise] = []
     }
 
     /// Ramps count as part of their exercise: a block runs from its first set's start (a ramp logged without a
@@ -821,7 +823,8 @@ enum BlockTimes {
                                 timerStart: timer)
                 }
                 out.append(Span(id: b.persistentModelID, name: entries.map(\.exerciseName).joined(separator: " + "),
-                                start: from, end: end, colour: entries.first?.exercise?.colour ?? .secondary, marks: marks))
+                                start: from, end: end, colour: entries.first?.exercise?.colour ?? .secondary, marks: marks,
+                                exercises: entries))
             }
             previousEnd = end
         }

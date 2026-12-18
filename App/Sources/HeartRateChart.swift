@@ -188,6 +188,21 @@ struct HeartRateChart: View {
                             .foregroundStyle(s.colour.opacity(m.ramp ? 0.55 : 1))
                     }
                 }
+                // Each exercise's icon at the top of its stretch, so the timeline reads at a glance (James, 18 Dec).
+                // Too narrow a stretch for an icon gets none rather than overlapping its neighbours.
+                let total = max(1, (points.last?.date ?? .now).timeIntervalSince(points.first?.date ?? .now))
+                ForEach(spans.filter { $0.end.timeIntervalSince($0.start) / total > 0.035 }) { s in
+                    PointMark(x: .value("Exercise", s.start.addingTimeInterval(s.end.timeIntervalSince(s.start) / 2)), y: .value("bpm", hi))
+                        .symbolSize(0)
+                        .annotation(position: .bottom, spacing: 2) {
+                            HStack(spacing: 1) {
+                                ForEach(s.exercises.prefix(2)) { e in
+                                    ExerciseIcon(exercise: e.exercise, name: e.exerciseName, size: .caption2)
+                                }
+                            }
+                            .opacity(span == nil || span?.id == s.id ? 1 : 0.45)
+                        }
+                }
                 if let current {
                     RuleMark(x: .value("Selected", current.date)).foregroundStyle(.secondary.opacity(0.6))
                     PointMark(x: .value("Time", current.date), y: .value("bpm", current.bpm))
@@ -262,7 +277,7 @@ struct LiveHeartSheet: View {
                 }
                 .pickerStyle(.segmented)
                 if whole {
-                    HeartRateChart(start: workout.startedAt ?? .now, end: .now)
+                    HeartRateChart(workout: workout)   // with its exercises shaded and their icons
                 } else {
                     TimelineView(.periodic(from: .now, by: 1)) { t in
                         let from = t.date.addingTimeInterval(-60)
