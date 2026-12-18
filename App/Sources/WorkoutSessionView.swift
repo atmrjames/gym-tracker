@@ -603,9 +603,6 @@ struct RIRPanel: View {
             ExerciseIcon(exercise: entry.exercise, name: entry.exerciseName, size: .headline, tint: .white)
             Text("RIR · \(entry.exerciseName)").font(.headline).lineLimit(1)
             Spacer(minLength: 4)
-            // Not now: back to the next set; the RIR can still be given in the list (James, 18 Dec).
-            Button("Skip") { RIRSkips.ids.insert(entry.persistentModelID); close(); LiveWorkout.update(workout) }
-                .font(.subheadline.bold()).buttonStyle(.bordered).tint(.white)
         }
         // Once picked, the buttons fold to the choice, so he can see what he picked; tap it to change (James,
         // 17 Dec). It keeps their place and height (James, 18 Dec).
@@ -638,12 +635,17 @@ struct RIRPanel: View {
             }
             .buttonStyle(.plain)
         }
-        if Session.awaitingRIR(workout) == nil {
-            Button { close() } label: {
-                Text("Done").font(.headline).frame(maxWidth: .infinity).padding(.vertical, 10)
-            }
-            .buttonStyle(BarButtonStyle(colour: .green))
+        // Always there, so picking a RIR doesn't make the panel grow (James, 18 Dec: it jumped as he chose). Before
+        // a RIR it skips: back to the next set, and the RIR can still be given in the list.
+        let rated = Session.awaitingRIR(workout) == nil
+        Button {
+            if !rated { RIRSkips.ids.insert(entry.persistentModelID); LiveWorkout.update(workout) }
+            close()
+        } label: {
+            Text(rated ? "Done" : "Skip").font(.headline).frame(maxWidth: .infinity).padding(.vertical, 10)
         }
+        .buttonStyle(BarButtonStyle(colour: .green))
+        .transaction { $0.animation = nil }
     }
 
     @ViewBuilder private func rir(right: Bool, label: String?) -> some View {

@@ -152,7 +152,8 @@ struct FocusView: View {
                 // The rest stays on screen, held where it was (James, 18 Dec).
                 if let ends = workout.restEndsAt, ends > since {
                     card {
-                        Text("REST · HELD").font(.title3.bold()).opacity(0.8)
+                        // Just the time left (James, 18 Dec).
+                        Text("REST").font(.title3.bold()).opacity(0.8)
                         Text(Fmt.duration(ends.timeIntervalSince(since).rounded(.up)))
                             .font(.system(size: 64, weight: .heavy, design: .rounded).monospacedDigit()).lineLimit(1).minimumScaleFactor(0.5)
                     }
@@ -404,9 +405,8 @@ struct FocusView: View {
                     side("Skip rest") { Session.skipRest(workout, context) }
                 }
             }
-            if let entry = asking {
-                // The RIR buttons are the controls; it can still be picked in the list later.
-                if Session.awaitingRIR(workout) != nil { side("Skip") { passed.insert(entry.persistentModelID); RIRSkips.ids.insert(entry.persistentModelID); heldID = nil; LiveWorkout.update(workout) } }
+            if asking != nil {
+                // The panel's own Skip/Done button, which keeps its place as RIR is picked (James, 18 Dec).
             } else if rest(.now) > 0, next != nil {
                 // Only the rest's own buttons until it's over or skipped (James, 18 Dec).
             } else if let next {
