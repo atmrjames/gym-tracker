@@ -18,17 +18,21 @@ struct LibraryView: View {
     @State private var activity = ActivityLog.shared
     @Environment(\.modelContext) private var context
 
-    enum Sort: String, CaseIterable { case used = "Most used", recent = "Recently done", name = "Name", muscle = "Muscle" }
+    enum Sort: String, CaseIterable { case used = "Most used", recent = "Recently done", name = "Name", muscle = "Muscle", priority = "Priority" }
+    /// Filter by priority (James, 18 Dec): "" is normal.
+    @State private var priority: String?
+    static let priorities: [(tag: String, label: String)] = [("preferred", "Preferred"), ("", "Normal"), ("low", "Low"), ("avoid", "Avoid")]
+    private static func rank(_ e: Exercise) -> Int { priorities.firstIndex { $0.tag == e.priority } ?? 1 }
 
     private var usage: [PersistentIdentifier: ExerciseUsage] { activity.usage }
 
     private var title: String {
         let parts = [region.map { ExerciseClass(region: $0).label }, pattern.map { $0.rawValue.capitalized },
-                     muscle.map(\.displayName)].compactMap { $0 }
+                     muscle.map(\.displayName), priority.map { p in Self.priorities.first { $0.tag == p }!.label }].compactMap { $0 }
         return parts.isEmpty ? "Exercises (\(exercises.count))" : parts.joined(separator: " · ") + " (\(shown.count))"
     }
 
-    private var filtered: Bool { muscle != nil || region != nil || pattern != nil }
+    private var filtered: Bool { muscle != nil || region != nil || pattern != nil || priority != nil }
 
     private var shown: [Exercise] {
         var list = exercises
@@ -42,8 +46,10 @@ struct LibraryView: View {
         if let region { list = list.filter { $0.exerciseClass.region == region } }
         if let pattern { list = list.filter { $0.exerciseClass.pattern == pattern } }
         if let muscle { list = list.filter { $0.primaryMuscles.contains(muscle.rawValue) || $0.secondaryMuscles.contains(muscle.rawValue) } }
+        if let priority { list = list.filter { $0.priority == priority } }
         switch sort {
         case .name: return list
+        case .priority: return list.sorted { (Self.rank($0), $0.name) < (Self.rank($1), $1.name) }
         case .muscle:
             return list.sorted { (Fmt.muscles($0.primaryMuscles), $0.name) < (Fmt.muscles($1.primaryMuscles), $1.name) }
         // Counts and dates come from the background build: walking every exercise's uses here made the tab slow.
@@ -83,7 +89,7 @@ struct LibraryView: View {
             List {
                 if filtered {
                     // Plain to see and one tap away (James, 11 Dec): the toolbar icon alone was easy to miss.
-                    Button { muscle = nil; region = nil; pattern = nil } label: {
+                    Button { muscle = nil; region = nil; pattern = nil; priority = nil } label: {
                         Label("Clear filters", systemImage: "xmark.circle.fill")
                     }
                 }
@@ -91,6 +97,13 @@ struct LibraryView: View {
                 if sort == .name && search.isEmpty {
                     ForEach(Letters.grouped(shown, by: \.name), id: \.letter) { g in
                         Section(g.letter) { ForEach(g.items) { row($0) } }.sectionIndexLabel(Text(g.letter))
+                    }
+                } else if sort == .priority {
+                    // A section for each priority (James, 18 Dec).
+                    let list = shown
+                    ForEach(Self.priorities, id: \.tag) { p in
+                        let items = list.filter { $0.priority == p.tag }
+                        if !items.isEmpty { Section(p.label) { ForEach(items) { row($0) } } }
                     }
                 } else {
                     ForEach(shown) { row($0) }
@@ -105,6 +118,10 @@ struct LibraryView: View {
                     Picker("Sort by", selection: $sort) { ForEach(Sort.allCases, id: \.self) { Text($0.rawValue) } }
                 } label: { Image(systemName: "arrow.up.arrow.down") }
                 Menu {
+                    Picker("Priority", selection: $priority) {
+                        Text("Any priority").tag(String?.none)
+                        ForEach(Self.priorities, id: \.tag) { Text($0.label).tag(String?.some($0.tag)) }
+                    }
                     Picker("Push or pull", selection: $pattern) {
                         Text("Push and pull").tag(ExerciseClass.Pattern?.none)
                         Text("Push").tag(ExerciseClass.Pattern?.some(.push))
