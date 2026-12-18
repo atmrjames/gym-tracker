@@ -38,6 +38,7 @@ final class CloudSync {
         var workouts: [String: String] = [:]
         var activities: [String: String] = [:]
         var context: String?
+        var library: [String: String]? = [:]
     }
 
     private static let keyAccount = "cloud.appKey"
@@ -62,7 +63,9 @@ final class CloudSync {
     /// Checks the address and key against the server before keeping them. Nil on success, else what went wrong.
     func connect(url text: String, key: String) async -> String? {
         var address = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !address.hasPrefix("https://") { address = "https://" + address }
+        // Plain http only for a server on this Mac (a local test server for the simulator).
+        let local = address.hasPrefix("http://127.0.0.1") || address.hasPrefix("http://localhost")
+        if !address.hasPrefix("https://") && !local { address = "https://" + address }
         while address.hasSuffix("/") { address.removeLast() }
         if address.hasSuffix("/mcp") { address.removeLast(4) }
         guard let url = URL(string: address), url.host() != nil else { return "That isn't a web address." }
@@ -111,6 +114,7 @@ final class CloudSync {
             let changed = try await pullEdits(container)
             try await uploadWorkouts(container)
             try await uploadActivities()
+            try await uploadLibrary(container)
             try await uploadContext(container)
             try await fetchPlans()
             lastSync = .now
@@ -128,14 +132,21 @@ final class CloudSync {
     /// Claude's edits, in order. Returns true if any changed the store.
     private func pullEdits(_ container: ModelContainer) async throws -> Bool {
         struct Page: Decodable { var changes: [SyncChange] }
-        let page = try JSONDecoder().decode(Page.self, from: try await request("GET", "/api/changes"))
+        let page = try JSONDecoder().decode(Page.self, from: try await request("GET", "/api/changes?v=2"))
         guard !page.changes.isEmpty else { return false }
         progress = "Applying \(page.changes.count) edit\(page.changes.count == 1 ? "" : "s") from Claude"
         var applied: [AppliedEdit] = []
         for change in page.changes {
+            // Days on the calendar and settings live outside the store.
+            if change.isLibrary, change.target == .day || change.target == .setting {
+                if applyOutsideStore(change) {
+                    applied.append(AppliedEdit(change: change, workoutName: change.target == .day ? "Calendar" : "Settings", appliedAt: .now))
+                }
+                continue
+            }
             let (result, name, copy) = try await Background.write(container) { context in
                 let store = GymStore(context)
-                let name = UUID(uuidString: change.workoutUid).flatMap { try? store.workout(uid: $0)?.name } ?? ""
+                let name = change.isLibrary ? store.libraryName(change) : UUID(uuidString: change.workoutUid).flatMap { try? store.workout(uid: $0)?.name } ?? ""
                 var copy: SyncWorkout?
                 let result = try store.apply(change) { copy = $0 }
                 return (result, name, copy)
@@ -172,6 +183,44 @@ final class CloudSync {
             for doc in page {
                 if doc.deleted == true { state.workouts[doc.uid] = nil } else { state.workouts[doc.uid] = plan.fingerprints[doc.uid] }
             }
+            saveState(state)
+        }
+    }
+
+    /// A day planned on the calendar, or a setting. False when there's nothing to do.
+    private func applyOutsideStore(_ change: SyncChange) -> Bool {
+        let value: JSONValue? = change.op == .delete ? nil : change.op == .insert ? change.after?["doc"]?.object?[change.target == .day ? "plan" : "value"]
+            : change.after?[change.target == .day ? "plan" : "value"]
+        switch change.target {
+        case .day:
+            guard let date = DayPlan.date(fromKey: change.targetKey) else { return false }
+            if change.op == .delete { PlanStore.shared.set(nil, for: date); return true }
+            guard let plan = value?.string.flatMap(DayPlan.init(rawValue:)) else { return false }
+            PlanStore.shared.set(plan, for: date)
+        case .setting:
+            guard change.targetKey == "stretches.auto", let b = value?.bool else { return false }
+            defaults.set(b, forKey: change.targetKey)
+        default: return false
+        }
+        return true
+    }
+
+    /// Exercises, equipment, planned days and settings, for Claude to read and change (James, 18 Dec).
+    private func uploadLibrary(_ container: ModelContainer) async throws {
+        var items = try await Background.run(container) { try GymStore($0).libraryItems() }
+        for (day, plan) in PlanStore.load() { items.append(SyncLibraryItem(kind: "day", key: day, doc: ["plan": .string(plan.rawValue)])) }
+        items.append(SyncLibraryItem(kind: "setting", key: "stretches.auto",
+                                     doc: ["value": .bool(defaults.object(forKey: "stretches.auto") as? Bool ?? true)]))
+        var state = loadState()
+        let plan = SyncPlan(items: items, uid: \.uid, fingerprint: \.fingerprint, previous: state.library ?? [:])
+        let all = plan.upload + plan.deleted.map { SyncLibraryItem(deleted: $0) }
+        guard !all.isEmpty else { return }
+        for start in stride(from: 0, to: all.count, by: 500) {
+            let page = Array(all[start..<min(start + 500, all.count)])
+            _ = try await request("PUT", "/api/library", body: ["items": page])
+            var done = state.library ?? [:]
+            for item in page { done[item.uid] = item.deleted == true ? nil : plan.fingerprints[item.uid] }
+            state.library = done
             saveState(state)
         }
     }
@@ -264,6 +313,13 @@ final class CloudSync {
     func undo(_ edit: AppliedEdit) async -> String? {
         guard let container, !edit.undone else { return nil }
         let inverse = edit.change.inverse
+        if inverse.isLibrary, inverse.target == .day || inverse.target == .setting {
+            guard applyOutsideStore(inverse) else { return "That's no longer here." }
+            if let i = edits.firstIndex(of: edit) { edits[i].undone = true }
+            saveEdits()
+            schedule()
+            return nil
+        }
         do {
             let result = try await Background.write(container) { try GymStore($0).apply(inverse) }
             if result == .needsRestore {

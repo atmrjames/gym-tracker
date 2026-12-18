@@ -1,5 +1,6 @@
 // D1 reads and writes. Every statement binds values; nothing is spliced into SQL.
 import { applyChange } from "./edits";
+import { applyLibraryChange, isLibraryChange, LIBRARY, type LibraryItem, type LibraryKind } from "./library";
 import type { ActivityDoc, Change, WorkoutDoc } from "./model";
 
 export interface Env {
@@ -94,9 +95,11 @@ export async function getChange(env: Env, seq: number): Promise<Change | null> {
   return r ? rowToChange(r) : null;
 }
 
-export async function listChanges(env: Env, opts: { afterSeq?: number; unackedOnly?: boolean; workoutUid?: string; limit?: number }) {
+export async function listChanges(env: Env, opts: { afterSeq?: number; unackedOnly?: boolean; workoutUid?: string; limit?: number; oldApp?: boolean }) {
   const where: string[] = ["seq > ?"];
   const binds: unknown[] = [opts.afterSeq ?? 0];
+  // An app from before library changes can't read them, and would skip an exercise taken out: they wait for it.
+  if (opts.oldApp) where.push("target IN ('workout', 'exercise', 'set') AND NOT (target = 'exercise' AND op != 'update')");
   if (opts.unackedOnly) where.push("acked = 0");
   if (opts.workoutUid) { where.push("workout_uid = ?"); binds.push(opts.workoutUid); }
   binds.push(Math.min(opts.limit ?? 200, 500));
@@ -154,4 +157,50 @@ export async function listPlans(env: Env, status?: string) {
 export async function setPlanStatus(env: Env, planId: string, status: string): Promise<boolean> {
   const r = await env.DB.prepare("UPDATE plans SET status = ?, updated_at = ? WHERE plan_id = ?").bind(status, now(), planId).run();
   return (r.meta.changes ?? 0) > 0;
+}
+
+// MARK: The library (exercises, equipment, planned days, settings)
+
+function libraryRow(db: D1Database, item: LibraryItem): D1PreparedStatement {
+  return db.prepare(
+    `INSERT INTO library (kind, key, doc, deleted, updated_at) VALUES (?,?,?,?,?)
+     ON CONFLICT(kind, key) DO UPDATE SET doc=excluded.doc, deleted=excluded.deleted, updated_at=excluded.updated_at`,
+  ).bind(item.kind, item.key, JSON.stringify(item.doc ?? {}), item.deleted ? 1 : 0, now());
+}
+
+export async function getLibrary(env: Env, kind?: LibraryKind): Promise<LibraryItem[]> {
+  const stmt = kind
+    ? env.DB.prepare("SELECT kind, key, doc, deleted FROM library WHERE kind = ?").bind(kind)
+    : env.DB.prepare("SELECT kind, key, doc, deleted FROM library");
+  const { results } = await stmt.all<{ kind: LibraryKind; key: string; doc: string; deleted: number }>();
+  return results.map((r) => ({ kind: r.kind, key: r.key, doc: JSON.parse(r.doc), deleted: r.deleted === 1 }));
+}
+
+/** The app's upload, with Claude's changes it hasn't applied yet laid back on top, as for workouts. */
+export async function putLibrary(env: Env, items: LibraryItem[]): Promise<{ saved: number }> {
+  const pending = (await env.DB.prepare("SELECT * FROM changes WHERE acked = 0 AND workout_uid = ? ORDER BY seq").bind(LIBRARY).all())
+    .results.map(rowToChange);
+  for (const c of pending) {
+    const touched = items.filter((i) => i.key === c.targetKey);
+    if (touched.length) applyLibraryChange(items, c);
+  }
+  const statements = items.map((i) => libraryRow(env.DB, i));
+  for (let i = 0; i < statements.length; i += 100) await env.DB.batch(statements.slice(i, i + 100));
+  return { saved: items.length };
+}
+
+/** Saves Claude's change to the library: the item as changed and the change record, in one batch. */
+export async function saveLibraryEdit(env: Env, items: LibraryItem[], change: Change): Promise<number> {
+  if (!isLibraryChange(change)) throw new Error("not a library change");
+  applyLibraryChange(items, change);
+  const item = items.find((i) => i.key === change.targetKey)!;
+  const results = await env.DB.batch([
+    env.DB.prepare(
+      `INSERT INTO changes (created_at, workout_uid, target, target_key, op, before, after, reason, undoes) VALUES (?,?,?,?,?,?,?,?,?) RETURNING seq`,
+    ).bind(now(), change.workoutUid, change.target, change.targetKey, change.op,
+      change.before ? JSON.stringify(change.before) : null, change.after ? JSON.stringify(change.after) : null,
+      change.reason ?? null, change.undoes ?? null),
+    libraryRow(env.DB, item),
+  ]);
+  return (results[0].results[0] as { seq: number }).seq;
 }

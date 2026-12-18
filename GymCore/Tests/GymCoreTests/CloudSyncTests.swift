@@ -86,6 +86,34 @@ import Testing
         #expect(SyncChange.exercisePosition("x1") == nil)
     }
 
+    @Test func readsLibraryChangesAndSkipsWhatItDoesntKnow() throws {
+        let json = """
+        {"changes":[
+          {"seq":7,"workoutUid":"library","target":"exerciseDef","targetKey":"E1","op":"update","before":{"preference":null},"after":{"preference":"avoid"}},
+          {"seq":8,"workoutUid":"library","target":"day","targetKey":"2026-12-19","op":"insert","before":null,"after":{"doc":{"plan":"injured"}}},
+          {"seq":9,"workoutUid":"W1","target":"exercise","targetKey":"b6e1","op":"delete","before":{"blockOrder":6,"exerciseOrder":1,"exercise":{"name":"Isometric Leg Extension"}},"after":null},
+          {"seq":10,"workoutUid":"library","target":"routine","targetKey":"R1","op":"archive","before":null,"after":null}
+        ]}
+        """
+        struct Page: Decodable { var changes: [SyncChange] }
+        let changes = try JSONDecoder().decode(Page.self, from: Data(json.utf8)).changes
+        #expect(changes.map(\.isLibrary) == [true, true, false, true])
+        #expect(changes[0].summary == "preference blank → \"avoid\"")
+        #expect(changes[1].summary == "Planned 2026-12-19: injured")
+        #expect(changes[1].inverse.op == .delete && changes[1].inverse.summary == "Cleared the plan for 2026-12-19")
+        #expect(changes[2].summary == "Took Isometric Leg Extension out")
+        #expect(changes[2].inverse.summary == "Put Isometric Leg Extension back")
+        #expect(changes[3].target == .unknown && changes[3].op == .unknown)
+    }
+
+    @Test func libraryItemsFingerprintAndTombstone() {
+        let a = SyncLibraryItem(kind: "day", key: "2026-12-19", doc: ["plan": .string("rest")])
+        var b = a; b.doc["plan"] = .string("gym")
+        #expect(a.fingerprint != b.fingerprint && a.uid == "day/2026-12-19")
+        let gone = SyncLibraryItem(deleted: a.uid)
+        #expect(gone.kind == "day" && gone.key == "2026-12-19" && gone.deleted == true)
+    }
+
     @Test func activityDocAndPlanOffer() throws {
         var a = Activity(date: Date(timeIntervalSince1970: 1797019200), kind: .run, name: "Outdoor Run", minutes: 31.234, km: 5.2345)
         a.healthID = StableID.make("hk")

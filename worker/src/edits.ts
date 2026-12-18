@@ -3,7 +3,8 @@ import { type Change, type ExerciseDoc, InputError, type SetDoc, type Target, ty
 
 type Kind = "string" | "text" | "int" | "num" | "rpe" | "date" | "day" | "tags" | "status" | "setKind" | "bool";
 
-const FIELDS: Record<Target, Record<string, Kind>> = {
+type LogTarget = "workout" | "exercise" | "set";
+const FIELDS: Record<LogTarget, Record<string, Kind>> = {
   workout: { name: "string", notes: "text", sessionRPE: "rpe", startedAt: "date", endedAt: "date", plannedFor: "day", deleted: "bool" },
   exercise: { name: "string", effortRPE: "rpe", effortRPERight: "rpe", notes: "text", feedbackTags: "tags" },
   set: {
@@ -19,7 +20,7 @@ export const EDITABLE = {
   set: Object.keys(FIELDS.set),
 };
 
-function checkValue(target: Target, field: string, v: unknown): unknown {
+function checkValue(target: LogTarget, field: string, v: unknown): unknown {
   const kind = FIELDS[target][field];
   if (!kind) throw new InputError(`${field} can't be edited on a ${target}. Editable: ${Object.keys(FIELDS[target]).join(", ")}`);
   if (v === null) {
@@ -69,7 +70,7 @@ function pick(obj: Record<string, unknown>, keys: string[]): Record<string, unkn
 }
 
 /** Builds an update change for a workout, exercise or set, checking every field and recording the old values. */
-export function updateChange(doc: WorkoutDoc, target: Target, key: string, fields: Record<string, unknown>, reason?: string): Change {
+export function updateChange(doc: WorkoutDoc, target: LogTarget, key: string, fields: Record<string, unknown>, reason?: string): Change {
   const keys = Object.keys(fields);
   if (!keys.length) throw new InputError("Nothing to change: give at least one field");
   const after: Record<string, unknown> = {};
@@ -101,6 +102,19 @@ export function deleteSetChange(doc: WorkoutDoc, uid: string, reason?: string): 
   };
 }
 
+/** Takes an exercise, with its sets, out of a workout that hasn't started (James, 18 Dec). Its block stays, so
+ * the other exercises keep their keys; the block's later exercises move up one. */
+export function removeExerciseChange(doc: WorkoutDoc, key: string, reason?: string): Change {
+  if (doc.status !== "planned") throw new InputError("Only a planned workout that hasn't started can have exercises taken out. For a logged one, delete its sets.");
+  const m = /^b(\d+)e(\d+)$/.exec(key);
+  const exercise = findExercise(doc, key);
+  if (!m || !exercise) throw new InputError(`No exercise ${key} in workout ${doc.uid}`);
+  return {
+    workoutUid: doc.uid, target: "exercise", targetKey: key, op: "delete",
+    before: { blockOrder: Number(m[1]), exerciseOrder: Number(m[2]), exercise: structuredClone(exercise) }, after: null, reason,
+  };
+}
+
 /** The change that undoes `c`. */
 export function inverse(c: Change): Change {
   const op = c.op === "insert" ? "delete" : c.op === "delete" ? "insert" : "update";
@@ -116,6 +130,21 @@ export function applyChange(doc: WorkoutDoc, c: Change): boolean {
     else target = findSet(doc, c.targetKey)?.set;
     if (!target) return false;
     Object.assign(target, c.after);
+    return true;
+  }
+  if (c.target === "exercise") {   // taken out of a plan, or put back
+    const v = (c.op === "insert" ? c.after : c.before) as { blockOrder: number; exerciseOrder: number; exercise: ExerciseDoc };
+    const block = doc.blocks.find((b) => b.order === v.blockOrder);
+    if (!block) return false;
+    let list = [...block.exercises].sort((x, y) => x.order - y.order);
+    if (c.op === "delete") {
+      if (!list.some((e) => e.order === v.exerciseOrder)) return false;
+      list = list.filter((e) => e.order !== v.exerciseOrder);
+    } else {
+      list.splice(Math.min(v.exerciseOrder - 1, list.length), 0, structuredClone(v.exercise));
+    }
+    list.forEach((e, i) => { e.order = i + 1; });
+    block.exercises = list;
     return true;
   }
   if (c.op === "insert") {

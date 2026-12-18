@@ -34,6 +34,7 @@ public enum JSONValue: Codable, Equatable, Sendable {
     public var string: String? { if case .string(let v) = self { v } else { nil } }
     public var bool: Bool? { if case .bool(let v) = self { v } else { nil } }
     public var strings: [String]? { if case .array(let a) = self { a.compactMap(\.string) } else { nil } }
+    public var object: [String: JSONValue]? { if case .object(let o) = self { o } else { nil } }
 }
 
 /// Dates as ISO 8601 with the phone's offset, so the first ten characters are the local day.
@@ -271,10 +272,50 @@ public struct SyncPlan<Item>: Sendable where Item: Sendable {
     }
 }
 
+/// One item of the app's library as uploaded for Claude (worker/src/library.ts): an exercise or a piece of equipment
+/// by uid, a planned day by its date, a setting by its name.
+public struct SyncLibraryItem: Codable, Equatable, Sendable {
+    public var kind: String
+    public var key: String
+    public var doc: [String: JSONValue]
+    public var deleted: Bool?
+
+    public init(kind: String, key: String, doc: [String: JSONValue], deleted: Bool? = nil) {
+        self.kind = kind; self.key = key; self.doc = doc; self.deleted = deleted
+    }
+
+    /// Identity across kinds: a day and an exercise can't share a key, but say so anyway.
+    public var uid: String { "\(kind)/\(key)" }
+
+    public var fingerprint: String {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        return SyncFingerprint.of((try? encoder.encode(self)) ?? Data())
+    }
+
+    /// A tombstone: gone from the app.
+    public init(deleted uid: String) {
+        let parts = uid.split(separator: "/", maxSplits: 1).map(String.init)
+        kind = parts.first ?? ""; key = parts.count > 1 ? parts[1] : ""; doc = [:]; deleted = true
+    }
+}
+
 /// One edit Claude made to a logged workout (worker/src/edits.ts). Orders in exercise keys are 1-based positions.
 public struct SyncChange: Codable, Equatable, Sendable, Identifiable {
-    public enum Target: String, Codable, Sendable { case workout, exercise, set }
-    public enum Op: String, Codable, Sendable { case update, insert, delete }
+    /// workout, exercise (in a workout) and set edit a workout; exerciseDef (the library's exercise), equipment, day
+    /// (planned on the calendar) and setting edit the library (James, 18 Dec). Anything newer is skipped, not fatal.
+    public enum Target: String, Codable, Sendable {
+        case workout, exercise, set, exerciseDef, equipment, day, setting, unknown
+        public init(from decoder: Decoder) throws { self = Target(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .unknown }
+    }
+    public enum Op: String, Codable, Sendable {
+        case update, insert, delete, unknown
+        public init(from decoder: Decoder) throws { self = Op(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .unknown }
+    }
+
+    /// Library changes carry this in place of a workout uid.
+    public static let library = "library"
+    public var isLibrary: Bool { workoutUid == Self.library }
 
     public var seq: Int
     public var workoutUid: String
@@ -329,9 +370,28 @@ public struct SyncChange: Codable, Equatable, Sendable, Identifiable {
             case .some(.object): return "…"
             }
         }
+        let thing: String = {
+            switch target {
+            case .exerciseDef: return "exercise"
+            case .equipment: return "equipment"
+            default: return ""
+            }
+        }()
+        switch (target, op) {
+        case (.exercise, .delete): return "Took \(before?["exercise"]?.object?["name"]?.string ?? "an exercise") out"
+        case (.exercise, .insert): return "Put \(after?["exercise"]?.object?["name"]?.string ?? "an exercise") back"
+        case (.day, .insert), (.day, .update): return "Planned \(targetKey): \(after?["doc"]?.object?["plan"]?.string ?? after?["plan"]?.string ?? "")"
+        case (.day, .delete): return "Cleared the plan for \(targetKey)"
+        case (.exerciseDef, .insert), (.equipment, .insert): return "Added \(thing) \(after?["doc"]?.object?["name"]?.string ?? "")"
+        case (.exerciseDef, .delete), (.equipment, .delete): return "Deleted \(thing) \(before?["doc"]?.object?["name"]?.string ?? "")"
+        case (.setting, .insert): return "\(targetKey) → \(show(after?["doc"]?.object?["value"]))"
+        case (_, .unknown), (.unknown, _): return "An edit this version of the app can't show"
+        default: break
+        }
         switch op {
         case .insert: return "Added a set"
         case .delete: return "Deleted a set"
+        case .unknown: return ""
         case .update:
             if target == .workout, after?["deleted"]?.bool == true { return "Deleted the workout" }
             if target == .workout, after?["deleted"]?.bool == false { return "Restored the workout" }
