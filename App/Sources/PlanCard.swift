@@ -253,10 +253,12 @@ struct PlanCard: View {
 
     /// Warm-ups as one line, then each exercise with its sets; a superset's exercises joined by a bar at the side.
     private var breakdown: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        // Each exercise in a light box of its own, a superset's exercises in one (James, 18 Dec).
+        VStack(alignment: .leading, spacing: 6) {
             if summary.warmUps > 0 {
                 row(icon: AnyView(Image(systemName: "figure.flexibility").font(.title3).foregroundStyle(MuscleGroup.mobility.colour)),
                     name: "Warm-up", detail: "\(summary.warmUps) exercise\(summary.warmUps == 1 ? "" : "s")")
+                    .modifier(PlanRowBox())
             }
             ForEach(runs, id: \.first!.id) { run in
                 VStack(alignment: .leading, spacing: 10) {
@@ -269,6 +271,7 @@ struct PlanCard: View {
                 .overlay(alignment: .leading) {
                     if run.count > 1 { Capsule().fill(.tint).frame(width: 3).accessibilityLabel("Superset") }
                 }
+                .modifier(PlanRowBox())
             }
         }
     }
@@ -342,5 +345,13 @@ struct PlanCard: View {
         }
         .buttonStyle(.plain)
         .accessibilityHint(showingNote ? "Hides the note" : "Shows the note")
+    }
+}
+
+/// The light box around one exercise, or one superset, on the plan card.
+struct PlanRowBox: ViewModifier {
+    func body(content: Content) -> some View {
+        content.padding(.horizontal, 10).padding(.vertical, 8)
+            .background(Color(.tertiarySystemFill).opacity(0.6), in: .rect(cornerRadius: 12))
     }
 }

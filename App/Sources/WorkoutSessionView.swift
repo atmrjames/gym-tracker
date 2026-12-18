@@ -677,13 +677,22 @@ struct ExerciseRows: View {
 
     var body: some View {
         if compact && !opened {
-            // Just the header, with its sets summed up in it; tap it to open the sets (James, 17 Dec).
-            ExerciseHeader(entry: entry, workout: workout,
-                           summary: Self.summary(extraSets + entry.orderedSets))
-                .contentShape(.rect)
-                .onTapGesture { withAnimation(.smooth(duration: 0.25)) { opened = true } }
+            // Just the header, with its sets summed up in it; tap it to open the sets (James, 17 Dec). A warm-up is
+            // one short line (James, 18 Dec).
+            Group {
+                if WorkoutEdit.isWarmUp(entry) {
+                    WarmUpLine(entry: entry, summary: Self.summary(extraSets + entry.orderedSets))
+                } else {
+                    ExerciseHeader(entry: entry, workout: workout, summary: Self.summary(extraSets + entry.orderedSets))
+                }
+            }
+            .contentShape(.rect)
+            .onTapGesture { withAnimation(.smooth(duration: 0.25)) { opened = true } }
         } else {
+            // Tapping the header again folds it (James, 18 Dec).
             ExerciseHeader(entry: entry, workout: workout)
+                .contentShape(.rect)
+                .onTapGesture { if compact { withAnimation(.smooth(duration: 0.25)) { opened = false } } }
             sets
             if compact {
                 Button("Show less", systemImage: "chevron.up") { withAnimation(.smooth(duration: 0.25)) { opened = false } }
@@ -856,11 +865,8 @@ struct ExerciseHeader: View {
                     .font(.footnote).foregroundStyle(.secondary)
             }
         }
-        // A tinted band, so each exercise stands out from the sets, above all inside a superset (James, 15 Dec).
         .padding(.vertical, 8).padding(.horizontal, 10)
-        // Grey, so it never looks like the set that's up next, which is tinted (James, 15 Dec). None in the compact
-        // view (James, 18 Dec).
-        .background(compact ? Color.clear : Color(.secondarySystemFill), in: .rect(cornerRadius: 12))
+        // No grey band any more, in either view (James, 18 Dec: the headers stand out enough).
         // Press and hold, then drag: it can go anywhere, in or out of a superset (James, 14, 15 and 17 Dec).
         .gesture(HoldAndDrag(entry: entry, whole: false, workout: workout, reorder: reorder, context: context))
         .task(id: entry.exerciseName) { last = entry.lastTime(excluding: workout) }
@@ -1464,6 +1470,23 @@ struct TimelineRows: View {
     }
 }
 
+/// A warm-up folded in the compact view: icon, name and its sets on one short line (James, 18 Dec).
+struct WarmUpLine: View {
+    let entry: WorkoutExercise
+    let summary: String
+
+    var body: some View {
+        HStack(spacing: 10) {
+            ExerciseIcon(exercise: entry.exercise, name: entry.exerciseName, box: 22)
+            Text(entry.exerciseName).font(.subheadline.weight(.semibold)).foregroundStyle(.tint).lineLimit(1)
+            Spacer(minLength: 6)
+            Text(summary).font(.caption.monospacedDigit()).foregroundStyle(.secondary).lineLimit(1)
+        }
+        .padding(.horizontal, 10)
+        .accessibilityElement(children: .combine)
+    }
+}
+
 /// One exercise's sets done in a row, in timeline order.
 private struct TimelineChunk: View {
     let chunk: TimelineRows.Chunk
@@ -1478,11 +1501,19 @@ private struct TimelineChunk: View {
         // As in the compact view, the one you're on stays open.
         let current = chunk.sets.contains { $0 === next } && !WorkoutEdit.isWarmUp(chunk.entry)
         if compact && !opened && !current {
-            header(ExerciseRows.summary(chunk.sets))
-                .contentShape(.rect)
-                .onTapGesture { withAnimation(.smooth(duration: 0.25)) { opened = true } }
+            Group {
+                if chunk.first && WorkoutEdit.isWarmUp(chunk.entry) {
+                    WarmUpLine(entry: chunk.entry, summary: ExerciseRows.summary(chunk.sets))
+                } else {
+                    header(ExerciseRows.summary(chunk.sets))
+                }
+            }
+            .contentShape(.rect)
+            .onTapGesture { withAnimation(.smooth(duration: 0.25)) { opened = true } }
         } else {
             header(nil)
+                .contentShape(.rect)
+                .onTapGesture { if compact && !current { withAnimation(.smooth(duration: 0.25)) { opened = false } } }
             ForEach(chunk.sets) { set in
                 SetRow(set: set, workout: workout, isNext: set === next, active: active, rest: rests[set.uid] ?? set.restSeconds)
                     .id(set.uid)

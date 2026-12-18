@@ -69,7 +69,7 @@ struct HomeView: View {
                 .sharedBackgroundVisibility(.hidden)
                 // The exercises and equipment, by Settings (James, 18 Dec).
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("Library", systemImage: "books.vertical") { showingLibrary = true }
+                    Button("Library", systemImage: "square.grid.2x2") { showingLibrary = true }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Settings", systemImage: "gearshape") { showingSettings = true }
