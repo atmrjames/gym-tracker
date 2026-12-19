@@ -46,6 +46,8 @@ final class CloudSync {
     private static let keyAccount = "cloud.appKey"
     private var container: ModelContainer?
     private var pending: Task<Void, Never>?
+    /// A sync was asked for while one was running.
+    @ObservationIgnored private var again = false
     private let defaults = UserDefaults.standard
     private static var folder: URL { URL.applicationSupportDirectory }
     private static var stateURL: URL { folder.appending(path: "cloud-sync.json") }
@@ -104,14 +106,23 @@ final class CloudSync {
         pending = Task {
             try? await Task.sleep(for: .seconds(seconds))
             guard !Task.isCancelled else { return }
-            await syncNow()
+            // In a task of its own: cancelling `pending` only stops the wait, never a sync under way. Applying
+            // Claude's edit to a calendar day schedules a sync, which used to cancel the one applying it before it
+            // could confirm the edit or fetch plans, over and over (James, 20 Dec: a plan not showing).
+            Task { await syncNow() }
         }
     }
 
     func syncNow() async {
-        guard let container, isSetUp, !running else { return }
+        guard let container, isSetUp else { return }
+        // Asked for during a sync: run once more after it, for what changed meanwhile.
+        guard !running else { again = true; return }
         running = true
-        defer { running = false; progress = nil }
+        again = false
+        defer {
+            running = false; progress = nil
+            if again { again = false; schedule() }
+        }
         do {
             let changed = try await pullEdits(container)
             try await uploadWorkouts(container)
