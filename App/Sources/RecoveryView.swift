@@ -230,7 +230,11 @@ struct RecoveryView: View {
                 .sensoryFeedback(.selection, trigger: selected)
                 if let m = selected.flatMap({ byMuscle[$0] }) {
                     MuscleRecoveryRow(recovery: m, detailed: true)
-                    if let history { FatigueChart(history: history) }
+                    if let history {
+                        FatigueChart(history: history)
+                        // What tired it lately, newest first: a few, then Show more (James, 19 Dec).
+                        MuscleRecentList(workouts: history.workouts).id(m.muscle)
+                    }
                     // Its exercises, most used first, each opening its page (James, 15 Dec).
                     MuscleExerciseLinks(muscle: m.muscle)
                 } else {
@@ -347,7 +351,8 @@ struct FatigueChart: View {
                     RuleMark(x: .value("Workout", w.date)).foregroundStyle(.secondary.opacity(0.25))
                     PointMark(x: .value("Workout", w.date), y: .value("Recovery", 104))
                         .symbol(.circle).symbolSize(20 + 6 * min(w.sets, 10))
-                        .foregroundStyle(ActivityStyle.gym.colour)
+                        // A ride or run in its own colour (James, 19 Dec).
+                        .foregroundStyle((w.kind.map { ActivityStyle(kind: $0, name: w.title.replacingOccurrences(of: "Indoor ", with: "")) } ?? .gym).colour)
                 }
                 ForEach(history.points, id: \.date) { p in
                     AreaMark(x: .value("Time", p.date), y: .value("Recovery", p.freshness * 100))
@@ -421,6 +426,47 @@ enum ActivityName {
         case "Football": a.kind == .football
         case "Golf": a.kind == .golf
         default: a.name.lowercased() == name.lowercased()
+        }
+    }
+}
+
+
+/// The workouts and Health activities that worked a muscle in the last four weeks, newest first: four, then the rest
+/// behind Show more.
+struct MuscleRecentList: View {
+    let workouts: [FatigueHistory.Workout]
+    @State private var showingAll = false
+
+    var body: some View {
+        let recent = workouts.sorted { $0.date > $1.date }
+        if recent.isEmpty {
+            Text("Nothing worked it in the last 4 weeks.").font(.subheadline).foregroundStyle(.secondary)
+        } else {
+            ForEach(Array(recent.prefix(showingAll ? recent.count : 4).enumerated()), id: \.offset) { _, w in
+                row(w)
+            }
+            if recent.count > 4 {
+                Button(showingAll ? "Show less" : "Show \(recent.count - 4) more") {
+                    withAnimation(.snappy) { showingAll.toggle() }
+                }
+                .font(.subheadline)
+            }
+        }
+    }
+
+    private func row(_ w: FatigueHistory.Workout) -> some View {
+        let cardio = w.kind != nil
+        let style = w.kind.map { ActivityStyle(kind: $0, name: w.title.replacingOccurrences(of: "Indoor ", with: "")) } ?? .gym
+        let detail = cardio ? Fmt.minutes((w.minutes ?? 0) * 60) : w.exercises.prefix(3).joined(separator: ", ")
+            + (w.exercises.count > 3 ? " +\(w.exercises.count - 3)" : "")
+        return HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Image(systemName: style.symbol).foregroundStyle(style.colour).frame(width: 26)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(w.title.isEmpty ? "Workout" : w.title).lineLimit(1)
+                if !detail.isEmpty { Text(detail).font(.caption).foregroundStyle(.secondary).lineLimit(2) }
+            }
+            Spacer()
+            Text(w.date.formatted(.relative(presentation: .named))).font(.caption).foregroundStyle(.secondary)
         }
     }
 }

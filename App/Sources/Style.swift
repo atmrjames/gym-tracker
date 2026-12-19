@@ -79,7 +79,7 @@ struct ActivityStyle: Hashable {
     init(activity a: Activity) {
         if a.kind == .run, a.avgHR != nil { self = DayPlan.run(avgHR: a.avgHR).style }
         // An indoor ride has the indoor bike's badge, as an indoor ride planned on Home does (James, 19 Dec).
-        else if a.indoor == true, a.name == "Cycling" { self = ActivityStyle("figure.indoor.cycle", .green, "Ride") }
+        else if a.indoor == true, a.name == "Cycling" { self = ActivityStyle("figure.indoor.cycle", .green, "Cycle") }
         else { self.init(kind: a.kind, name: a.name) }
     }
     static let walk = ActivityStyle("figure.walk", .yellow, "Walk")
@@ -87,7 +87,7 @@ struct ActivityStyle: Hashable {
     static let swim = ActivityStyle("figure.pool.swim", .blue, "Swim")
     static let football = ActivityStyle("figure.soccer", Color(red: 0.20, green: 0.62, blue: 0.36), "Football")
     static let golf = ActivityStyle("figure.golf", .mint, "Golf")
-    static let ride = ActivityStyle("figure.outdoor.cycle", .green, "Ride")
+    static let ride = ActivityStyle("figure.outdoor.cycle", .green, "Cycle")
     static let bike = ActivityStyle("figure.indoor.cycle", .green, "Bike")
     static let row = ActivityStyle("figure.rower", .cyan, "Row")
     static let elliptical = ActivityStyle("figure.elliptical", .pink, "Elliptical")
@@ -333,5 +333,45 @@ extension View {
                     .padding(3)
             }
         }
+    }
+}
+
+
+/// A summary row's icon kept level with its first line when the row runs onto more (James, 19 Dec: the
+/// Muscles and Sweatiness rows). The separator still starts at the title, as other rows' do.
+struct FirstLineIconLabelStyle: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            configuration.icon.foregroundStyle(.tint).frame(width: 28)
+            configuration.title.alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
+        }
+    }
+}
+
+/// A summary row whose value is a long list: the title, then the list under it, wrapping under the title.
+struct ListInfoRow: View {
+    let title: String, icon: String, value: String
+    var body: some View {
+        Label {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title)
+                Text(value).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+        } icon: { Image(systemName: icon) }
+        .labelStyle(FirstLineIconLabelStyle())
+    }
+}
+
+/// How sweaty it was, with its dew point and humidity on a smaller line under it.
+struct SweatinessRow: View {
+    let temperatureC: Double, humidity: Double
+    var body: some View {
+        LabeledContent {
+            VStack(alignment: .trailing, spacing: 2) {
+                Text(Comfort.short(temperatureC: temperatureC, humidity: humidity))
+                Text(Comfort.detail(temperatureC: temperatureC, humidity: humidity))
+                    .font(.footnote).multilineTextAlignment(.trailing)
+            }
+        } label: { Label("Sweatiness", systemImage: "humidity").labelStyle(FirstLineIconLabelStyle()) }
     }
 }

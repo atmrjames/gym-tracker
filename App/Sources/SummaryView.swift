@@ -81,7 +81,7 @@ struct SummarySections<Exercises: View>: View {
                         Text(WorkoutSummary.weatherText(temperatureC: t, humidity: workout.humidity, condition: workout.weatherCondition))
                     }
                 } label: { Label("Weather", systemImage: "thermometer.medium") }
-                if let h = workout.humidity { info("Sweatiness", "humidity", Comfort.short(temperatureC: t, humidity: h)) }
+                if let h = workout.humidity { SweatinessRow(temperatureC: t, humidity: h) }
             } else if let weatherProblem {
                 info("Weather", "thermometer.medium", weatherProblem).foregroundStyle(.secondary)
             }
@@ -93,9 +93,11 @@ struct SummarySections<Exercises: View>: View {
                 } label: { Label("Location", systemImage: "mappin.and.ellipse") }
             }
             if let s = summary, !s.musclesWorked.isEmpty {
-                info("Muscles", "figure.strengthtraining.traditional", s.musclesWorked.map(\.displayName).joined(separator: ", "))
+                ListInfoRow(title: "Muscles", icon: "figure.strengthtraining.traditional", value: s.musclesWorked.map(\.displayName).joined(separator: ", "))
             }
         }
+        // Every row's icon level with its first line, so the long ones (Muscles, Sweatiness) read well (James, 19 Dec).
+        .labelStyle(FirstLineIconLabelStyle())
         .task(id: workout.uid) { weatherProblem = await WorkoutWeather.fill(workout, context) }
         .task(id: workout.healthKitWorkoutID) {
             // A workout the Watch recorded reaches the iPhone's Health a little after it ends: keep looking.

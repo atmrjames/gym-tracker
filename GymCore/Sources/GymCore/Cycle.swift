@@ -24,8 +24,8 @@ public struct Activity: Hashable, Sendable, Codable {
     public var healthID: UUID? = nil
     /// Indoors (Health's indoor flag): an indoor ride, a treadmill run (James, 19 Dec).
     public var indoor: Bool? = nil
-    /// "Indoor cycling" for an indoor ride, else the name.
-    public var title: String { indoor == true && kind != .swim && kind != .gym ? "Indoor " + name.lowercased() : name }
+    /// "Indoor Cycling" for an indoor ride (James, 19 Dec), else the name.
+    public var title: String { indoor == true && kind != .swim && kind != .gym ? "Indoor " + name : name }
     public var end: Date { date.addingTimeInterval(minutes * 60) }
 
     public init(date: Date, kind: Kind, name: String, minutes: Double = 0, km: Double = 0) {

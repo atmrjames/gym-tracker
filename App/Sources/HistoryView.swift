@@ -11,7 +11,7 @@ struct HistorySections: View {
     @State private var month = HistorySections.thisMonth
     @State private var selectedDay: Date?
     @State private var recentDays = 14
-    @State private var kind: Activity.Kind?
+    @State private var kind: HistoryFilter?
     @State private var exporter = Exporter.shared
     @State private var plans = PlanStore.shared
 
@@ -31,7 +31,7 @@ struct HistorySections: View {
                 DayPlanRow(day: day)
             }
             if !futureMonth && !(selectedDay.map { $0 > Calendar.current.startOfDay(for: .now) } ?? false) {
-                WorkoutListRows(range: range, health: activity.health, kind: kind, deleting: $deleting)
+                WorkoutListRows(range: range, health: activity.health, filter: kind, deleting: $deleting)
             }
             if selectedDay == nil && showingThisMonth && !reachedStart {
                 // More loads as the end of the list comes into view (James, 12 Dec: no Show more button). The task
@@ -39,7 +39,7 @@ struct HistorySections: View {
                 // leaves few rows) it keeps going until the screen is full or history runs out.
                 HStack { Spacer(); ProgressView(); Spacer() }
                     .listRowSeparator(.hidden)
-                    .task(id: "\(recentDays)|\(kind?.rawValue ?? "")") {
+                    .task(id: "\(recentDays)|\(kind?.id ?? "")") {
                         try? await Task.sleep(for: .milliseconds(120))
                         guard !Task.isCancelled, !reachedStart else { return }
                         recentDays += kind == nil ? 14 : max(28, recentDays / 2)
@@ -57,15 +57,16 @@ struct HistorySections: View {
                 Spacer()
                 // Filter by type (James, 11 Dec).
                 Menu {
+                    // Every type done in the last 90 days, Cycling and Yoga by name (James, 19 Dec), and the one picked.
                     Picker("Type", selection: $kind) {
-                        Text("All").tag(Activity.Kind?.none)
-                        ForEach(ActivityStyle.filters, id: \.kind) { f in
-                            Label(f.label, systemImage: ActivityStyle(kind: f.kind, name: "").symbol).tag(Activity.Kind?.some(f.kind))
+                        Text("All").tag(HistoryFilter?.none)
+                        ForEach(HistoryFilter.recent(activity.all, keeping: kind)) { f in
+                            Label(f.label, systemImage: f.style.symbol).tag(HistoryFilter?.some(f))
                         }
                     }
                 } label: {
-                    let style = kind.map { ActivityStyle(kind: $0, name: "") }
-                    Label(kind.flatMap { k in ActivityStyle.filters.first { $0.kind == k }?.label } ?? "All",
+                    let style = kind?.style
+                    Label(kind?.label ?? "All",
                           systemImage: kind == nil ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill")
                         .font(.subheadline.weight(.semibold)).foregroundStyle(style?.colour ?? .accentColor)
                         .textCase(nil)
@@ -120,17 +121,17 @@ private struct WorkoutListRows: View {
     @Query private var workouts: [Workout]
     let health: [Activity]
     let range: DateInterval
-    let kind: Activity.Kind?
+    let filter: HistoryFilter?
     @Binding var deleting: Workout?
 
-    init(range: DateInterval, health: [Activity], kind: Activity.Kind?, deleting: Binding<Workout?>) {
+    init(range: DateInterval, health: [Activity], filter: HistoryFilter?, deleting: Binding<Workout?>) {
         let done = WorkoutStatus.completed.rawValue
         let start = range.start, end = range.end
         let predicate = #Predicate<Workout> { $0.statusRaw == done && $0.startedAt != nil && $0.startedAt! >= start && $0.startedAt! < end }
         _workouts = Query(FetchDescriptor(predicate: predicate, sortBy: [SortDescriptor(\Workout.startedAt, order: .reverse)]))
         self.health = health
         self.range = range
-        self.kind = kind
+        self.filter = filter
         _deleting = deleting
     }
 
@@ -153,6 +154,13 @@ private struct WorkoutListRows: View {
             switch self {
             case .workout(_, let k, _): k
             case .health(let a): a.kind
+            }
+        }
+        /// Health's type name for an "other" workout (Cycling, Yoga), which the filter lists on its own.
+        var typeName: String? {
+            switch self {
+            case .workout(_, let k, let a): k == .other ? a?.name : nil
+            case .health(let a): a.kind == .other ? a.name : nil
             }
         }
     }
@@ -200,7 +208,7 @@ private struct WorkoutListRows: View {
             list.append(.workout(w, k, extra))
         }
         list += others.map(Item.health)
-        return list.filter { kind == nil || $0.kind == kind }.sorted { $0.date > $1.date }
+        return list.filter { filter?.matches(kind: $0.kind, name: $0.typeName) ?? true }.sorted { $0.date > $1.date }
     }
 
     var body: some View {
@@ -376,7 +384,7 @@ struct HealthActivityView: View {
                 if let c = activity.calories { stat("Active calories", "flame.fill", "\(Int(c.rounded())) kcal") }
                 if let t = activity.temperatureC {
                     stat("Weather", "thermometer.medium", WorkoutSummary.weatherText(temperatureC: t, humidity: activity.humidity, condition: activity.weatherCondition))
-                    if let h = activity.humidity { stat("Sweatiness", "humidity", Comfort.short(temperatureC: t, humidity: h)) }
+                    if let h = activity.humidity { SweatinessRow(temperatureC: t, humidity: h) }
                 }
                 // Where it started, from its route (James, 16 Dec). Indoor and pool workouts have no route.
                 if let c = details?.coordinate {
@@ -387,6 +395,7 @@ struct HealthActivityView: View {
                     } label: { Label("Location", systemImage: "mappin.and.ellipse") }
                 }
             }
+            .labelStyle(FirstLineIconLabelStyle())
             Section("Heart rate") { HeartRateChart(start: activity.date, end: activity.end) }
             // The same effort row as a gym workout's, in the same place: below the heart rate (James, 16 and 18 Dec).
             if let e = activity.effort {
@@ -889,4 +898,31 @@ private struct DeleteWorkout: ViewModifier {
 @MainActor @Observable final class PendingDeletes {
     static let shared = PendingDeletes()
     var ids: Set<PersistentIdentifier> = []
+}
+
+
+/// History's type filter: a kind (Gym, Runs), or for other workouts Health's type by name (Cycling, Yoga).
+struct HistoryFilter: Hashable, Identifiable {
+    var kind: Activity.Kind
+    var name: String?
+    var id: String { kind.rawValue + "|" + (name ?? "") }
+    var label: String { name ?? ActivityStyle.filters.first { $0.kind == kind }?.label ?? kind.rawValue.capitalized }
+    var style: ActivityStyle { ActivityStyle(kind: kind, name: name ?? "") }
+
+    func matches(kind k: Activity.Kind, name n: String?) -> Bool {
+        k == kind && (name == nil || n == name)
+    }
+
+    /// The types done in the last 90 days, in the usual order, then other workouts by name; the one picked stays.
+    static func recent(_ activities: [Activity], now: Date = .now, keeping picked: HistoryFilter?) -> [HistoryFilter] {
+        let since = now.addingTimeInterval(-90 * 86400)
+        let recent = activities.filter { $0.date >= since }
+        var out: [HistoryFilter] = ActivityStyle.filters.compactMap { f in
+            f.kind != .other && recent.contains { $0.kind == f.kind } ? HistoryFilter(kind: f.kind) : nil
+        }
+        let names = Set(recent.filter { $0.kind == .other }.map(\.name)).sorted()
+        out += names.map { HistoryFilter(kind: .other, name: $0) }
+        if let picked, !out.contains(picked) { out.append(picked) }
+        return out
+    }
 }

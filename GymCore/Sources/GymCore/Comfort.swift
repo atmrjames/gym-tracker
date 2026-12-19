@@ -32,6 +32,12 @@ public enum Comfort {
         sweatiness(dewPoint: dewPoint(temperatureC: t, humidity: humidity))
     }
 
+    /// The numbers under it: "dew point 14°C · 12 g/m³" (James, 19 Dec: brought back, on its own line).
+    public static func detail(temperatureC t: Double, humidity: Double) -> String {
+        let d = dewPoint(temperatureC: t, humidity: humidity)
+        return "dew point \(Int(d.rounded()))°C · \(Int(absoluteHumidity(temperatureC: t, humidity: humidity).rounded())) g/m³"
+    }
+
     public static func text(temperatureC t: Double, humidity: Double) -> String {
         let d = dewPoint(temperatureC: t, humidity: humidity)
         return "\(sweatiness(dewPoint: d)) · dew point \(Int(d.rounded()))°C · \(Int(absoluteHumidity(temperatureC: t, humidity: humidity).rounded())) g/m³"

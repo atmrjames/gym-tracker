@@ -49,8 +49,8 @@ public enum DayPlan: String, Codable, Sendable, CaseIterable {
         case .sick: "Sick"
         case .holiday: "Holiday"
         case .busy: "Busy"
-        case .cycleIndoor: "Indoor ride"
-        case .cycleOutdoor: "Outdoor ride"
+        case .cycleIndoor: "Indoor cycle"
+        case .cycleOutdoor: "Outdoor cycle"
         }
     }
 

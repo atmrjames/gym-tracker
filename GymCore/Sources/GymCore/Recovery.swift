@@ -52,7 +52,7 @@ public enum Recovery {
     public static func capacity(_ m: Muscle) -> Double { isLarge(m) ? 10 : 8 }
 
     /// One workout's load on each muscle, with the exercises behind it.
-    struct Hit { var date: Date; var load: [Muscle: Double]; var exercises: [Muscle: [String: Double]] }
+    struct Hit { var date: Date; var load: [Muscle: Double]; var exercises: [Muscle: [String: Double]]; var title = ""; var minutes: Double? = nil; var kind: Activity.Kind? = nil }
 
     public static func compute(_ workouts: [WorkoutRecord], library: ExerciseLibrary, now: Date = .now,
                                cardio: [Activity] = []) -> [MuscleRecovery] {
@@ -99,7 +99,10 @@ public enum Recovery {
         }
         if points.last.map({ $0.date < to }) ?? true { points.append(.init(date: to, freshness: freshness(at: to))) }
         points.sort { $0.date < $1.date }
-        let marks = hits.filter { $0.date >= from && $0.date <= to }.map { FatigueHistory.Workout(date: $0.date, sets: $0.load[m]!) }
+        let marks = hits.filter { $0.date >= from && $0.date <= to }.map { h in
+            FatigueHistory.Workout(date: h.date, sets: h.load[m]!, title: h.title,
+                                   exercises: (h.exercises[m] ?? [:]).sorted { $0.value > $1.value }.map(\.key), minutes: h.minutes, kind: h.kind)
+        }
         return FatigueHistory(points: points, workouts: marks)
     }
 
@@ -108,7 +111,7 @@ public enum Recovery {
         var hits: [Hit] = []
         for w in workouts where w.status == .completed {
             guard let start = w.startedAt, start <= now, start > from else { continue }
-            var hit = Hit(date: start, load: [:], exercises: [:])
+            var hit = Hit(date: start, load: [:], exercises: [:], title: w.name)
             for e in w.blocks.flatMap(\.exercises) {
                 guard let ref = library.match(e.exercise) else { continue }
                 let cls = ExerciseClass(ref)
@@ -173,7 +176,7 @@ public enum Recovery {
         cardio.compactMap { a in
             guard a.date > from, a.date <= now, let shares = load(for: a), a.minutes >= 10 else { return nil }
             let units = a.minutes / 10 * ((a.effort ?? 5) >= 7 ? 1.33 : 1)
-            var hit = Hit(date: a.date, load: [:], exercises: [:])
+            var hit = Hit(date: a.date, load: [:], exercises: [:], title: a.title, minutes: a.minutes, kind: a.kind)
             for (m, share) in shares {
                 hit.load[m] = units * share
                 hit.exercises[m] = [a.name: units * share]
@@ -208,7 +211,16 @@ public enum Recovery {
 /// A muscle's freshness over time, and the workouts that loaded it.
 public struct FatigueHistory: Sendable, Equatable {
     public struct Point: Sendable, Equatable { public var date: Date; public var freshness: Double }
-    public struct Workout: Sendable, Equatable { public var date: Date; public var sets: Double }
+    public struct Workout: Sendable, Equatable {
+        public var date: Date; public var sets: Double
+        /// What it was, for the muscle's recent list (James, 19 Dec): the workout's name or Health's type, the
+        /// exercises that worked this muscle (most first), and a Health workout's length.
+        public var title = ""
+        public var exercises: [String] = []
+        public var minutes: Double? = nil
+        /// A Health workout's kind; nil for a gym workout.
+        public var kind: Activity.Kind? = nil
+    }
     public var points: [Point]
     public var workouts: [Workout]
 }
