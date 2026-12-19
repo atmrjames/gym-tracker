@@ -83,11 +83,8 @@ struct EquipmentListView: View {
         .navigationTitle("Equipment")
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
-                Menu {
-                    Button("Add equipment", systemImage: "plus") { if let g = gyms.first { adding = g } else { addingLoose = true } }
-                    NavigationLink { GymsView() } label: { Label("Gyms", systemImage: "building.2") }
-                } label: { Image(systemName: "ellipsis.circle") }
-                .accessibilityLabel("Equipment options")
+                // Gyms moved to their own Library tab (James, 20 Dec), so only Add is left here.
+                Button("Add equipment", systemImage: "plus") { if let g = gyms.first { adding = g } else { addingLoose = true } }
             }
         }
         .sheet(item: $adding) { gym in EquipmentEditor(item: nil, gym: gym) }

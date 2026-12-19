@@ -18,7 +18,7 @@ struct DataView: View {
     @State private var creating: ExportFile?
     @State private var showCreator = false
 
-    enum Page: String, Hashable { case exercises, equipment }
+    enum Page: String, Hashable { case exercises, equipment, gyms }
     enum Picking: Hashable { case fitbod, library, restore, export(ExportFile), contextLog }
     @State private var pendingRestore: Backup?
     /// Settings' own stack. A page is pushed only from the top: taps that queued up while the sheet was busy
@@ -116,6 +116,7 @@ struct DataView: View {
                 switch page {
                 case .exercises: LibraryView()
                 case .equipment: EquipmentListView()
+                case .gyms: GymsView()
                 }
             }
             .navigationDestination(for: GymEquipment.self) { EquipmentDetailView(item: $0) }
@@ -188,12 +189,14 @@ struct LibraryHome: View {
                 switch tab {
                 case .exercises: LibraryView()
                 case .equipment: EquipmentListView()
+                case .gyms: GymsView()  // third tab (James, 20 Dec)
                 }
             }
             .safeAreaInset(edge: .top, spacing: 0) {
                 Picker("Library", selection: $tab) {
                     Text("Exercises").tag(DataView.Page.exercises)
                     Text("Equipment").tag(DataView.Page.equipment)
+                    Text("Gyms").tag(DataView.Page.gyms)
                 }
                 .pickerStyle(.segmented)
                 .padding(.horizontal).padding(.bottom, 8)
