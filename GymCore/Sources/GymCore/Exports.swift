@@ -312,7 +312,7 @@ public enum ContextPack {
             if let s = x.setup, !s.isEmpty { out.append("  - Setup: \(s.replacingOccurrences(of: "\n", with: " "))") }
         }
 
-        let stalls = recent.compactMap { x in Stalls.check(x, sessions: performances[x.name]!.map(\.entry), equipment: input.equipment) }
+        let stalls = recent.compactMap { x in Stalls.check(x, sessions: performances[x.name]!, equipment: input.equipment, now: now) }
         if !stalls.isEmpty {
             out += ["", "## Stalled exercises", "",
                     "The same top set for 3+ sessions, or at the heaviest load the gym has for that way. Only these options exist here.", ""]

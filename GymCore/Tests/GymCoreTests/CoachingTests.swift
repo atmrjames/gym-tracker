@@ -26,15 +26,26 @@ import Foundation
     }
 
     @Test func stallsAtTheSameTopSetOrTheGymsHeaviestLoad() {
+        let now = Date(timeIntervalSince1970: 100 * 86400)
         var curl = ExerciseRef(name: "Bicep Curl", weightMode: .perSide)
         curl.equipmentOptions = [EquipmentOption(["Dumbbell pairs"], weightMode: .perSide), EquipmentOption(["Low pulley"], weightMode: .stack)]
-        let entry = { (kg: Double, reps: Int) in ExerciseEntry(exercise: "Bicep Curl", sets: [set(kg, reps), set(kg, reps - 1)]) }
-        let same = Stalls.check(curl, sessions: [entry(12, 10), entry(12, 10), entry(12, 10)])
+        let s = { (daysAgo: Double, kg: Double, reps: Int) in
+            (date: now.addingTimeInterval(-daysAgo * 86400), entry: ExerciseEntry(exercise: "Bicep Curl", sets: [set(kg, reps), set(kg, reps - 1)])) }
+        let same = Stalls.check(curl, sessions: [s(2, 12, 10), s(5, 12, 10), s(9, 12, 10)], now: now)
         #expect(same?.reason == "12 kg x 10 for 3 sessions in a row")
+        #expect(same?.suggestions.first == "the next weight up, 12.5 kg, for fewer reps")
+        #expect(same?.suggestions.contains("one arm or leg at a time") == true)
         #expect(same?.suggestions.contains { $0.hasPrefix("switch to Low pulley") } == true)
-        #expect(Stalls.check(curl, sessions: [entry(12, 11), entry(12, 10), entry(12, 10)]) == nil)
-        let top = Stalls.check(curl, sessions: [entry(15, 12)])
+        #expect(Stalls.check(curl, sessions: [s(2, 12, 11), s(5, 12, 10), s(9, 12, 10)], now: now) == nil)
+        // Long ago: not stalled, just not done lately.
+        #expect(Stalls.check(curl, sessions: [s(60, 12, 10), s(65, 12, 10), s(70, 12, 10)], now: now) == nil)
+        // At the heaviest dumbbells: only once reps stop rising, over two sessions.
+        #expect(Stalls.check(curl, sessions: [s(2, 15, 12)], now: now) == nil)
+        #expect(Stalls.check(curl, sessions: [s(2, 15, 12), s(5, 15, 10)], now: now) == nil)
+        let top = Stalls.check(curl, sessions: [s(2, 15, 10), s(5, 15, 10)], now: now)
         #expect(top?.reason.hasPrefix("at 15 kg, the heaviest Dumbbell pairs") == true)
+        var single = curl; single.name = "Single Arm Curl"
+        #expect(Stalls.check(single, sessions: [s(2, 12, 10), s(5, 12, 10), s(9, 12, 10)], now: now)?.suggestions.contains("one arm or leg at a time") == false)
     }
 
     @Test func progressionReadsAsOneLine() {

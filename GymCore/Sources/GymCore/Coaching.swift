@@ -75,26 +75,42 @@ public enum Stalls {
         return (kg, reps)
     }
 
-    /// `sessions`: the exercise's sessions, newest first.
-    public static func check(_ ref: ExerciseRef, sessions: [ExerciseEntry], equipment: [Equipment] = Equipment.gym) -> Entry? {
-        let tops = sessions.prefix(6).compactMap(top)
+    /// `sessions`: the exercise's sessions with their dates, newest first. Only exercises done in the last 6 weeks
+    /// count (RC review, 20 Dec: July's shoulder press isn't stalled, just not done).
+    public static func check(_ ref: ExerciseRef, sessions: [(date: Date, entry: ExerciseEntry)], equipment: [Equipment] = Equipment.gym,
+                             now: Date = .now) -> Entry? {
+        guard let last = sessions.first?.date, now.timeIntervalSince(last) <= 42 * 86400 else { return nil }
+        let tops = sessions.prefix(6).compactMap { top($0.entry) }
         guard let latest = tops.first, latest.kg > 0 else { return nil }
         // The way he did it last, else the default way.
-        let label = sessions.first?.equipment
+        let label = sessions.first?.entry.equipment
         let way = ref.options.first { $0.label == label } ?? ref.options.first
         let piece = way?.equipment.compactMap { Equipment.named($0, in: equipment) }.first { !$0.availableKg.isEmpty }
-        let atTop = piece.map { latest.kg >= ($0.loads.max() ?? .infinity) } ?? false
+        let loads = piece?.loads.sorted() ?? []
+        // At the top only after two sessions there with the reps no longer rising.
+        let atTop = !loads.isEmpty && latest.kg >= loads.last! && tops.count >= 2 && tops[1].kg >= loads.last! && latest.reps <= tops[1].reps
         var same = 0
         for t in tops { if t.kg == latest.kg && t.reps == latest.reps { same += 1 } else { break } }
         guard atTop || same >= 3 else { return nil }
         let kg = PlanParser.format(latest.kg)
         let reason = atTop
-            ? "at \(kg) kg, the heaviest \(piece!.name) the gym has" + (same >= 3 ? ", \(latest.reps) reps for \(same) sessions" : "")
+            ? "at \(kg) kg, the heaviest \(piece!.name) the gym has, reps not rising"
             : "\(kg) kg x \(latest.reps) for \(same) sessions in a row"
         var tips: [String] = []
-        if atTop { tips.append("more reps at \(kg) kg (toward 20) before anything else") }
-        tips += ["a slower tempo (3 s down) or a pause at the hardest point",
-                 ref.sideMode == .bilateral || ref.sideMode == nil ? "single-arm or single-leg, 1.5 reps, or a deficit" : "1.5 reps or a deficit"]
+        if let next = loads.first(where: { $0 > latest.kg }), !atTop {
+            tips.append("the next weight up, \(PlanParser.format(next)) kg, for fewer reps")
+        }
+        if atTop { tips.append("more reps at \(kg) kg (toward 20)") }
+        let name = ref.name.lowercased()
+        let loaded = [WeightMode.perSide, .stack, .total].contains(way?.weightMode ?? ref.weightMode ?? .total)
+        if loaded { tips.append("a slower tempo (3 s down) or a pause at the hardest point") }
+        if ref.measurement == .repsWeight || ref.measurement == .repsOnly { tips.append("1.5 reps") }
+        // One side at a time only where it isn't already, on dumbbells or a pulley.
+        let freeOrCable = (way?.equipment ?? []).contains { $0.lowercased().contains("dumbbell") || $0.lowercased().contains("pulley") }
+        if loaded, freeOrCable, !name.contains("single"), !name.contains("one arm"), ref.sideMode != .eachSide, ref.sideMode != .alternating {
+            tips.append("one arm or leg at a time")
+        }
+        if ["deadlift", "push-up", "push up", "calf raise", "split squat"].contains(where: name.contains) { tips.append("a deficit (more range)") }
         // Heavier elsewhere: another way he can do it whose piece goes higher.
         for o in ref.options where o != way {
             if let p = o.equipment.compactMap({ Equipment.named($0, in: equipment) }).first(where: { !$0.availableKg.isEmpty }),

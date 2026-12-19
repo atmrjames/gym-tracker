@@ -700,7 +700,7 @@ public struct GymStore {
 
     /// An exercise's completed sessions, newest first, one entry per workout (a ramp block and its working sets
     /// together), for stall checks (Claude, 20 Dec).
-    public static func sessions(of x: Exercise) -> [ExerciseEntry] {
+    public static func sessions(of x: Exercise) -> [(date: Date, entry: ExerciseEntry)] {
         var byWorkout: [UUID: (date: Date, entry: ExerciseEntry)] = [:]
         for u in x.uses ?? [] {
             guard let w = u.block?.workout, w.statusRaw == WorkoutStatus.completed.rawValue, let d = w.startedAt else { continue }
@@ -711,7 +711,7 @@ public struct GymStore {
             e.equipment = u.equipment
             byWorkout[w.uid] = (d, e)
         }
-        return byWorkout.values.sorted { $0.date > $1.date }.map(\.entry)
+        return byWorkout.values.sorted { $0.date > $1.date }
     }
 
     public static func record(_ w: Workout) -> WorkoutRecord {

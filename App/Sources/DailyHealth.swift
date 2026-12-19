@@ -44,12 +44,22 @@ import GymCore
                                                         sortDescriptors: [SortDescriptor(\.startDate)]).result(for: store)) ?? []
         let asleep: Set<Int> = [HKCategoryValueSleepAnalysis.asleepCore.rawValue, HKCategoryValueSleepAnalysis.asleepDeep.rawValue,
                                 HKCategoryValueSleepAnalysis.asleepREM.rawValue, HKCategoryValueSleepAnalysis.asleepUnspecified.rawValue]
-        var slept: [String: Double] = [:], deep: [String: Double] = [:]
-        for s in sleep where asleep.contains(s.value) {
-            let h = s.endDate.timeIntervalSince(s.startDate) / 3600
-            slept[key(s.endDate), default: 0] += h
-            if s.value == HKCategoryValueSleepAnalysis.asleepDeep.rawValue { deep[key(s.endDate), default: 0] += h }
+        // The Watch and another sleep app can both record a night: overlapping time counts once.
+        func hours(_ samples: [HKCategorySample]) -> [String: Double] {
+            var byDay: [String: [(Date, Date)]] = [:]
+            for s in samples { byDay[key(s.endDate), default: []].append((s.startDate, s.endDate)) }
+            return byDay.mapValues { spans in
+                var total = 0.0, end = Date.distantPast
+                for (a, b) in spans.sorted(by: { $0.0 < $1.0 }) {
+                    let from = max(a, end)
+                    if b > from { total += b.timeIntervalSince(from) }
+                    end = max(end, b)
+                }
+                return total / 3600
+            }
         }
+        let asleepSamples = sleep.filter { asleep.contains($0.value) }
+        let slept = hours(asleepSamples), deep = hours(asleepSamples.filter { $0.value == HKCategoryValueSleepAnalysis.asleepDeep.rawValue })
         for (day, h) in slept {
             days[day, default: [:]]["sleepH"] = .number((h * 10).rounded() / 10)
             if let d = deep[day] { days[day]!["deepSleepH"] = .number((d * 10).rounded() / 10) }
