@@ -373,15 +373,15 @@ struct InfoRow: View {
     var detail: String? = nil
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 12) {
-            Label(title, systemImage: icon).fixedSize()
-            Spacer(minLength: 8)
+        // The list's own row (as before), with only the value allowed to wrap: a custom HStack with fixedSize lost
+        // the titles and stretched every row (James, 19 Dec 23:19).
+        LabeledContent {
             VStack(alignment: .trailing, spacing: 2) {
                 Text(value).multilineTextAlignment(.trailing)
                 if let detail { Text(detail).font(.caption).multilineTextAlignment(.trailing) }
             }
-            .foregroundStyle(.secondary)
+        } label: {
+            Label(title, systemImage: icon).lineLimit(1).layoutPriority(1)
         }
-        .accessibilityElement(children: .combine)
     }
 }
