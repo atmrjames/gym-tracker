@@ -100,6 +100,8 @@ import GymCore
     public var preferenceRaw: String?
     /// When a temporary preference is due for review, as "2026-12-23" (Claude, 19 Dec: Avoid until the physio).
     public var reviewOn: String?
+    /// strength, mobility or cardio when set by hand or by Claude; nil: worked out from muscles and name.
+    public var categoryRaw: String?
     public var defaultRestS: Int?
     public var precautions: String?
     public var notes: String?

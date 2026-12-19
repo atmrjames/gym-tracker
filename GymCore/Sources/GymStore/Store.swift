@@ -229,6 +229,7 @@ public struct GymStore {
         model.tertiaryMuscles = ref.tertiaryMuscles.map(\.rawValue)
         model.preferenceRaw = ref.preference?.rawValue
         model.reviewOn = ref.reviewOn
+        model.categoryRaw = ref.category?.rawValue
         model.defaultRestS = ref.defaultRestS
         model.precautions = ref.precautions
         model.notes = ref.notes
@@ -252,6 +253,7 @@ public struct GymStore {
         r.tertiaryMuscles = m.tertiaryMuscles.compactMap(Muscle.init(rawValue:))
         r.preference = m.preferenceRaw.flatMap(ExercisePreference.init)
         r.reviewOn = m.reviewOn
+        r.category = m.categoryRaw.flatMap(ExerciseCategory.init)
         r.defaultRestS = m.defaultRestS
         r.precautions = m.precautions
         r.notes = m.notes
@@ -281,6 +283,7 @@ public struct GymStore {
         }
         try tidyMerged()
         try stretchSides()
+        try categorise()
         try context.save()
         try relinkEquipment()
         try context.save()
@@ -319,6 +322,30 @@ public struct GymStore {
             var nv = v
             nv.options = options
             x.variantsJSON = nv.json()
+        }
+    }
+
+    /// Any completed set with a weight on it.
+    static func loaded(_ x: Exercise) -> Bool {
+        (x.uses ?? []).contains { u in u.orderedSets.contains { $0.statusRaw == SetStatus.completed.rawValue && ($0.weightKg ?? 0) > 0 } }
+    }
+
+    /// "Mobility" as equipment becomes the mobility category (Claude, 20 Dec): a strength exercise when it has
+    /// weights in its history or is the physio's wall sit, a stretch otherwise. Its options lose "Mobility" too.
+    func categorise() throws {
+        for x in try context.fetch(FetchDescriptor<Exercise>()) {
+            let ref = Self.ref(x)
+            let hadMobility = ref.equipmentNames.contains("Mobility") || ref.options.contains { $0.equipment.contains("Mobility") }
+            guard hadMobility else { continue }
+            var r = LibraryRework.withoutMobility(ref)
+            if r.category == nil {
+                let strength = Self.loaded(x) || (Stretches.named(x.name)?.strength ?? false)
+                r.category = strength ? .strength : .mobility
+            }
+            Self.assign(r, to: x)
+            var v = LibraryRework.Variants.read(x.variantsJSON)
+            v.options = r.equipmentOptions
+            x.variantsJSON = v.json()
         }
     }
 
@@ -362,6 +389,8 @@ public struct GymStore {
                 if x !== target { use.exercise = target }
             }
         }
+        // Weights in its history make it a strength exercise, whatever a stretch merged into it said (Claude, 20 Dec).
+        if models.contains(where: Self.loaded) { merged.category = .strength }
         Self.assign(merged, to: target)
         var v = LibraryRework.Variants.read(target.variantsJSON)
         v.mergedFrom = parts

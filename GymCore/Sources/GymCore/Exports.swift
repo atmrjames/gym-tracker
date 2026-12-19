@@ -327,10 +327,15 @@ public enum ContextPack {
             let gone = Set(x.options.flatMap(\.equipment).filter { !have.contains(ExerciseLibrary.clashKey($0)) && !notGear.contains(ExerciseLibrary.clashKey($0)) })
             return gone.isEmpty || have.isEmpty ? nil : "- \(x.name): no gym has \(gone.sorted().joined(separator: ", "))"
         }
-        if !clashes.isEmpty || !missing.isEmpty {
+        // Review dates that have come (Claude, 20 Dec): ask him, then clear or move the date.
+        let dueOn = DayPlan.key(now, calendar: c)
+        let due = input.library.exercises.filter { ($0.reviewOn ?? "9999") <= dueOn }.sorted { $0.name < $1.name }
+            .map { "- \($0.name): review was due \($0.reviewOn!)\($0.preference.map { " (\($0.rawValue))" } ?? ""): ask him whether it still applies, then set reviewOn to null or a new date." }
+        if !clashes.isEmpty || !missing.isEmpty || !due.isEmpty {
             out += ["", "## Library checks", ""]
             out += clashes.map { "- \($0.0) and \($0.1) share the name \"\($0.2)\": set preferences on both, or rename one." }
             out += missing
+            out += due
         }
 
         let others = input.library.exercises.filter { x in !recent.contains { $0.name == x.name } }.sorted { $0.name < $1.name }

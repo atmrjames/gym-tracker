@@ -106,4 +106,32 @@ struct LibraryReworkTests {
         let ride = Activity(date: .now, kind: .other, name: "Cycling", minutes: 30, km: 10)
         #expect(Recovery.load(for: ride)?[.quads] != nil)
     }
+
+    // Claude, 20 Dec: "Mobility" isn't equipment; the category says what kind of exercise it is.
+    @Test func mobilityLeavesEquipmentAndCategoryDecides() {
+        var bridge = ref("Glute Bridge", ["Mobility", "Barbell"], .total, [.glutes])
+        bridge.equipmentOptions = [EquipmentOption(["Mobility"], weightMode: .bodyweight, precautions: "Slow."),
+                                   EquipmentOption(["Barbell"], weightMode: .total)]
+        let r = LibraryRework.withoutMobility(bridge)
+        #expect(r.equipmentNames == ["Barbell"])
+        #expect(r.equipmentOptions?.map(\.equipment) == [[], ["Barbell"]])
+        var mob = ref("Cat Cow", ["Mobility"], .bodyweight, [.lowerBack])
+        mob.equipmentOptions = [EquipmentOption(["Mobility"], weightMode: .bodyweight, precautions: "Gentle."),
+                                EquipmentOption([], weightMode: .bodyweight)]
+        let m = LibraryRework.withoutMobility(mob)
+        #expect(m.equipmentNames.isEmpty && m.equipmentOptions == nil && m.precautions == "Gentle.")
+        var x = r; x.category = .strength
+        #expect(ExerciseClass(x).region != .mobility)
+        x.category = .mobility
+        #expect(ExerciseClass(x).region == .mobility)
+        #expect(Stretches.named("Single Leg Wall Sit")?.strength == true)
+        #expect(Stretches.named("Bodyweight squats")?.name == "Warm-up Squat")
+    }
+
+    @Test func mergedNotesSkipLinesAlreadyThere() {
+        var a = ref("Squat", ["Barbell"], .total, [.quads]); a.notes = "Slow and deep."
+        var b = ref("Squats", [], .bodyweight, [.quads]); b.notes = "Slow and deep."
+        let r = LibraryRework.merged(.init(name: "Squat", from: ["Squat", "Squats"], aliases: [], extra: []), parts: [a, b])
+        #expect(r.notes?.components(separatedBy: "Slow and deep").count == 2)
+    }
 }

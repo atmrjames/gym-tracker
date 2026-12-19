@@ -206,7 +206,8 @@ enum WorkoutEdit {
             e.measurementRaw = GymCore.Measurement.duration.rawValue
             e.weightModeRaw = WeightMode.bodyweight.rawValue
             e.primaryMuscles = s.muscles.map(\.rawValue)
-            e.equipmentNames = ["Mobility"]
+            // No equipment: the category says what it is (Claude, 20 Dec: "Mobility" isn't gear).
+            e.categoryRaw = (s.strength ? ExerciseCategory.strength : .mobility).rawValue
             e.notes = s.cue + (s.eachSide ? " Each side." : "")
             if s.eachSide { e.sideModeRaw = SideMode.eachSide.rawValue }
             e.defaultRestS = 0

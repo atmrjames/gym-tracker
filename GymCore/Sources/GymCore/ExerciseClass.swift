@@ -90,10 +90,15 @@ public struct ExerciseClass: Equatable, Sendable {
         func has(_ list: [String]) -> Bool {
             list.contains { w in w.contains(" ") || w.contains("/") || w.contains("-") ? name.contains(w) : words.contains(w) }
         }
-        // The app's warm-up stretches carry "Mobility" as their equipment.
-        if has(Self.mobilityWords) || ref.equipmentNames.contains("Mobility") { self.init(region: .mobility); return }
+        // A category set on it decides; else the name, and "Mobility" as equipment from before categories.
+        switch ref.category {
+        case .mobility?: self.init(region: .mobility); return
+        case .cardio?: self.init(region: .cardio); return
+        case .strength?: break
+        case nil: if has(Self.mobilityWords) || ref.equipmentNames.contains("Mobility") { self.init(region: .mobility); return }
+        }
         let muscles = ref.primaryMuscles.isEmpty ? ref.secondaryMuscles : ref.primaryMuscles
-        if ref.measurement == .durationDistance || (muscles.isEmpty && has(Self.cardioWords)) {
+        if ref.category == nil, ref.measurement == .durationDistance || (muscles.isEmpty && has(Self.cardioWords)) {
             self.init(region: .cardio); return
         }
         let up = muscles.filter(Self.upper.contains).count

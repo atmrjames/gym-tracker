@@ -222,6 +222,7 @@ public struct ExerciseRef: Equatable, Codable, Sendable {
     public var preference: ExercisePreference?
     /// When a temporary preference (an Avoid until the physio says otherwise) is due for a look: "2026-12-23".
     public var reviewOn: String? = nil
+    public var category: ExerciseCategory? = nil
     public var defaultRestS: Int?
     public var precautions: String?
     public var notes: String?
@@ -263,6 +264,10 @@ public struct ExerciseRef: Equatable, Codable, Sendable {
 /// preferred: plan regularly; occasional: for variety; low: only with a reason (e.g. while an injury settles);
 /// avoid: never plan.
 public enum ExercisePreference: String, Codable, Sendable, CaseIterable { case preferred, occasional, low, avoid }
+
+/// What kind of exercise it is, set where the muscles and name would mislead (Claude, 20 Dec: Dead Bug, loaded,
+/// read as a stretch after merging with one). Replaces "Mobility" as a piece of equipment.
+public enum ExerciseCategory: String, Codable, Sendable, CaseIterable { case strength, mobility, cardio }
 
 /// Fixed muscle vocabulary, so filters and the recovery map later don't depend on free text.
 public enum Muscle: String, Codable, Sendable, CaseIterable {

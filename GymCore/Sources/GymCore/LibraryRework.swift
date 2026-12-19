@@ -30,7 +30,7 @@ public enum LibraryRework {
     }
 
     /// Bump when the list below changes, so the store runs it again (it's safe to run twice).
-    public static let version = 2   // 2: the duplicates Claude found, per-option preferences, tidier precautions
+    public static let version = 3   // 2: the duplicates Claude found, per-option preferences, tidier precautions; 3: categories, no "Mobility" equipment
 
     public struct Group: Sendable {
         public var name: String
@@ -219,6 +219,32 @@ public enum LibraryRework {
         return t.filter { $0.isLetter || $0.isNumber || $0 == " " }.split(separator: " ").joined(separator: " ")
     }
 
+    /// A note line without its "Name: " prefix from a merge.
+    static func noteText(_ line: String) -> String {
+        guard let i = line.range(of: ": ") else { return line }
+        return String(line[i.upperBound...])
+    }
+
+    /// Takes "Mobility" off as equipment (it's a category now, Claude 20 Dec): from the names and every option,
+    /// options that become the same folded into one.
+    public static func withoutMobility(_ ref: ExerciseRef) -> ExerciseRef {
+        var r = ref
+        r.equipmentNames.removeAll { $0 == "Mobility" }
+        if let o = r.equipmentOptions {
+            var out: [EquipmentOption] = []
+            for var x in o {
+                x.equipment.removeAll { $0 == "Mobility" }
+                if let i = out.firstIndex(where: { $0.sameWay(x) }) {
+                    out[i].preference = out[i].preference ?? x.preference
+                    out[i].precautions = out[i].precautions ?? x.precautions
+                } else { out.append(x) }
+            }
+            r.equipmentOptions = out.count > 1 ? out : nil
+            if out.count == 1, let only = out.first, r.precautions == nil { r.precautions = only.precautions }
+        }
+        return r
+    }
+
     /// Precaution lines with near-copies taken out, the shortest wording of each kept, in first-seen order.
     public static func dedupe(_ lines: [String]) -> [String] {
         var out: [String] = []
@@ -275,8 +301,17 @@ public enum LibraryRework {
             }
             r.equipmentOptions = options
         }
-        let notes = parts.compactMap { p in p.notes.map { parts.count > 1 && p.name != m.name ? "\(p.name): \($0)" : $0 } }
+        // Note lines already there aren't added again (Claude, 20 Dec: Squats had one line twice).
+        var notes: [String] = []
+        for p in parts {
+            for line in (p.notes ?? "").split(separator: "\n").map(String.init) where !line.trimmingCharacters(in: .whitespaces).isEmpty {
+                guard !notes.contains(where: { gist(noteText($0)) == gist(line) }) else { continue }
+                notes.append(parts.count > 1 && p.name != m.name ? "\(p.name): \(line)" : line)
+            }
+        }
         r.notes = notes.isEmpty ? nil : notes.joined(separator: "\n")
+        // The kept entry's category, unless a part is something else and the kept one has none.
+        r.category = r.category ?? parts.compactMap(\.category).first
         r.link = parts.compactMap(\.link).first
         r.defaultRestS = parts.compactMap(\.defaultRestS).first
         return r

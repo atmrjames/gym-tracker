@@ -289,6 +289,7 @@ public extension GymStore {
                 case "defaultRestS": x.defaultRestS = v.int
                 case "precautions": x.precautions = v.string
                 case "reviewOn": x.reviewOn = v.string
+                case "category": x.categoryRaw = v.string.flatMap { ExerciseCategory(rawValue: $0)?.rawValue }
                 case "notes": x.notes = v.string
                 case "link": x.link = v.string
                 case "symbol": x.symbol = v.string

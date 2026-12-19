@@ -123,22 +123,27 @@ final class CloudSync {
             running = false; progress = nil
             if again { again = false; schedule() }
         }
-        do {
-            let changed = try await pullEdits(container)
-            try await uploadWorkouts(container)
-            try await uploadActivities()
-            try await uploadLibrary(container)
-            try await uploadContext(container)
-            try await fetchPlans()
+        // Each step on its own, so one failing step can't stop the others (defence in depth after a
+        // plan went missing on 20 Dec). Plans come first: they're what James is waiting for.
+        var problems: [String] = []
+        func step(_ name: String, _ work: () async throws -> Void) async {
+            do { try await work() } catch { problems.append("\(name): \(error.localizedDescription)") }
+        }
+        var changed = false
+        await step("Plans") { try await fetchPlans() }
+        await step("Claude's edits") { changed = try await pullEdits(container) }
+        await step("Workouts") { try await uploadWorkouts(container) }
+        await step("Health activities") { try await uploadActivities() }
+        await step("Library") { try await uploadLibrary(container) }
+        await step("Context") { try await uploadContext(container) }
+        if problems.isEmpty {
             lastSync = .now
             defaults.set(lastSync, forKey: "cloud.last")
-            problem = nil
-            if changed {
-                Exporter.shared.schedule()
-                await ActivityLog.shared.refresh(container, force: true)
-            }
-        } catch {
-            problem = error.localizedDescription
+        }
+        problem = problems.isEmpty ? nil : problems.joined(separator: "\n")
+        if changed {
+            Exporter.shared.schedule()
+            await ActivityLog.shared.refresh(container, force: true)
         }
     }
 
@@ -149,12 +154,15 @@ final class CloudSync {
         guard !page.changes.isEmpty else { return false }
         progress = "Applying \(page.changes.count) edit\(page.changes.count == 1 ? "" : "s") from Claude"
         var applied: [AppliedEdit] = []
+        var failure: Error?, upTo: Int?
         for change in page.changes {
+          do {
             // Days on the calendar and settings live outside the store.
             if change.isLibrary, change.target == .day || change.target == .setting {
                 if applyOutsideStore(change) {
                     applied.append(AppliedEdit(change: change, workoutName: change.target == .day ? "Calendar" : "Settings", appliedAt: .now))
                 }
+                upTo = change.seq
                 continue
             }
             let (result, name, copy) = try await Background.write(container) { context in
@@ -171,12 +179,18 @@ final class CloudSync {
             if result != .skipped {
                 applied.append(AppliedEdit(change: change, workoutName: name.isEmpty ? (copy?.name ?? "") : name, appliedAt: .now, deletedCopy: copy))
             }
+            upTo = change.seq
+          } catch {
+            // Keep what applied; the failing edit and those after it are tried again next sync.
+            failure = error
+            break
+          }
         }
         for edit in applied where !edit.change.isLibrary { noteUpdate(edit.change.workoutUid) }
-        let upTo = page.changes.map(\.seq).max()!
-        _ = try await request("POST", "/api/changes/ack", body: ["upTo": upTo])
+        if let upTo { _ = try await request("POST", "/api/changes/ack", body: ["upTo": upTo]) }
         edits = Array((applied.reversed() + edits).prefix(100))
         saveEdits()
+        if let failure { throw failure }
         return !applied.isEmpty
     }
 

@@ -74,7 +74,7 @@ struct ExerciseInfoSheet: View {
                 }
                 if part == .all || part == .equipment {
                     Section("Equipment") {
-                        if e?.equipmentNames == ["Mobility"] {
+                        if let e, e.equipmentNames.isEmpty || e.equipmentNames == ["Mobility"], e.categoryRaw == ExerciseCategory.mobility.rawValue || e.weightModeRaw == WeightMode.bodyweight.rawValue {
                             Text("None needed.").foregroundStyle(.secondary)
                         } else if let e, !e.equipmentNames.isEmpty {
                             EquipmentPhotos(exercise: e)

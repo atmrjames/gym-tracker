@@ -45,6 +45,7 @@ export const FIELDS: Record<LibraryKind, Record<string, Spec>> = {
     tertiaryMuscles: { kind: "muscles" },
     preference: { kind: "enum", values: PREFERENCES, nullable: true },
     reviewOn: { kind: "date", nullable: true },
+    category: { kind: "enum", values: ["strength", "mobility", "cardio"], nullable: true },
     defaultRestS: { kind: "int", nullable: true },
     precautions: { kind: "text", nullable: true },
     notes: { kind: "text", nullable: true },
