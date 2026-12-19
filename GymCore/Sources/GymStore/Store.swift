@@ -272,21 +272,25 @@ public struct GymStore {
     /// Runs LibraryRework: equipment names brought up to date, then every merge and rename it plans, then the
     /// exercises from the machine charts. Returns the merges done. Safe to run again: a second run finds nothing.
     @discardableResult
-    public func reworkLibrary() throws -> [LibraryRework.Merge] {
+    /// `from`: the rework version this phone last ran (0: never). Each step runs only on the upgrade that brought
+    /// it, so a later version never resets names, ways or details edited since (James, 20 Dec).
+    public func reworkLibrary(from previous: Int = 0) throws -> [LibraryRework.Merge] {
         for m in try context.fetch(FetchDescriptor<Exercise>()) {
             let before = Self.ref(m), after = LibraryRework.fixEquipment(before)
             if after != before { Self.assign(after, to: m) }
         }
-        let merges = LibraryRework.plan(try library())
+        let merges = LibraryRework.plan(try library(), firstRun: previous == 0)
         for m in merges { try merge(m) }
-        let lib = try library()
-        for var add in LibraryRework.additions where lib.match(add.name) == nil {
-            add.aliases.removeAll { lib.match($0) != nil }
-            let n = Exercise(name: add.name); context.insert(n); Self.assign(add, to: n)
+        if previous == 0 {
+            let lib = try library()
+            for var add in LibraryRework.additions where lib.match(add.name) == nil {
+                add.aliases.removeAll { lib.match($0) != nil }
+                let n = Exercise(name: add.name); context.insert(n); Self.assign(add, to: n)
+            }
         }
-        try tidyMerged()
+        if previous < 2 { try tidyMerged() }
         try stretchSides()
-        try categorise()
+        if previous < 3 { try categorise() }
         try context.save()
         try relinkEquipment()
         try context.save()
@@ -396,7 +400,8 @@ public struct GymStore {
         if models.contains(where: Self.loaded) { merged.category = .strength }
         Self.assign(merged, to: target)
         var v = LibraryRework.Variants.read(target.variantsJSON)
-        v.mergedFrom = parts
+        // Added to what it was merged from before, never replacing it (Squat's record was lost on 20 Dec).
+        v.mergedFrom = v.mergedFrom.map { $0 + parts.dropFirst() } ?? parts
         target.variantsJSON = v.json()
         if target.symbol == nil { target.symbol = models.compactMap(\.symbol).first }
         for x in models where x !== target { context.delete(x) }

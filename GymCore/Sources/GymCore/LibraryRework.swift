@@ -154,7 +154,9 @@ public enum LibraryRework {
 
     /// The merges this library needs: the list's groups that have something to do, then plain-name renames for the
     /// rest. Names are matched by name or other name; a target that already exists is kept and merged into.
-    public static func plan(_ library: ExerciseLibrary) -> [Merge] {
+    /// `firstRun` false (a later version on a phone already reworked): only true duplicates are merged, with no
+    /// names or ways added back and no renames, so his and Claude's edits since stay (James, 20 Dec: "never reset").
+    public static func plan(_ library: ExerciseLibrary, firstRun: Bool = true) -> [Merge] {
         var out: [Merge] = []
         var taken = Set<String>()
         for g in groups {
@@ -169,9 +171,16 @@ public enum LibraryRework {
             let keys = Set(g.from.map(ExerciseLibrary.key) + [ExerciseLibrary.key(g.name)])
             let spelt = library.exercises.filter { keys.contains(ExerciseLibrary.key($0.name)) }.count
             if names == [target], ref?.name == g.name, !needsAliases, !needsExtra, spelt < 2 { continue }
+            if !firstRun {
+                guard names.count > 1 || spelt > 1 else { continue }
+                out.append(Merge(name: target, from: names, aliases: [], extra: []))
+                names.forEach { taken.insert(ExerciseLibrary.key($0)) }
+                continue
+            }
             out.append(Merge(name: g.name, from: names, aliases: g.aliases, extra: g.extra))
             names.forEach { taken.insert(ExerciseLibrary.key($0)) }
         }
+        guard firstRun else { return out }
         // The additions are named as chosen ("Cable Crossover" is only ever a cable exercise): not renamed.
         let added = Set(additions.map { ExerciseLibrary.key($0.name) })
         for e in library.exercises where !taken.contains(ExerciseLibrary.key(e.name)) && !added.contains(ExerciseLibrary.key(e.name)) {

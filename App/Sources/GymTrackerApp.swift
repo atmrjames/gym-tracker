@@ -124,11 +124,12 @@ enum Rework {
     static let key = "rework.version"
 
     @MainActor static func runOnce(_ context: ModelContext) {
-        guard UserDefaults.standard.integer(forKey: key) < LibraryRework.version else { return }
+        let previous = UserDefaults.standard.integer(forKey: key)
+        guard previous < LibraryRework.version else { return }
         do {
             let store = GymStore(context)
             try store.reworkEquipment()
-            let merges = try store.reworkLibrary()
+            let merges = try store.reworkLibrary(from: previous)
             UserDefaults.standard.set(LibraryRework.version, forKey: key)
             UserDefaults.standard.set(merges.count, forKey: "rework.merges")
             Exporter.shared.schedule()

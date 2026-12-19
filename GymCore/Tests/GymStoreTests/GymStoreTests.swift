@@ -198,6 +198,39 @@ func legacyRows(_ store: GymStore, sessionOrder: [String]) throws -> [FitBodRow]
         #expect(names.isSuperset(of: ["Machine Bench Press", "Dumbbell Bench Press"]) && !names.contains("Bench Press"))
     }
 
+    /// James, 20 Dec: a later rework must never reset what he or Claude edited since the first.
+    @Test func laterReworkKeepsEdits() throws {
+        let (_, store) = try makeStore()
+        try store.seedGym()
+        try store.upsert(library: LibraryCSV.parse("""
+        FormatVersion,Exercise,Equipment,WeightMode,PrimaryMuscles
+        1,Machine Bench Press,Press station,stack,Chest
+        1,Dumbbell Bench Press,Dumbbells; Adjustable bench,perSide,Chest
+        1,Dumbbell Squat,Dumbbells,perSide,Quads
+        1,Air Squats,,bodyweight,Quads
+        """, into: ExerciseLibrary()).library)
+        try store.reworkLibrary()
+        var all = try store.context.fetch(FetchDescriptor<Exercise>())
+        let bench = try #require(all.first { $0.name == "Bench Press" })
+        bench.aliases = ["Chest Press"]
+        var v = LibraryRework.Variants.read(bench.variantsJSON)
+        var o = try #require(v.options)
+        o[0].preference = .preferred; o[0].precautions = "Warm up."
+        o[1].preference = .low; o[1].precautions = "Thumbs."
+        v.options = o; bench.variantsJSON = v.json()
+        let squat = try #require(all.first { $0.name == "Squat" })
+        squat.aliases.removeAll { $0 == "Bodyweight Squat" }
+        let squatFrom = LibraryRework.Variants.read(squat.variantsJSON).mergedFrom?.count
+        try store.context.save()
+        let before = all.map { GymStore.ref($0) }
+        #expect(try store.reworkLibrary(from: LibraryRework.version - 1).isEmpty)
+        all = try store.context.fetch(FetchDescriptor<Exercise>())
+        let after = all.map { GymStore.ref($0) }
+        #expect(Set(before.map(\.name)) == Set(after.map(\.name)))
+        for b in before { #expect(after.first { $0.name == b.name } == b) }
+        #expect(LibraryRework.Variants.read(squat.variantsJSON).mergedFrom?.count == squatFrom)
+    }
+
     @Test func secondReworkMergesSpellingsAndSidesStretches() throws {
         let (_, store) = try makeStore()
         for n in ["Cat Cow", "Cat-cow", "Dead bugs", "Single Leg Wall Sit"] {
