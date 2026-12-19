@@ -1766,7 +1766,10 @@ struct PainScale: View {
                         Exporter.shared.schedule()
                     } label: {
                         Text("\(n)").font(.caption.monospacedDigit().weight(.semibold)).frame(maxWidth: .infinity, minHeight: 28)
-                            .foregroundStyle(on ? (onPanel ? Color.green : .white) : (n > PainLog.limit ? Color.orange : (onPanel ? .white : .primary)))
+                            // On the green panel every digit is white (orange was hard to read there, 20 Dec); the warning below says
+                            // when a score is over the limit.
+                            .foregroundStyle(on ? (onPanel ? (n > PainLog.limit ? Color.orange : Color.green) : .white)
+                                             : (onPanel ? .white : (n > PainLog.limit ? Color.orange : .primary)))
                             .background(on ? (onPanel ? Color.white : (n > PainLog.limit ? Color.orange : Color.accentColor))
                                         : (onPanel ? Color.white.opacity(0.2) : Color.secondary.opacity(0.12)), in: .rect(cornerRadius: 6))
                     }

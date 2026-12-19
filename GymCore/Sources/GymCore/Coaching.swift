@@ -65,6 +65,8 @@ public enum Stalls {
         public var exercise: String
         public var reason: String
         public var suggestions: [String]
+        /// For ranking: sessions stuck (at the gym's heaviest counts as more).
+        public var weight: Int = 0
     }
 
     /// The top working set of a session: heaviest weight, most reps at it.
@@ -111,12 +113,19 @@ public enum Stalls {
             tips.append("one arm or leg at a time")
         }
         if ["deadlift", "push-up", "push up", "calf raise", "split squat"].contains(where: name.contains) { tips.append("a deficit (more range)") }
-        // Heavier elsewhere: another way he can do it whose piece goes higher.
-        for o in ref.options where o != way {
+        // Heavier elsewhere, only once this way has run out of weight (RC review, 20 Dec: a 200 kg stack is no
+        // help to a 12 kg lateral raise).
+        for o in ref.options where atTop && o != way {
             if let p = o.equipment.compactMap({ Equipment.named($0, in: equipment) }).first(where: { !$0.availableKg.isEmpty }),
                (p.loads.max() ?? 0) > latest.kg { tips.append("switch to \(o.label) (up to \(PlanParser.format(p.loads.max()!)) kg)"); break }
         }
-        return Entry(exercise: ref.name, reason: reason, suggestions: tips)
+        return Entry(exercise: ref.name, reason: reason, suggestions: tips, weight: atTop ? 100 : same)
+    }
+
+    /// Longest stuck first, at most `limit` (RC review, 20 Dec: 12 at once is too many to act on).
+    public static func ranked(_ entries: [Entry], limit: Int = 6) -> (shown: [Entry], more: Int) {
+        let sorted = entries.enumerated().sorted { ($0.element.weight, -$0.offset) > ($1.element.weight, -$1.offset) }.map(\.element)
+        return (Array(sorted.prefix(limit)), max(0, sorted.count - limit))
     }
 
     public static func lines(_ entries: [Entry]) -> [String] {

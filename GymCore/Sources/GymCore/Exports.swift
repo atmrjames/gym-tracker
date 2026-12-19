@@ -316,7 +316,9 @@ public enum ContextPack {
         if !stalls.isEmpty {
             out += ["", "## Stalled exercises", "",
                     "The same top set for 3+ sessions, or at the heaviest load the gym has for that way. Only these options exist here.", ""]
-            out += Stalls.lines(stalls)
+            let (shown, more) = Stalls.ranked(stalls)
+            out += Stalls.lines(shown)
+            if more > 0 { out.append("- And \(more) more holding steady; deal with these first.") }
         }
         // How long things take him (Claude, 20 Dec: estimates from his real time per set and changeover).
         let pace = DurationModel.learn(input.workouts.filter { ($0.startedAt ?? .distantPast) >= now.addingTimeInterval(-183 * 86400) })

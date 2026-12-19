@@ -11,14 +11,26 @@ import GymCore
     ]
     private static var asked = false
 
+    /// Shows the Health prompt once, off the sync, then syncs again so the days go to Claude.
+    static func askIfNeeded() {
+        guard !asked, HKHealthStore.isHealthDataAvailable() else { return }
+        asked = true
+        Task { @MainActor in
+            try? await HealthWorkout.store.requestAuthorization(toShare: Set<HKSampleType>(), read: types)
+            CloudSync.shared.schedule(after: 1)
+        }
+    }
+
     /// The last `days` days, oldest first, as library items keyed by day ("2026-12-20").
     static func items(days: Int = 30) async -> [SyncLibraryItem] {
         guard HKHealthStore.isHealthDataAvailable() else { return [] }
         let store = HealthWorkout.store
-        if !asked {
-            asked = true
-            // iOS asks once, only for types not asked for before.
-            try? await store.requestAuthorization(toShare: Set<HKSampleType>(), read: types)
+        // Never wait for the Health prompt inside a sync: an unanswered prompt held the whole sync, plans included
+        // (20 Dec). Ask on the side; once answered, sync again.
+        let status = try? await store.statusForAuthorizationRequest(toShare: Set<HKSampleType>(), read: types)
+        guard status == .unnecessary else {
+            askIfNeeded()
+            return []
         }
         let cal = Calendar.current
         let from = cal.date(byAdding: .day, value: -days, to: cal.startOfDay(for: .now))!

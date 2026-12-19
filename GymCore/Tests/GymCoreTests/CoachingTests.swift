@@ -35,7 +35,7 @@ import Foundation
         #expect(same?.reason == "12 kg x 10 for 3 sessions in a row")
         #expect(same?.suggestions.first == "the next weight up, 12.5 kg, for fewer reps")
         #expect(same?.suggestions.contains("one arm or leg at a time") == true)
-        #expect(same?.suggestions.contains { $0.hasPrefix("switch to Low pulley") } == true)
+        #expect(same?.suggestions.contains { $0.hasPrefix("switch to") } == false)
         #expect(Stalls.check(curl, sessions: [s(2, 12, 11), s(5, 12, 10), s(9, 12, 10)], now: now) == nil)
         // Long ago: not stalled, just not done lately.
         #expect(Stalls.check(curl, sessions: [s(60, 12, 10), s(65, 12, 10), s(70, 12, 10)], now: now) == nil)
@@ -44,6 +44,9 @@ import Foundation
         #expect(Stalls.check(curl, sessions: [s(2, 15, 12), s(5, 15, 10)], now: now) == nil)
         let top = Stalls.check(curl, sessions: [s(2, 15, 10), s(5, 15, 10)], now: now)
         #expect(top?.reason.hasPrefix("at 15 kg, the heaviest Dumbbell pairs") == true)
+        #expect(top?.suggestions.contains { $0.hasPrefix("switch to Low pulley") } == true)
+        let ranked = Stalls.ranked([same!, top!, same!], limit: 2)
+        #expect(ranked.shown.first == top && ranked.more == 1)
         var single = curl; single.name = "Single Arm Curl"
         #expect(Stalls.check(single, sessions: [s(2, 12, 10), s(5, 12, 10), s(9, 12, 10)], now: now)?.suggestions.contains("one arm or leg at a time") == false)
     }
