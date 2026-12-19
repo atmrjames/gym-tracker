@@ -246,6 +246,8 @@ struct RecoveryView: View {
                     ForEach(muscles.sorted { $0.freshness < $1.freshness }, id: \.muscle) { m in
                         Button { withAnimation(.snappy) { selected = m.muscle } } label: { MuscleRecoveryRow(recovery: m) }
                             .tint(.primary)
+                            // The selected muscle stands out in the list too (James, 20 Dec).
+                            .listRowBackground(selected == m.muscle ? Color.accentColor.opacity(0.15) : nil)
                     }
                 }
             }
@@ -256,6 +258,8 @@ struct RecoveryView: View {
                         ForEach(rows, id: \.muscle) { m in
                             Button { withAnimation(.snappy) { selected = m.muscle } } label: { MuscleRecoveryRow(recovery: m) }
                                 .tint(.primary)
+                            // The selected muscle stands out in the list too (James, 20 Dec).
+                            .listRowBackground(selected == m.muscle ? Color.accentColor.opacity(0.15) : nil)
                         }
                     }
                 }

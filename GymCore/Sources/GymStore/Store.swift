@@ -242,8 +242,11 @@ public struct GymStore {
 
     /// An exercise as a library entry, options included.
     public static func ref(_ m: Exercise) -> ExerciseRef {
+        // The default way's equipment first (its first option), so a merged exercise's weights are checked
+        // against what it's usually done with (James, 20 Dec: Chest Fly checked against the dumbbells).
+        let firstWay = LibraryRework.Variants.read(m.variantsJSON).options?.first?.equipment ?? []
         var r = ExerciseRef(name: m.name, aliases: m.aliases,
-                            equipment: m.equipmentNames.compactMap { Equipment.named($0) }.first { !$0.availableKg.isEmpty },
+                            equipment: (firstWay + m.equipmentNames).compactMap { Equipment.named($0) }.first { !$0.availableKg.isEmpty },
                             measurement: GymCore.Measurement(rawValue: m.measurementRaw) ?? .repsWeight,
                             weightMode: m.weightModeRaw.flatMap(WeightMode.init), needsConfirmation: m.needsConfirmation)
         r.equipmentNames = m.equipmentNames
@@ -438,10 +441,18 @@ public struct GymStore {
         guard ref.options.count > 1 else { return use.equipment }
         if let e = use.equipment { return e }
         if let o = ref.option(named: use.exerciseName, weightMode: use.weightModeRaw.flatMap(WeightMode.init)) { return o.label }
-        guard lastDone else { return nil }
+        // Planned weights only one way can hold pick that way (James, 20 Dec: Chest Fly at 65 kg came up as dumbbells).
+        let targets = use.orderedSets.compactMap(\.targetWeightKg).filter { $0 > 0 }
+        func holds(_ o: EquipmentOption) -> Bool {
+            guard let e = o.equipment.compactMap({ Equipment.named($0) }).first(where: { !$0.availableKg.isEmpty }) else { return true }
+            return targets.allSatisfy(e.isAvailable)
+        }
+        let fitting = targets.isEmpty ? ref.options : ref.options.filter(holds)
+        guard lastDone else { return fitting.count == 1 ? fitting[0].label : nil }
         let last = (x.uses ?? []).filter { $0.equipment != nil && $0 !== use }
             .max { ($0.block?.workout?.startedAt ?? .distantPast) < ($1.block?.workout?.startedAt ?? .distantPast) }
-        return last?.equipment ?? ref.options.first?.label
+        if let l = last?.equipment, fitting.contains(where: { $0.label == l }) { return l }
+        return (fitting.first ?? ref.options.first)?.label
     }
 
     /// A gym by name, letters only.

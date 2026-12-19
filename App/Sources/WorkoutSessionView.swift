@@ -105,12 +105,12 @@ struct WorkoutSessionView: View {
             if !workout.orderedBlocks.isEmpty {
                 Section {
                     Button { addingExercise = true } label: {
-                        Label("Add exercise", systemImage: "plus.circle.fill").font(.headline)
-                            .frame(maxWidth: .infinity, minHeight: 52)
-                            // A box like the exercises' own cards (James, 18 Dec).
-                            .background(Color(.secondarySystemGroupedBackground), in: .rect(cornerRadius: 16))
+                        Label("Add exercise", systemImage: "plus.circle").font(.subheadline)
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                            // Quieter than the exercises' cards (James, 20 Dec: lower contrast).
+                            .background(Color(.secondarySystemGroupedBackground).opacity(0.5), in: .rect(cornerRadius: 16))
                     }
-                    .buttonStyle(.plain).foregroundStyle(.tint)
+                    .buttonStyle(.plain).foregroundStyle(.secondary)
                 }
                 .listRowBackground(Color.clear)
                 .listRowInsets(EdgeInsets())
@@ -972,6 +972,11 @@ struct ExerciseHeader: View {
                         .background(Color.accentColor.opacity(0.12), in: .capsule)
                 }
                 .accessibilityLabel("Equipment: \(current ?? "not picked")")
+            } else if let only = entry.exercise?.options.first, !only.equipment.isEmpty {
+                // Only one way: shown, not a menu (James, 20 Dec: Tricep Pushdown showed no equipment).
+                Label(only.label, systemImage: "dumbbell").font(.subheadline).foregroundStyle(.secondary)
+                    .padding(.horizontal, 8).padding(.vertical, 3)
+                    .background(Color.secondary.opacity(0.1), in: .capsule)
             }
             if let summary, !summary.isEmpty {
                 Text(summary).font(.subheadline.monospacedDigit()).lineLimit(2)
