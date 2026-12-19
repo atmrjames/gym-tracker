@@ -116,7 +116,7 @@ import Testing
         """
         let result = LibraryCSV.parse(text, into: ExerciseLibrary())
         let db = try #require(result.library.match("Dumbbell Bench Press"))
-        #expect(db.equipmentNames == ["Adjustable bench", "Dumbbells"] && db.equipment == .dumbbells)
+        #expect(db.equipmentNames == ["Adjustable bench", "Dumbbell pairs"] && db.equipment == .dumbbells)
         #expect(result.library.match("Push Up")?.equipmentNames == [])
         #expect(result.issues.filter { $0.message.contains("isn't in your gym") }.count == 2)
         #expect(Muscle(text: "rotator cuff") == .rotatorCuff)

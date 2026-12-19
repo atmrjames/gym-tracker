@@ -66,6 +66,8 @@ public struct ExerciseEntry: Equatable, Codable, Sendable {
     public var notes: String? = nil
     /// Rest between sides (eachSide exercises), seconds.
     public var sideRestS: Int? = nil
+    /// The equipment it was done with, for an exercise that can be done several ways (EquipmentOption.label).
+    public var equipment: String? = nil
 
     public init(exercise: String, weightMode: WeightMode? = nil, sideMode: SideMode? = nil, cue: String? = nil,
                 progression: String? = nil, sets: [SetRecord]) {

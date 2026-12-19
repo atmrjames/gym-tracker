@@ -307,7 +307,7 @@ public struct SyncChange: Codable, Equatable, Sendable, Identifiable {
     /// workout, exercise (in a workout) and set edit a workout; exerciseDef (the library's exercise), equipment, day
     /// (planned on the calendar) and setting edit the library (James, 18 Dec). Anything newer is skipped, not fatal.
     public enum Target: String, Codable, Sendable {
-        case workout, exercise, set, exerciseDef, equipment, day, setting, unknown
+        case workout, exercise, set, exerciseDef, equipment, gym, day, setting, unknown
         public init(from decoder: Decoder) throws { self = Target(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .unknown }
     }
     public enum Op: String, Codable, Sendable {
@@ -376,6 +376,7 @@ public struct SyncChange: Codable, Equatable, Sendable, Identifiable {
             switch target {
             case .exerciseDef: return "exercise"
             case .equipment: return "equipment"
+            case .gym: return "gym"
             default: return ""
             }
         }()
@@ -384,8 +385,11 @@ public struct SyncChange: Codable, Equatable, Sendable, Identifiable {
         case (.exercise, .insert): return "Put \(after?["exercise"]?.object?["name"]?.string ?? "an exercise") back"
         case (.day, .insert), (.day, .update): return "Planned \(targetKey): \(after?["doc"]?.object?["plan"]?.string ?? after?["plan"]?.string ?? "")"
         case (.day, .delete): return "Cleared the plan for \(targetKey)"
-        case (.exerciseDef, .insert), (.equipment, .insert): return "Added \(thing) \(after?["doc"]?.object?["name"]?.string ?? "")"
-        case (.exerciseDef, .delete), (.equipment, .delete): return "Deleted \(thing) \(before?["doc"]?.object?["name"]?.string ?? "")"
+        case (.exerciseDef, .update) where after?["mergeFrom"] != nil:
+            return "Merged \(show(after?["mergeFrom"])) into this exercise"
+        case (.exerciseDef, .update) where after?["splitMerge"] != nil: return "Split the merged exercise back"
+        case (.exerciseDef, .insert), (.equipment, .insert), (.gym, .insert): return "Added \(thing) \(after?["doc"]?.object?["name"]?.string ?? "")"
+        case (.exerciseDef, .delete), (.equipment, .delete), (.gym, .delete): return "Deleted \(thing) \(before?["doc"]?.object?["name"]?.string ?? "")"
         case (.setting, .insert): return "\(targetKey) → \(show(after?["doc"]?.object?["value"]))"
         case (_, .unknown), (.unknown, _): return "An edit this version of the app can't show"
         default: break

@@ -1,0 +1,232 @@
+import Foundation
+
+/// The 19 Dec library rework (James): exercises no longer carry their equipment in the name. Exercises that differ
+/// only by equipment become one ("Machine Bench Press", "Dumbbell Bench Press", "Barbell Bench Press" → "Bench
+/// Press"), done with any of their equipment, picked when logging. Old names stay as other names ("also known as"),
+/// so plans and history still match. Also adds the exercises on the cable machine's charts and the speed bag.
+public enum LibraryRework {
+    /// What the store keeps beside an exercise done several ways, as one JSON field (CloudKit-safe): its options,
+    /// which old name means which, and the exercises it was merged from, so a merge can be split back.
+    public struct Variants: Codable, Equatable, Sendable {
+        public var options: [EquipmentOption]?
+        public var byName: [String: String]?
+        public var mergedFrom: [ExerciseRef]?
+
+        public init(options: [EquipmentOption]? = nil, byName: [String: String]? = nil, mergedFrom: [ExerciseRef]? = nil) {
+            self.options = options; self.byName = byName; self.mergedFrom = mergedFrom
+        }
+
+        public var isEmpty: Bool { (options ?? []).isEmpty && (byName ?? [:]).isEmpty && (mergedFrom ?? []).isEmpty }
+
+        public func json() -> String? {
+            guard !isEmpty, let d = try? JSONEncoder().encode(self) else { return nil }
+            return String(decoding: d, as: UTF8.self)
+        }
+
+        public static func read(_ json: String?) -> Variants {
+            guard let json, let v = try? JSONDecoder().decode(Variants.self, from: Data(json.utf8)) else { return Variants() }
+            return v
+        }
+    }
+
+    /// Bump when the list below changes, so the store runs it again (it's safe to run twice).
+    public static let version = 1
+
+    public struct Group: Sendable {
+        public var name: String
+        /// Exercises merged in, in order of preference for the merged one's details (most used first).
+        public var from: [String]
+        /// More other names, and equipment it can also be done with (from the machine charts).
+        public var aliases: [String] = []
+        public var extra: [EquipmentOption] = []
+
+        init(_ name: String, _ from: [String], aliases: [String] = [], extra: [EquipmentOption] = []) {
+            self.name = name; self.from = from; self.aliases = aliases; self.extra = extra
+        }
+    }
+
+    static let low = "Low pulley", mid = "Mid pulley", press = "Press station"
+
+    /// Hand-made: where a plain prefix cut would be wrong or ambiguous ("Dumbbell Row" is a one-arm row; "Cable Row"
+    /// a seated row), or two names are one movement ("Hanging Knee Raise" and "Hanging Leg Raise", James, 19 Dec).
+    public static let groups: [Group] = [
+        Group("Bench Press", ["Machine Bench Press", "Dumbbell Bench Press", "Barbell Bench Press"], aliases: ["Chest Press"]),
+        Group("Incline Bench Press", ["Dumbbell Incline Bench Press"], aliases: ["Incline Press", "Incline Chest Press"],
+              extra: [EquipmentOption([press], weightMode: .stack)]),
+        Group("Alternating Bench Press", ["Alternating Dumbbell Bench Press"]),
+        Group("Shoulder Press", ["Machine Shoulder Press", "Dumbbell Shoulder Press"], aliases: ["Overhead Press"]),
+        Group("Standing Shoulder Press", ["Standing Dumbbell Shoulder Press"]),
+        Group("Bicep Curl", ["Dumbbell Bicep Curl"], aliases: ["Arm Curl", "Biceps Curl", "Cable Curl"],
+              extra: [EquipmentOption([low], weightMode: .stack)]),
+        Group("Chest Fly", ["Dumbbell Fly", "Machine Fly"], aliases: ["Pec Contractor", "Pec Deck", "Fly"]),
+        Group("Lateral Raise", ["Dumbbell Lateral Raise"], aliases: ["Deltoid Raise", "Side Raise", "Cable Lateral Raise"],
+              extra: [EquipmentOption([low], weightMode: .stack)]),
+        Group("Side Bend", ["Dumbbell Side Bend"], aliases: ["Cable Side Bend"], extra: [EquipmentOption([low], weightMode: .stack)]),
+        Group("Hip Thrust", ["Dumbbell Hip Thrust", "Hip Thrust", "Barbell Hip Thrust"]),
+        Group("Lunge", ["Dumbbell Lunge", "Lunge"]),
+        Group("Bulgarian Split Squat", ["Dumbbell Bulgarian Split Squat", "Bodyweight Bulgarian Split Squat"]),
+        Group("Squat", ["Dumbbell Squat", "Air Squats"], aliases: ["Bodyweight Squat", "Machine Squat"],
+              extra: [EquipmentOption([press], weightMode: .stack)]),
+        Group("Superman", ["Superman", "Dumbbell Superman"]),
+        Group("Overhead Tricep Extension", ["Dumbbell Tricep Extension", "Cable Rope Tricep Extension"],
+              aliases: ["Tricep Extension", "Seated Cable Tricep Extension"], extra: [EquipmentOption([mid], weightMode: .stack)]),
+        Group("Standing Overhead Tricep Extension", ["Standing Dumbbell Tricep Extension"]),
+        Group("Single Arm Overhead Tricep Extension", ["Single Arm Dumbbell Tricep Extension"]),
+        Group("Single Arm Row", ["Dumbbell Row"], aliases: ["One Arm Row"]),
+        Group("Seated Row", ["Cable Row"], aliases: ["Seated Cable Row"]),
+        Group("Tricep Pushdown", ["Cable Tricep Pushdown"], aliases: ["Triceps Pushdown"]),
+        Group("Tricep Kickback", ["Dumbbell Kickbacks"]),
+        Group("Hip Abduction", ["Cable Hip Abduction"], aliases: ["Outer Thigh"]),
+        Group("Hip Adduction", ["Cable Hip Adduction", "Standing Hip Adduction"], aliases: ["Inner Thigh"]),
+        Group("Hip Extension", ["Cable Hip Extension"], aliases: ["Back Kick", "Cable Kickback"]),
+        Group("Shoulder Shrug", ["Machine Shoulder Shrug"], aliases: ["Shrug"]),
+        Group("Overhead Curl", ["Overhead Cable Bicep Curl"]),
+        Group("Single Arm Chest Press", ["Single Arm Cable Press"]),
+        Group("Standing Core Twist", ["Standing Cable Core Twist"]),
+        Group("Hanging Leg Raise", ["Hanging Leg Raise", "Hanging Knee Raise"]),
+        Group("Cycling", ["Cycling - Stationary", "Cycling"], aliases: ["Upright Bike", "Indoor Cycling"]),
+        Group("Dip", ["Dip"], aliases: ["Seated Dip", "Machine Dip"], extra: [EquipmentOption([press], weightMode: .stack)]),
+        Group("Lat Pulldown", ["Lat Pulldown"], aliases: ["Lat Pull Down"]),
+        Group("Standing Leg Curl", ["Standing Leg Curl"], aliases: ["Leg Curl"]),
+        Group("Reverse Curl", ["Reverse Dumbbell Curl"]),
+        Group("Palms-Down Wrist Curl", ["Palms-Down Dumbbell Wrist Curl"], aliases: ["Wrist Curl"]),
+        Group("Plank With Pull Through", ["Plank With Dumbbell Pull Through"]),
+        Group("Leg Raise With Pull Over", ["Leg Raise With Dumbbell Pull Over"]),
+        Group("Incline Curl", ["Incline Dumbbell Curl"]),
+        Group("Incline Row", ["Incline Dumbbell Row"]),
+        Group("Incline Squeeze Press", ["Incline Dumbbell Squeeze Press"]),
+        Group("Seated Calf Raise", ["Seated Dumbbell Calf Raise"]),
+        Group("Seated Curl", ["Seated Dumbbell Curl"]),
+        Group("Seated Rear Delt Raise", ["Seated Dumbbell Rear Delt Raise"]),
+        Group("Standing Calf Raise", ["Standing Dumbbell Calf Raise"]),
+        Group("Wide Curl", ["Dumbbell Wide Curls"]),
+    ]
+
+    /// Exercises from the cable machine's charts and the speed bag, added when missing (James, 19 Dec photos).
+    public static var additions: [ExerciseRef] {
+        func ref(_ name: String, _ aliases: [String], _ equipment: [String], _ mode: WeightMode?, _ primary: [Muscle],
+                 _ secondary: [Muscle] = [], measurement: Measurement = .repsWeight) -> ExerciseRef {
+            var r = ExerciseRef(name: name, aliases: aliases, measurement: measurement, weightMode: mode)
+            r.equipmentNames = equipment
+            r.primaryMuscles = primary
+            r.secondaryMuscles = secondary
+            return r
+        }
+        return [
+            ref("Decline Bench Press", ["Decline Press", "Decline Chest Press"], [press], .stack, [.chest], [.triceps, .frontDelts]),
+            ref("Cable Crossover", ["Pectoral Crossover", "Standing Cable Fly"], [mid], .stack, [.chest], [.frontDelts]),
+            ref("Seated Ab Crunch", ["Ab Crunch", "Cable Crunch"], [mid], .stack, [.abs], [.obliques]),
+            ref("Upright Row", ["Cable Upright Row"], [low], .stack, [.sideDelts, .traps], [.biceps, .frontDelts]),
+            ref("Speed Bag", ["Speed Ball", "Speed Bag Punching"], ["Speed bag"], nil, [.frontDelts, .sideDelts], [.forearms, .upperBack],
+                measurement: .duration),
+        ]
+    }
+
+    /// Prefixes that name equipment, cut off names the list above doesn't cover.
+    static let prefixes = ["Dumbbell ", "Machine ", "Cable ", "Barbell ", "Bodyweight "]
+
+    /// The plain name for one not in the list ("Dumbbell Pullover" → "Pullover"), or nil to leave it.
+    public static func plainName(_ name: String) -> String? {
+        for p in prefixes where name.lowercased().hasPrefix(p.lowercased()) {
+            let rest = String(name.dropFirst(p.count)).trimmingCharacters(in: .whitespaces)
+            return rest.isEmpty ? nil : rest.prefix(1).uppercased() + rest.dropFirst()
+        }
+        return nil
+    }
+
+    /// One merge as the store does it: which exercises go into which name, with what else.
+    public struct Merge: Equatable, Sendable {
+        public var name: String
+        public var from: [String]
+        public var aliases: [String]
+        public var extra: [EquipmentOption]
+    }
+
+    /// The merges this library needs: the list's groups that have something to do, then plain-name renames for the
+    /// rest. Names are matched by name or other name; a target that already exists is kept and merged into.
+    public static func plan(_ library: ExerciseLibrary) -> [Merge] {
+        var out: [Merge] = []
+        var taken = Set<String>()
+        for g in groups {
+            let present = g.from.compactMap { library.match($0)?.name }.reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }
+            guard !present.isEmpty else { continue }
+            let target = library.match(g.name)?.name ?? g.name
+            let names = present + (present.contains(target) || library.match(target) == nil ? [] : [target])
+            let ref = library.match(target)
+            let needsAliases = g.aliases.contains { a in !(ref?.aliases ?? []).contains { ExerciseLibrary.key($0) == ExerciseLibrary.key(a) } }
+            let needsExtra = g.extra.contains { o in !(ref?.options ?? []).contains(o) }
+            if names == [target], ref?.name == g.name, !needsAliases, !needsExtra { continue }
+            out.append(Merge(name: g.name, from: names, aliases: g.aliases, extra: g.extra))
+            names.forEach { taken.insert(ExerciseLibrary.key($0)) }
+        }
+        for e in library.exercises where !taken.contains(ExerciseLibrary.key(e.name)) {
+            guard let plain = plainName(e.name) else { continue }
+            if let other = library.match(plain), ExerciseLibrary.key(other.name) != ExerciseLibrary.key(e.name) {
+                // Two that differ only by equipment ("Dumbbell Pullover" and "Pullover"): one.
+                guard !taken.contains(ExerciseLibrary.key(other.name)) else { continue }
+                out.append(Merge(name: other.name, from: [other.name, e.name], aliases: [], extra: []))
+                taken.insert(ExerciseLibrary.key(other.name))
+            } else {
+                out.append(Merge(name: plain, from: [e.name], aliases: [], extra: []))
+            }
+            taken.insert(ExerciseLibrary.key(e.name))
+        }
+        return out
+    }
+
+    /// Equipment names that changed: dumbbells are pairs; the leg press is a setup of the pulley station.
+    public static let equipmentRenames = ["dumbbells": "Dumbbell pairs", "leg press machine": "Leg press"]
+    /// Exercises whose equipment was set wrong: the machine fly is the pulley station's chest fly arms.
+    public static let equipmentFixes = ["machine fly": ["Chest fly"]]
+
+    /// An exercise with its equipment names brought up to date.
+    public static func fixEquipment(_ ref: ExerciseRef) -> ExerciseRef {
+        var r = ref
+        func fix(_ names: [String]) -> [String] { names.map { equipmentRenames[ExerciseLibrary.key($0)] ?? $0 } }
+        r.equipmentNames = equipmentFixes[ExerciseLibrary.key(r.name)] ?? fix(r.equipmentNames)
+        // A barbell exercise with no equipment set: say barbell, so it doesn't read as bodyweight once merged.
+        if r.equipmentNames.isEmpty, r.name.lowercased().hasPrefix("barbell ") { r.equipmentNames = ["Barbell"] }
+        r.equipmentOptions = r.equipmentOptions?.map { EquipmentOption(fix($0.equipment), weightMode: $0.weightMode) }
+        return r
+    }
+
+    /// An avoided movement stays avoided whatever it's called; otherwise the main one's (most used) preference.
+    public static func preference(_ prefs: [ExercisePreference?]) -> ExercisePreference? {
+        prefs.contains(.avoid) ? .avoid : prefs.first ?? nil
+    }
+
+    /// The merged exercise from its parts (most used first), as a library entry. Equipment becomes options.
+    public static func merged(_ m: Merge, parts: [ExerciseRef]) -> ExerciseRef {
+        var r = parts.first { ExerciseLibrary.key($0.name) == ExerciseLibrary.key(m.name) } ?? parts[0]
+        r.name = m.name
+        var aliases: [String] = []
+        for n in parts.flatMap({ [$0.name] + $0.aliases }) + m.aliases
+            where ExerciseLibrary.key(n) != ExerciseLibrary.key(m.name) && !aliases.contains(where: { ExerciseLibrary.key($0) == ExerciseLibrary.key(n) }) {
+            aliases.append(n)
+        }
+        r.aliases = aliases
+        var options: [EquipmentOption] = []
+        for o in parts.flatMap(\.options) + m.extra where !options.contains(o) { options.append(o) }
+        r.equipmentOptions = options.count > 1 ? options : nil
+        var byName = r.optionByName ?? [:]
+        for p in parts {
+            guard let o = p.options.first, options.count > 1 else { continue }
+            for n in [p.name] + p.aliases where byName[ExerciseLibrary.key(n)] == nil { byName[ExerciseLibrary.key(n)] = o.label }
+        }
+        r.optionByName = byName.isEmpty ? nil : byName
+        r.equipmentNames = options.flatMap(\.equipment).reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }
+        r.weightMode = options.first?.weightMode ?? r.weightMode
+        for p in parts {
+            for x in p.primaryMuscles where !r.primaryMuscles.contains(x) && !r.secondaryMuscles.contains(x) { r.secondaryMuscles.append(x) }
+        }
+        r.secondaryMuscles.removeAll { r.primaryMuscles.contains($0) }
+        r.preference = preference([r.preference] + parts.map(\.preference))
+        let precautions = parts.compactMap(\.precautions).reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }
+        r.precautions = precautions.isEmpty ? nil : precautions.joined(separator: "\n")
+        let notes = parts.compactMap { p in p.notes.map { parts.count > 1 && p.name != m.name ? "\(p.name): \($0)" : $0 } }
+        r.notes = notes.isEmpty ? nil : notes.joined(separator: "\n")
+        r.link = parts.compactMap(\.link).first
+        r.defaultRestS = parts.compactMap(\.defaultRestS).first
+        return r
+    }
+}

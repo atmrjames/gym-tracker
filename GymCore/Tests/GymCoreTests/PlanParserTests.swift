@@ -184,7 +184,7 @@ func fixture(_ name: String) throws -> String {
         ]), library: library)
         #expect(r.warnings.map(\.message) == [
             "130 kg isn't available on Selectorised stack for Cable Row; choose 125 or 140.",
-            "11 kg isn't available on Dumbbells for Dumbbell Lateral Raise; choose 10 or 12.5.",
+            "11 kg isn't available on Dumbbell pairs for Dumbbell Lateral Raise; choose 10 or 12.5.",
         ])
         #expect(r.plan?.rows[0].targetWeightKg == 130)
     }

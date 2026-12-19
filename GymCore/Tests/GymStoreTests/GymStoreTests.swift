@@ -113,10 +113,10 @@ func legacyRows(_ store: GymStore, sessionOrder: [String]) throws -> [FitBodRow]
         """
         try store.upsert(library: LibraryCSV.parse(text, into: ExerciseLibrary()).library)
         let equipment = try store.context.fetch(FetchDescriptor<GymEquipment>())
-        let pulley = try #require(equipment.first { $0.name == "High pulley" })
+        let pulley = try #require(equipment.first { $0.name == "Pulley station" })
         #expect(Set((pulley.exercises ?? []).map(\.name)) == ["Lat Pulldown", "Cable Tricep Pushdown"])
         let bench = try #require(try store.context.fetch(FetchDescriptor<Exercise>()).first { $0.name == "Dumbbell Bench Press" })
-        #expect(Set((bench.equipment ?? []).map(\.name)) == ["Adjustable bench", "Dumbbells"])
+        #expect(Set((bench.equipment ?? []).map(\.name)) == ["Adjustable bench", "Dumbbell pairs"])
         #expect(try store.library().match("Dumbbell Bench Press")?.equipment == .dumbbells)
     }
 
@@ -143,7 +143,59 @@ func legacyRows(_ store: GymStore, sessionOrder: [String]) throws -> [FitBodRow]
         let gym = try store.seedGym()
         #expect(try count(Gym.self, store) == 1)
         #expect(gym.equipment?.count == Equipment.gym.count)
-        #expect(gym.equipment?.first { $0.name == "Dumbbells" }?.availableKg.last == 15)
+        #expect(gym.equipment?.first { $0.name == "Dumbbell pairs" }?.availableKg.first == 3)
+        #expect(gym.equipment?.first { $0.name == "Pulley station" }?.setups?.count == Equipment.pulleySetups.count)
+    }
+
+    /// The 19 Dec rework on a store set up the old way: old pulley pieces become setups, photos and links move.
+    @Test func equipmentReworkMovesOldPiecesIntoThePulleyStation() throws {
+        let (_, store) = try makeStore()
+        let gym = Gym(name: "My gym"); store.context.insert(gym)
+        let old: [(String, String, [Double], Bool)] = [("High pulley", "weightStack", Equipment.oldStackLoads, false),
+            ("Leg press machine", "weightStack", Equipment.oldStackLoads, false), ("Dumbbells", "freeWeights", Array(stride(from: 1.0, through: 10, by: 1)) + [12.5, 15], true),
+            ("Medicine ball", "accessory", [], false)]
+        for (n, k, kg, ps) in old { let q = GymEquipment(name: n, kind: k, availableKg: kg, perSide: ps); store.context.insert(q); q.gym = gym }
+        let high = try store.context.fetch(FetchDescriptor<GymEquipment>()).first { $0.name == "High pulley" }!
+        high.photo = Data([1, 2, 3])
+        try store.context.save()
+        try store.upsert(library: LibraryCSV.parse("FormatVersion,Exercise,Equipment\n1,Lat Pulldown,High pulley\n1,Leg Press,Leg press machine", into: ExerciseLibrary()).library)
+        try store.reworkEquipment()
+        try store.reworkEquipment()
+        let pieces = try store.context.fetch(FetchDescriptor<GymEquipment>())
+        #expect(!pieces.contains { $0.name == "High pulley" || $0.name == "Leg press machine" || $0.name == "Dumbbells" })
+        let station = try #require(pieces.first { $0.name == "Pulley station" })
+        #expect(station.availableKg.first == 10)
+        #expect(station.photos?.first?.setupName == "High pulley")
+        #expect(Set((station.exercises ?? []).map(\.name)) == ["Lat Pulldown", "Leg Press"])
+        #expect(pieces.first { $0.name == "Dumbbell pairs" }?.availableKg.first == 3)
+        #expect(pieces.first { $0.name == "Medicine ball" }?.availableKg == [6])
+        #expect(pieces.contains { $0.name == "Speed bag" })
+    }
+
+    /// Merging keeps each logged exercise's equipment and weight mode, and splits back.
+    @Test func libraryReworkMergesAndSplitsBack() throws {
+        let (_, store) = try makeStore()
+        try store.seedGym()
+        try store.upsert(library: LibraryCSV.parse("""
+        FormatVersion,Exercise,Equipment,WeightMode,PrimaryMuscles
+        1,Machine Bench Press,Press station,stack,Chest
+        1,Dumbbell Bench Press,Dumbbells; Adjustable bench,perSide,Chest
+        """, into: ExerciseLibrary()).library)
+        let x = try store.context.fetch(FetchDescriptor<Exercise>())
+        for (i, e) in x.enumerated() {
+            let use = WorkoutExercise(order: i, exerciseName: e.name); store.context.insert(use); use.exercise = e
+        }
+        try store.context.save()
+        try store.reworkLibrary()
+        #expect(try store.reworkLibrary().isEmpty)
+        let bench = try #require(try store.context.fetch(FetchDescriptor<Exercise>()).first { $0.name == "Bench Press" })
+        #expect(bench.uses?.count == 2)
+        #expect(Set((bench.uses ?? []).compactMap(\.equipment)) == ["Press station", "Dumbbell pairs + Adjustable bench"])
+        #expect(Set((bench.uses ?? []).compactMap(\.weightModeRaw)) == ["stack", "perSide"])
+        #expect(bench.aliases.contains("Machine Bench Press"))
+        try store.split(bench)
+        let names = Set(try store.context.fetch(FetchDescriptor<Exercise>()).map(\.name))
+        #expect(names.isSuperset(of: ["Machine Bench Press", "Dumbbell Bench Press"]) && !names.contains("Bench Press"))
     }
 
     @Test func planRoundTripsThroughTheStore() throws {
