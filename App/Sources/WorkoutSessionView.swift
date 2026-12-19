@@ -969,14 +969,15 @@ struct ExerciseHeader: View {
                         }
                     }
                 } label: {
-                    Label(current ?? "Pick equipment", systemImage: "dumbbell").font(.subheadline)
+                    // Name only, no icon (James, 20 Dec).
+                    Text(current ?? "Pick equipment").font(.subheadline)
                         .padding(.horizontal, 8).padding(.vertical, 3)
                         .background(Color.accentColor.opacity(0.12), in: .capsule)
                 }
                 .accessibilityLabel("Equipment: \(current ?? "not picked")")
             } else if let only = entry.exercise?.options.first, !only.equipment.isEmpty {
                 // Only one way: shown, not a menu (James, 20 Dec: Tricep Pushdown showed no equipment).
-                Label(only.label, systemImage: "dumbbell").font(.subheadline).foregroundStyle(.secondary)
+                Text(only.label).font(.subheadline).foregroundStyle(.secondary)
                     .padding(.horizontal, 8).padding(.vertical, 3)
                     .background(Color.secondary.opacity(0.1), in: .capsule)
             }
