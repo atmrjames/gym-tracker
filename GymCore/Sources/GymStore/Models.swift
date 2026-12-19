@@ -261,6 +261,9 @@ import GymCore
     public var legacyMultiplier: Double?
     public var legacyIncline: Double?
     public var legacyResistance: Double?
+    /// A cardio machine's resistance level and cadence (rpm), by hand or from a connected machine (Claude, 20 Dec).
+    public var resistanceLevel: Double?
+    public var cadenceRpm: Double?
     /// When the Watch's motion says the set was actually being done (RestDetector), filled after the workout.
     public var motionStart: Date?
     public var motionEnd: Date?
@@ -303,6 +306,8 @@ public extension WorkoutSet {
         r.loggedAt = loggedAt
         r.avgHR = avgHR
         r.maxHR = maxHR
+        r.resistanceLevel = resistanceLevel
+        r.cadenceRpm = cadenceRpm
         r.repsRight = repsRight
         r.weightKgRight = weightKgRight
         r.motionStart = motionStart

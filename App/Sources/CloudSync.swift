@@ -272,6 +272,8 @@ final class CloudSync {
         }
         items.append(SyncLibraryItem(kind: "setting", key: "stretches.auto",
                                      doc: ["value": .bool(defaults.object(forKey: "stretches.auto") as? Bool ?? true)]))
+        // Weight, HRV, resting HR and sleep per day, when Health is connected (Claude, 20 Dec).
+        if ActivityLog.shared.cardio != nil { items += await DailyHealth.items() }
         let targets = defaults.string(forKey: "weeklySetTargets").flatMap { try? JSONDecoder().decode(JSONValue.self, from: Data($0.utf8)) }
         items.append(SyncLibraryItem(kind: "setting", key: "weeklySetTargets", doc: ["value": targets ?? .null]))
         var state = loadState()

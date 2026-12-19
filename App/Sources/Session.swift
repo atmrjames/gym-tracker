@@ -263,6 +263,11 @@ enum Session {
         set.durationS = durationS
         // A timed set on a connected treadmill, bike or rower takes the distance it covered (James, 15 Dec).
         set.distanceM = distanceM ?? (set.isTimed && MachineLink.shared.isConnected ? MachineLink.shared.distanceSinceMark() : nil)
+        // A connected bike or rower's level and cadence too (Claude, 20 Dec: compare indoor Zone 2 over time).
+        if set.isTimed, MachineLink.shared.isConnected, let r = MachineLink.shared.reading {
+            set.resistanceLevel = r.resistance ?? set.resistanceLevel
+            set.cadenceRpm = r.cadence ?? set.cadenceRpm
+        }
         MachineLink.shared.mark()
         // Rest ends when it ends, or when the next set is logged early: never after the set itself.
         let now = Date.now

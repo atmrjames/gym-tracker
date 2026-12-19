@@ -46,4 +46,14 @@ describe("coaching", () => {
     expect((await tool("edit_library", { kind: "setting", action: "update", key: "weeklySetTargets", reason: "t", fields: { value: { sideDelts: [10, 8] } } })).isError).toBe(true);
     expect((await tool("edit_library", { kind: "setting", action: "update", key: "stretches.auto", reason: "t", fields: { value: "yes" } })).isError).toBe(true);
   });
+
+  it("serves recovery days from Apple Health", async () => {
+    expect((await tool("get_recovery")).text).toMatch(/No recovery data/);
+    await call("/api/library", { method: "PUT", key: APP, body: { items: [
+      { kind: "health", key: "2026-12-19", doc: { weightKg: 84.2, hrvMs: 48, restingHR: 56, sleepH: 7.1 } },
+      { kind: "health", key: "2026-12-20", doc: { hrvMs: 52, restingHR: 54, sleepH: 6.4 } },
+    ] } });
+    const r = (await tool("get_recovery", { days: 1 })).data;
+    expect(r).toEqual([{ day: "2026-12-20", hrvMs: 52, restingHR: 54, sleepH: 6.4 }]);
+  });
 });

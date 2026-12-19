@@ -129,6 +129,19 @@ export const TOOLS: Tool[] = [
     },
   },
   {
+    name: "get_recovery",
+    title: "Body weight, HRV, resting HR and sleep",
+    description: "Daily recovery figures from Apple Health, as the app last sent them, newest first: weightKg (last weigh-in), hrvMs (HRV SDNN, day's mean), restingHR, sleepH (time asleep, counted to the day he woke) and deepSleepH. Up to 30 days.",
+    inputSchema: obj({ days: { type: "integer", description: "How many days, default 14, max 30." } }),
+    annotations: read,
+    async run(env, a) {
+      const n = int(a, "days", 14, 30);
+      const rows = (await store.getLibrary(env, "health")).filter((i) => !i.deleted).sort((x, y) => (x.key < y.key ? 1 : -1)).slice(0, n);
+      if (!rows.length) return "No recovery data yet: the app sends it once Apple Health is connected and he has allowed weight, HRV, resting heart rate and sleep.";
+      return rows.map((r) => ({ day: r.key, ...r.doc }));
+    },
+  },
+  {
     name: "mark_reviewed",
     title: "Mark a finished workout reviewed",
     description: "After the post-workout review of a finished workout (list_workouts with unreviewed true), mark it reviewed so it isn't picked up again. Every answer from this server says how many finished workouts await review.",

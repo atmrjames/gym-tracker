@@ -27,6 +27,9 @@ public struct SetRecord: Equatable, Codable, Sendable {
     public var legacyMultiplier: Double?
     public var legacyIncline: Double?
     public var legacyResistance: Double?
+    /// A cardio machine's level and cadence (Claude, 20 Dec).
+    public var resistanceLevel: Double? = nil
+    public var cadenceRpm: Double? = nil
     // Filled from the store for exports; imports leave them unset.
     public var loggedAt: Date? = nil
     public var avgHR: Double? = nil

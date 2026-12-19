@@ -9,7 +9,7 @@ const FIELDS: Record<LogTarget, Record<string, Kind>> = {
   exercise: { name: "string", effortRPE: "rpe", effortRPERight: "rpe", notes: "text", feedbackTags: "tags", sideRestS: "int", painScore: "int", painNextDay: "int" },
   set: {
     reps: "int", weightKg: "num", repsRight: "int", weightKgRight: "num", durationS: "num", distanceM: "num",
-    note: "text", status: "status", kind: "setKind", roundNo: "int",
+    note: "text", status: "status", kind: "setKind", roundNo: "int", resistanceLevel: "num", cadenceRpm: "num",
     targetRepsMin: "int", targetRepsMax: "int", targetWeightKg: "num", targetDurationS: "num", targetRIR: "int", restS: "int",
   },
 };

@@ -168,7 +168,7 @@ function libraryRow(db: D1Database, item: LibraryItem): D1PreparedStatement {
   ).bind(item.kind, item.key, JSON.stringify(item.doc ?? {}), item.deleted ? 1 : 0, now());
 }
 
-export async function getLibrary(env: Env, kind?: LibraryKind | "photo"): Promise<LibraryItem[]> {
+export async function getLibrary(env: Env, kind?: LibraryKind | "photo" | "health"): Promise<LibraryItem[]> {
   const stmt = kind
     ? env.DB.prepare("SELECT kind, key, doc, deleted FROM library WHERE kind = ?").bind(kind)
     : env.DB.prepare("SELECT kind, key, doc, deleted FROM library");

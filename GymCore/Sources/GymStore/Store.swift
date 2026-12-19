@@ -783,6 +783,8 @@ public struct GymStore {
         if let v = s.maxHR { update(\.maxHR, v) }
         if let v = s.repsRight { update(\.repsRight, v) }
         if let v = s.weightKgRight { update(\.weightKgRight, v) }
+        if let v = s.resistanceLevel { update(\.resistanceLevel, v) }
+        if let v = s.cadenceRpm { update(\.cadenceRpm, v) }
         return changed
     }
 

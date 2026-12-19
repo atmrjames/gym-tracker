@@ -7,7 +7,7 @@ import { type Change, InputError, type Target } from "./model";
 export type LibraryKind = "exercise" | "equipment" | "gym" | "day" | "setting";
 export const LIBRARY_KINDS: LibraryKind[] = ["exercise", "equipment", "gym", "day", "setting"];
 /** Also stored, not edited: equipment photos, small JPEGs the app sends so Claude can look at a setup (19 Dec). */
-export const STORED_KINDS: string[] = [...LIBRARY_KINDS, "photo"];
+export const STORED_KINDS: string[] = [...LIBRARY_KINDS, "photo", "health"];
 /** Library changes carry this in place of a workout uid. */
 export const LIBRARY = "library";
 /** A library exercise's change target, apart from an exercise in a workout ("exercise"). */
@@ -16,7 +16,7 @@ export const kindFor = (target: Target): LibraryKind => (target === "exerciseDef
 
 /** One uploaded item: an exercise or a piece of equipment by uid, a day by its date, a setting by its name. */
 export interface LibraryItem {
-  kind: LibraryKind | "photo";
+  kind: LibraryKind | "photo" | "health";
   key: string;
   doc?: Record<string, unknown>;
   deleted?: boolean;

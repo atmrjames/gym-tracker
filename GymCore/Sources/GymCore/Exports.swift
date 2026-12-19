@@ -253,6 +253,7 @@ public enum ContextPack {
         if let cardio = input.cardio {
             out.append("- Latest Apple Health workout: " + (cardio.map(\.date).max().map(HistoryCSV.timestamp) ?? "none in the last year") + ".")
         }
+        out.append("Daily weight, HRV, resting heart rate and sleep from Apple Health: the get_recovery tool.")
         out.append("Generated data only. Training phase, goals and injury history live in your context log, which stays the authority.")
         // The log moved to a Google Doc (James, 18 Dec): name it, with no file date that goes stale.
         out.append("Context log: the Google Doc \"Health and Workout Context Log\" in Google Drive, Personal AI › Health and Workout.")
@@ -327,6 +328,23 @@ public enum ContextPack {
         for w in timed {
             let actual = Int((w.endedAt!.timeIntervalSince(w.startedAt!) / 60).rounded())
             out.append("- \(HistoryCSV.day(w.startedAt)) \(w.name): planned \(w.estimatedMinutes!) min, took \(actual) min")
+        }
+        // Indoor cardio sets with the machine's level and cadence, so Zone 2 can be compared over time (Claude, 20 Dec).
+        var machine: [String] = []
+        for w in done.prefix(40) where w.source != .fitbod {
+            for e in w.blocks.flatMap(\.exercises) {
+                guard let ref = input.library.match(e.exercise), ExerciseClass(ref).region == .cardio else { continue }
+                for s in e.sets where s.status == .completed && (s.durationS ?? 0) > 0 {
+                    let parts = [Optional("\(Int((s.durationS! / 60).rounded())) min"), s.resistanceLevel.map { "level \(PlanParser.format($0))" },
+                                 s.cadenceRpm.map { "\(Int($0.rounded())) rpm" }, s.distanceM.map { String(format: "%.2f km", $0 / 1000) },
+                                 s.avgHR.map { "avg HR \(Int($0.rounded()))" }].compactMap { $0 }
+                    machine.append("- \(HistoryCSV.day(w.startedAt)) \(ref.name)" + (e.equipment.map { " (\($0))" } ?? "") + ": " + parts.joined(separator: ", "))
+                }
+            }
+        }
+        if !machine.isEmpty {
+            out += ["", "## Cardio machine sets", "", "Timed sets on bikes and rowers logged in the app, newest first.", ""]
+            out += machine.prefix(15)
         }
         let pairs = SupersetHistory.lines(input.workouts, now: now)
         if !pairs.isEmpty {

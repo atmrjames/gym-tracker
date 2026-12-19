@@ -1501,6 +1501,10 @@ struct LoggedSetEditor: View {
     @State private var repsRight = ""
     @State private var weightRight = ""
     @State private var seconds = 0
+    /// A cardio machine set's level, cadence and distance (Claude, 20 Dec).
+    @State private var level = ""
+    @State private var rpm = ""
+    @State private var km = ""
     /// The same reps, weight or time for the sets of this exercise still to do (James, 18 Dec).
     @State private var applyLater = false
 
@@ -1512,12 +1516,20 @@ struct LoggedSetEditor: View {
     /// Logged left and right separately: both can be corrected (James, 17 Dec).
     private var bySide: Bool { !self.set.isTimed && (self.set.repsRight != nil || self.set.weightKgRight != nil) }
     private var showsWeight: Bool { self.set.weightKg != nil || self.set.targetWeightKg != nil || !self.set.isTimed }
+    private var cardio: Bool { self.set.isTimed && self.set.workoutExercise?.exercise?.exerciseClass.region == .cardio }
 
     var body: some View {
         VStack(spacing: 12) {
             Text(set.workoutExercise?.exerciseName ?? "Set").font(.headline)
             if set.isTimed {
                 DurationWheels(seconds: $seconds, step: 1)
+            }
+            if cardio {
+                HStack(spacing: 8) {
+                    NumberEntry(unit: "level", text: $level, decimals: true)
+                    NumberEntry(unit: "rpm", text: $rpm, decimals: false)
+                    NumberEntry(unit: "km", text: $km, decimals: true)
+                }
             }
             HStack(spacing: 8) {
                 if bySide { Text("L").font(.caption.bold()).foregroundStyle(.secondary) }
@@ -1549,6 +1561,9 @@ struct LoggedSetEditor: View {
             repsRight = (set.repsRight ?? set.reps).map(String.init) ?? ""
             weightRight = Self.text(set.weightKgRight ?? set.weightKg)
             seconds = Int(set.durationS ?? 0)
+            level = Self.text(set.resistanceLevel)
+            rpm = set.cadenceRpm.map { String(Int($0.rounded())) } ?? ""
+            km = set.distanceM.map { Self.text(($0 / 10).rounded() / 100) } ?? ""
         }
         .onDisappear(perform: save)
     }
@@ -1566,6 +1581,12 @@ struct LoggedSetEditor: View {
         }
         if let kg = number(weight), kg != set.weightKg { set.weightKg = kg; changed = true }
         if set.isTimed, seconds > 0, Double(seconds) != set.durationS { set.durationS = Double(seconds); changed = true }
+        if cardio {
+            let l = number(level), r = number(rpm), d = number(km).map { $0 * 1000 }
+            if l != set.resistanceLevel { set.resistanceLevel = l; changed = true }
+            if r != set.cadenceRpm { set.cadenceRpm = r; changed = true }
+            if d != set.distanceM { set.distanceM = d; changed = true }
+        }
         if applyLater {
             for s in later {
                 if set.isTimed { s.durationS = set.durationS } else { s.reps = set.reps }

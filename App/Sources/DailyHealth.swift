@@ -1,0 +1,59 @@
+import Foundation
+import HealthKit
+import GymCore
+
+/// Body weight, HRV, resting heart rate and sleep per day from Apple Health, for Claude (Claude, 20 Dec: plans
+/// shouldn't depend on the Google Sheets pipeline). Read only; sent with the library as kind "health", one item a day.
+@MainActor enum DailyHealth {
+    static let types: Set<HKObjectType> = [
+        HKQuantityType(.bodyMass), HKQuantityType(.heartRateVariabilitySDNN), HKQuantityType(.restingHeartRate),
+        HKCategoryType(.sleepAnalysis),
+    ]
+    private static var asked = false
+
+    /// The last `days` days, oldest first, as library items keyed by day ("2026-12-20").
+    static func items(days: Int = 30) async -> [SyncLibraryItem] {
+        guard HKHealthStore.isHealthDataAvailable() else { return [] }
+        let store = HealthWorkout.store
+        if !asked {
+            asked = true
+            // iOS asks once, only for types not asked for before.
+            try? await store.requestAuthorization(toShare: Set<HKSampleType>(), read: types)
+        }
+        let cal = Calendar.current
+        let from = cal.date(byAdding: .day, value: -days, to: cal.startOfDay(for: .now))!
+        let window = HKQuery.predicateForSamples(withStart: from, end: nil)
+        func quantities(_ id: HKQuantityTypeIdentifier) async -> [HKQuantitySample] {
+            (try? await HKSampleQueryDescriptor(predicates: [.quantitySample(type: HKQuantityType(id), predicate: window)],
+                                                sortDescriptors: [SortDescriptor(\.startDate)]).result(for: store)) ?? []
+        }
+        var days: [String: [String: JSONValue]] = [:]
+        func key(_ d: Date) -> String { DayPlan.key(d, calendar: cal) }
+        func average(_ samples: [HKQuantitySample], _ unit: HKUnit, _ field: String, digits: Double) {
+            for (day, group) in Dictionary(grouping: samples, by: { key($0.startDate) }) {
+                let mean = group.map { $0.quantity.doubleValue(for: unit) }.reduce(0, +) / Double(group.count)
+                days[day, default: [:]][field] = .number((mean * digits).rounded() / digits)
+            }
+        }
+        // The day's last weigh-in.
+        for s in await quantities(.bodyMass) { days[key(s.startDate), default: [:]]["weightKg"] = .number((s.quantity.doubleValue(for: .gramUnit(with: .kilo)) * 10).rounded() / 10) }
+        average(await quantities(.heartRateVariabilitySDNN), .secondUnit(with: .milli), "hrvMs", digits: 1)
+        average(await quantities(.restingHeartRate), HKUnit.count().unitDivided(by: .minute()), "restingHR", digits: 1)
+        // Sleep: time asleep (core, deep, REM or unspecified) counted to the day he woke up.
+        let sleep = (try? await HKSampleQueryDescriptor(predicates: [.categorySample(type: HKCategoryType(.sleepAnalysis), predicate: window)],
+                                                        sortDescriptors: [SortDescriptor(\.startDate)]).result(for: store)) ?? []
+        let asleep: Set<Int> = [HKCategoryValueSleepAnalysis.asleepCore.rawValue, HKCategoryValueSleepAnalysis.asleepDeep.rawValue,
+                                HKCategoryValueSleepAnalysis.asleepREM.rawValue, HKCategoryValueSleepAnalysis.asleepUnspecified.rawValue]
+        var slept: [String: Double] = [:], deep: [String: Double] = [:]
+        for s in sleep where asleep.contains(s.value) {
+            let h = s.endDate.timeIntervalSince(s.startDate) / 3600
+            slept[key(s.endDate), default: 0] += h
+            if s.value == HKCategoryValueSleepAnalysis.asleepDeep.rawValue { deep[key(s.endDate), default: 0] += h }
+        }
+        for (day, h) in slept {
+            days[day, default: [:]]["sleepH"] = .number((h * 10).rounded() / 10)
+            if let d = deep[day] { days[day]!["deepSleepH"] = .number((d * 10).rounded() / 10) }
+        }
+        return days.keys.sorted().map { SyncLibraryItem(kind: "health", key: $0, doc: days[$0]!) }
+    }
+}
