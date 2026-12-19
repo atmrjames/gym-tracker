@@ -380,6 +380,8 @@ struct InfoRow: View {
                 Text(value).multilineTextAlignment(.trailing)
                 if let detail { Text(detail).font(.caption).multilineTextAlignment(.trailing) }
             }
+            // When a long value drops under the title, it still lines up with the row's right edge (James, 19 Dec).
+            .frame(maxWidth: .infinity, alignment: .trailing)
         } label: {
             Label(title, systemImage: icon).lineLimit(1).layoutPriority(1)
         }

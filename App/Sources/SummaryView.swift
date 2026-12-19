@@ -271,19 +271,7 @@ struct WatchRestSection: View {
 struct WorkoutMuscleMap: View {
     let workout: Workout
 
-    var body: some View {
-        let load = Self.load(workout)
-        let most = load.values.max() ?? 1
-        HStack(spacing: 16) {
-            ForEach([BodyMap.Side.front, .back], id: \.self) { side in
-                BodyMap(side: side, freshness: [:], colour: { m in
-                    load[m].map { Color.accentColor.opacity(0.25 + 0.75 * $0 / most) } ?? Color.gray.opacity(0.15)
-                })
-            }
-        }
-        .frame(height: 220).frame(maxWidth: .infinity)
-        .accessibilityHidden(true)
-    }
+    var body: some View { MuscleLoadMap(load: Self.load(workout)) }
 
     static func load(_ w: Workout) -> [Muscle: Double] {
         var out: [Muscle: Double] = [:]
@@ -298,5 +286,23 @@ struct WorkoutMuscleMap: View {
             for (m, weight) in best { out[m, default: 0] += sets * weight }
         }
         return out
+    }
+}
+
+/// Muscles on the front and back figures, darker for more load.
+struct MuscleLoadMap: View {
+    let load: [Muscle: Double]
+
+    var body: some View {
+        let most = load.values.max() ?? 1
+        HStack(spacing: 16) {
+            ForEach([BodyMap.Side.front, .back], id: \.self) { side in
+                BodyMap(side: side, freshness: [:], colour: { m in
+                    load[m].map { Color.accentColor.opacity(0.25 + 0.75 * $0 / most) } ?? Color.gray.opacity(0.15)
+                })
+            }
+        }
+        .frame(height: 220).frame(maxWidth: .infinity)
+        .accessibilityHidden(true)
     }
 }

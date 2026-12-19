@@ -100,7 +100,10 @@ public enum Recovery {
         if points.last.map({ $0.date < to }) ?? true { points.append(.init(date: to, freshness: freshness(at: to))) }
         points.sort { $0.date < $1.date }
         let inRange = hits.filter { $0.date >= from && $0.date <= to }
-        let marks = inRange.map { FatigueHistory.Workout(date: $0.date, sets: $0.load[m]!) }
+        let marks = inRange.map { h in
+            FatigueHistory.Workout(date: h.date, sets: h.load[m]!, fromHealth: h.fromHealth,
+                                   name: (h.exercises[m] ?? [:]).max { $0.value < $1.value }?.key ?? "")
+        }
         // What loaded it, newest first, heaviest first within a workout (James, 19 Dec: recent activities per muscle).
         let entries = inRange.reversed().flatMap { h in
             (h.exercises[m] ?? [:]).sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }
@@ -214,7 +217,11 @@ public enum Recovery {
 /// A muscle's freshness over time, and the workouts that loaded it.
 public struct FatigueHistory: Sendable, Equatable {
     public struct Point: Sendable, Equatable { public var date: Date; public var freshness: Double }
-    public struct Workout: Sendable, Equatable { public var date: Date; public var sets: Double }
+    public struct Workout: Sendable, Equatable {
+        public var date: Date; public var sets: Double
+        /// A Health workout (a ride, a run), named as Health names it; else a gym workout and its biggest exercise here.
+        public var fromHealth = false; public var name = ""
+    }
     /// One exercise (or Health workout) that loaded the muscle, in set-equivalents.
     public struct Entry: Sendable, Equatable {
         public var date: Date; public var name: String; public var sets: Double; public var fromHealth: Bool

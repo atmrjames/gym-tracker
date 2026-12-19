@@ -349,9 +349,14 @@ struct FatigueChart: View {
                     .foregroundStyle(.green.opacity(0.5)).lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 3]))
                 ForEach(history.workouts, id: \.date) { w in
                     RuleMark(x: .value("Workout", w.date)).foregroundStyle(.secondary.opacity(0.25))
+                    let style = w.fromHealth ? ActivityStyle.cardio(exerciseName: w.name) : .gym
                     PointMark(x: .value("Workout", w.date), y: .value("Recovery", 104))
                         .symbol(.circle).symbolSize(20 + 6 * min(w.sets, 10))
-                        .foregroundStyle(ActivityStyle.gym.colour)
+                        .foregroundStyle(style.colour)
+                        // Its type's small icon above the dot (James, 19 Dec).
+                        .annotation(position: .top, spacing: 2) {
+                            Image(systemName: style.symbol).font(.system(size: 9, weight: .semibold)).foregroundStyle(style.colour)
+                        }
                 }
                 ForEach(history.points, id: \.date) { p in
                     AreaMark(x: .value("Time", p.date), y: .value("Recovery", p.freshness * 100))
@@ -365,18 +370,26 @@ struct FatigueChart: View {
             .chartYAxis { AxisMarks(values: [0, 50, 100]) { v in AxisGridLine(); AxisValueLabel { Text("\(v.as(Int.self) ?? 0)%") } } }
             .chartXAxis { AxisMarks(values: .stride(by: .day, count: 7)) { _ in AxisGridLine(); AxisValueLabel(format: .dateTime.day().month()) } }
             .frame(height: 150)
+            .padding(.top, 10)
             Text("Dots mark workouts that worked it; bigger means more sets.").font(.caption2).foregroundStyle(.secondary)
         }
         .padding(.vertical, 4)
     }
 }
 
-/// The exercises and Health workouts that loaded the selected muscle in the last 4 weeks, newest first: five, then
-/// "Show more" adds ten at a time (James, 19 Dec).
+/// The exercises and Health workouts that loaded the selected muscle in the last 4 weeks, newest first: the last
+/// week's (five at most), then "Show more" adds ten at a time (James, 19 Dec).
 struct MuscleRecentList: View {
     let entries: [FatigueHistory.Entry]
     @Query(sort: \Exercise.name) private var exercises: [Exercise]
-    @State private var shown = 5
+    /// The last week's, at most five, above Show more (James, 19 Dec).
+    @State private var shown: Int
+
+    init(entries: [FatigueHistory.Entry]) {
+        self.entries = entries
+        let weekAgo = Date.now.addingTimeInterval(-7 * 86_400)
+        _shown = State(initialValue: min(5, entries.prefix { $0.date >= weekAgo }.count))
+    }
 
     var body: some View {
         let byName = Dictionary(exercises.map { ($0.name, $0) }, uniquingKeysWith: { a, _ in a })

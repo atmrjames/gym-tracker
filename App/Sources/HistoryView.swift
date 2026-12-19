@@ -388,6 +388,13 @@ struct HealthActivityView: View {
                     stat("Weather", "thermometer.medium", WorkoutSummary.weatherText(temperatureC: t, humidity: activity.humidity, condition: activity.weatherCondition))
                     if let h = activity.humidity { stat("Sweatiness", "humidity", Comfort.short(temperatureC: t, humidity: h), detail: Comfort.detail(temperatureC: t, humidity: h)) }
                 }
+                // The muscles it works, as Recovery counts it: quads on a ride (James, 19 Dec).
+                if let load = Recovery.load(for: activity), !load.isEmpty {
+                    stat("Muscles", "figure.strengthtraining.traditional",
+                         load.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key.displayName < $1.key.displayName }
+                            .map(\.key.displayName).joined(separator: ", "))
+                    MuscleLoadMap(load: load)
+                }
                 // Where it started, from its route (James, 16 Dec). Indoor and pool workouts have no route.
                 if let c = details?.coordinate {
                     LabeledContent {
