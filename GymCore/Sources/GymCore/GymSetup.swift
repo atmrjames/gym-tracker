@@ -188,8 +188,17 @@ public struct EquipmentOption: Equatable, Codable, Sendable, Hashable {
     public var equipment: [String]
     /// How the weight is counted with this equipment (per hand with dumbbells, stack on a station).
     public var weightMode: WeightMode?
+    /// This way's own preference and precautions, where they differ from the exercise's (Claude, 19 Dec: the
+    /// dumbbell fly's "low, use the machine fly instead" shouldn't cover the machine fly).
+    public var preference: ExercisePreference? = nil
+    public var precautions: String? = nil
 
-    public init(_ equipment: [String], weightMode: WeightMode? = nil) { self.equipment = equipment; self.weightMode = weightMode }
+    public init(_ equipment: [String], weightMode: WeightMode? = nil, preference: ExercisePreference? = nil, precautions: String? = nil) {
+        self.equipment = equipment; self.weightMode = weightMode; self.preference = preference; self.precautions = precautions
+    }
+
+    /// The same way of doing it (equipment and weight mode), whatever its notes say.
+    public func sameWay(_ o: EquipmentOption) -> Bool { label == o.label && weightMode == o.weightMode }
 
     /// "Dumbbell pairs + Adjustable bench": also what a logged exercise stores as its equipment.
     public var label: String { equipment.isEmpty ? "No equipment" : equipment.joined(separator: " + ") }
@@ -211,6 +220,8 @@ public struct ExerciseRef: Equatable, Codable, Sendable {
     public var secondaryMuscles: [Muscle] = []
     public var tertiaryMuscles: [Muscle] = []
     public var preference: ExercisePreference?
+    /// When a temporary preference (an Avoid until the physio says otherwise) is due for a look: "2026-12-23".
+    public var reviewOn: String? = nil
     public var defaultRestS: Int?
     public var precautions: String?
     public var notes: String?
@@ -296,6 +307,32 @@ public enum Muscle: String, Codable, Sendable, CaseIterable {
 
 /// The app's exercise library as the importer sees it.
 public struct ExerciseLibrary: Sendable {
+    /// Letters only, with a plural s off: "Bodyweight squats" and "Bodyweight Squat" clash (Claude, 19 Dec).
+    public static func clashKey(_ s: String) -> String {
+        var k = s.lowercased().filter(\.isLetter)
+        if k.count > 4, k.hasSuffix("sses") { k.removeLast(2) }
+        else if k.count > 3, k.hasSuffix("s"), !k.hasSuffix("ss") { k.removeLast() }
+        return k
+    }
+
+    /// Pairs of exercises that share a name or other name, near enough to be taken for each other: an Avoid on
+    /// one can miss the other. (exercise, other exercise, the name they share), each pair once.
+    public static func clashes(_ exercises: [ExerciseRef]) -> [(String, String, String)] {
+        var seen: [String: (exercise: String, name: String)] = [:]
+        var out: [(String, String, String)] = []
+        for x in exercises {
+            var mine = Set<String>()
+            for n in [x.name] + x.aliases {
+                let k = clashKey(n)
+                guard !k.isEmpty, mine.insert(k).inserted else { continue }
+                if let o = seen[k], o.exercise != x.name {
+                    if !out.contains(where: { Set([$0.0, $0.1]) == Set([o.exercise, x.name]) }) { out.append((o.exercise, x.name, n)) }
+                } else if seen[k] == nil { seen[k] = (x.name, n) }
+            }
+        }
+        return out
+    }
+
     public private(set) var exercises: [ExerciseRef]
     private var lookup: [String: Int] = [:]
 

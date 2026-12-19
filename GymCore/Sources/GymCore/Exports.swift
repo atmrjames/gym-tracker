@@ -195,11 +195,14 @@ public enum ContextPack {
         public var cardio: [Activity]?
         /// Days James has planned on the calendar, by day key ("2026-12-14").
         public var planned: [String: DayPlan]
+        /// A short note on a day ("physio 8 am"), by day key (Claude, 19 Dec).
+        public var dayNotes: [String: String] = [:]
 
         public init(exportedAt: Date, equipment: [Equipment], library: ExerciseLibrary, workouts: [WorkoutRecord],
-                    contextLog: (name: String, modified: Date?)? = nil, cardio: [Activity]? = nil, planned: [String: DayPlan] = [:]) {
+                    contextLog: (name: String, modified: Date?)? = nil, cardio: [Activity]? = nil, planned: [String: DayPlan] = [:],
+                    dayNotes: [String: String] = [:]) {
             self.exportedAt = exportedAt; self.equipment = equipment; self.library = library; self.workouts = workouts
-            self.contextLog = contextLog; self.cardio = cardio; self.planned = planned
+            self.contextLog = contextLog; self.cardio = cardio; self.planned = planned; self.dayNotes = dayNotes
         }
     }
 
@@ -275,7 +278,13 @@ public enum ContextPack {
         for x in recent {
             var line = "- **\(x.name)**"
             var facts: [String] = []
-            if let o = x.equipmentOptions, o.count > 1 { facts.append("with " + o.map(\.label).joined(separator: " or ")) }
+            if let o = x.equipmentOptions, o.count > 1 {
+                // A way's own preference and precautions, beside it (Claude, 19 Dec).
+                facts.append("with " + o.map { o in
+                    let own = [o.preference.map(\.rawValue), o.precautions.map { $0.replacingOccurrences(of: "\n", with: " ") }].compactMap { $0 }
+                    return o.label + (own.isEmpty ? "" : " [\(own.joined(separator: ": "))]")
+                }.joined(separator: " or "))
+            }
             else if !x.equipmentNames.isEmpty { facts.append(x.equipmentNames.joined(separator: ", ")) }
             if !x.aliases.isEmpty { facts.append("also called " + x.aliases.prefix(4).joined(separator: ", ")) }
             if let m = x.weightMode { facts.append(m.rawValue) }
@@ -302,8 +311,26 @@ public enum ContextPack {
             out += ["", "## Avoided exercises", "", "He has set these to Avoid. Never put them in a plan; pick an alternative for the same muscles.", ""]
             for x in avoided {
                 let why = x.notes.map { $0.replacingOccurrences(of: "\n", with: " ") }.flatMap { $0.isEmpty ? nil : $0 }
-                out.append("- \(x.name)" + (why.map { ": \($0)" } ?? ""))
+                let today = DayPlan.key(now, calendar: c)
+                let review = x.reviewOn.map { $0 <= today ? " (review was due \($0): ask him whether it still applies)" : " (review \($0))" } ?? ""
+                out.append("- \(x.name)\(review)" + (why.map { ": \($0)" } ?? ""))
             }
+        }
+
+        // What Claude's 19 Dec review found by hand, found each time: names that clash, ways no gym can do.
+        let clashes = ExerciseLibrary.clashes(input.library.exercises)
+        let have = Set(input.equipment.flatMap { e in [e.name] + (e.aliases ?? []) + (e.setups ?? []).map(\.name) }.map(ExerciseLibrary.clashKey))
+        // Only those he does or can pick between: the long tail of FitBod's library would bury it.
+        let notGear: Set<String> = ["mobility", "bodyweight", "none", "noequipment"]
+        let checked = input.library.exercises.filter { x in recent.contains { $0.name == x.name } || (x.equipmentOptions?.count ?? 0) > 1 }
+        let missing = checked.compactMap { x -> String? in
+            let gone = Set(x.options.flatMap(\.equipment).filter { !have.contains(ExerciseLibrary.clashKey($0)) && !notGear.contains(ExerciseLibrary.clashKey($0)) })
+            return gone.isEmpty || have.isEmpty ? nil : "- \(x.name): no gym has \(gone.sorted().joined(separator: ", "))"
+        }
+        if !clashes.isEmpty || !missing.isEmpty {
+            out += ["", "## Library checks", ""]
+            out += clashes.map { "- \($0.0) and \($0.1) share the name \"\($0.2)\": set preferences on both, or rename one." }
+            out += missing
         }
 
         let others = input.library.exercises.filter { x in !recent.contains { $0.name == x.name } }.sorted { $0.name < $1.name }
@@ -336,7 +363,10 @@ public enum ContextPack {
                 "- Streak: \(cycle.streak) \(cycle.streak == 1 ? "day" : "days") in a row meeting it (longest \(cycle.longest))."]
         let upcoming = (0..<14).compactMap { i -> String? in
             let d = c.date(byAdding: .day, value: i, to: c.startOfDay(for: now))!
-            return input.planned[DayPlan.key(d, calendar: c)].map { "- \(HistoryCSV.day(d)): \($0.label)" }
+            let k = DayPlan.key(d, calendar: c)
+            let note = input.dayNotes[k].map { " (\($0))" } ?? ""
+            if let p = input.planned[k] { return "- \(HistoryCSV.day(d)): \(p.label)\(note)" }
+            return input.dayNotes[k].map { "- \(HistoryCSV.day(d)): \($0)" }
         }
         if !upcoming.isEmpty {
             out += ["", "## Planned days", "", "What James has planned on the app's calendar for the next two weeks. Plan workouts to fit.", ""]

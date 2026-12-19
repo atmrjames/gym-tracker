@@ -22,7 +22,7 @@ enum ExportBuilder {
             let store = GymStore(modelContext)
             return ContextPack.markdown(.init(exportedAt: .now, equipment: try store.equipmentList(), library: try store.library(),
                                               workouts: try store.records(), contextLog: contextLog, cardio: cardio,
-                                              planned: PlanStore.load()))
+                                              planned: PlanStore.load(), dayNotes: PlanStore.loadNotes()))
         }
     }
 
@@ -38,7 +38,7 @@ enum ExportBuilder {
             .history: HistoryCSV.write(records, exportedAt: exportedAt),
             .context: ContextPack.markdown(.init(exportedAt: exportedAt, equipment: try store.equipmentList(), library: library,
                                                  workouts: records, contextLog: contextLog, cardio: cardio,
-                                                 planned: PlanStore.load())),
+                                                 planned: PlanStore.load(), dayNotes: PlanStore.loadNotes())),
         ]
     }
 }

@@ -228,6 +228,7 @@ public struct GymStore {
         model.secondaryMuscles = ref.secondaryMuscles.map(\.rawValue)
         model.tertiaryMuscles = ref.tertiaryMuscles.map(\.rawValue)
         model.preferenceRaw = ref.preference?.rawValue
+        model.reviewOn = ref.reviewOn
         model.defaultRestS = ref.defaultRestS
         model.precautions = ref.precautions
         model.notes = ref.notes
@@ -250,6 +251,7 @@ public struct GymStore {
         r.secondaryMuscles = m.secondaryMuscles.compactMap(Muscle.init(rawValue:))
         r.tertiaryMuscles = m.tertiaryMuscles.compactMap(Muscle.init(rawValue:))
         r.preference = m.preferenceRaw.flatMap(ExercisePreference.init)
+        r.reviewOn = m.reviewOn
         r.defaultRestS = m.defaultRestS
         r.precautions = m.precautions
         r.notes = m.notes
@@ -277,10 +279,54 @@ public struct GymStore {
             add.aliases.removeAll { lib.match($0) != nil }
             let n = Exercise(name: add.name); context.insert(n); Self.assign(add, to: n)
         }
+        try tidyMerged()
+        try stretchSides()
         try context.save()
         try relinkEquipment()
         try context.save()
         return merges
+    }
+
+    /// Exercises merged on the first run, brought up to the second's rules (Claude's review, 19 Dec): precautions
+    /// without near-copies, a way's own precautions and preference on that way, and the way done most as the
+    /// default. Only what nobody has changed since the merge is touched.
+    func tidyMerged() throws {
+        for x in try context.fetch(FetchDescriptor<Exercise>()) {
+            let v = LibraryRework.Variants.read(x.variantsJSON)
+            guard let parts = v.mergedFrom, parts.count > 1, var options = v.options, options.count > 1 else { continue }
+            let uses = x.uses ?? []
+            let counts = parts.map { p in
+                uses.filter { u in
+                    p.options.first.map { u.equipment == $0.label } ?? false
+                        || ([p.name] + p.aliases).contains { Self.key($0) == Self.key(u.exerciseName) }
+                }.count
+            }
+            let fresh = LibraryRework.merged(LibraryRework.Merge(name: x.name, from: [], aliases: [], extra: []), parts: parts, uses: counts)
+            let oldPrecautions = parts.compactMap(\.precautions).reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }
+            guard (x.precautions ?? "") == oldPrecautions.joined(separator: "\n") else { continue }
+            x.precautions = fresh.precautions
+            let oldPreference = LibraryRework.preference([parts[0].preference] + parts.map(\.preference))
+            if x.preferenceRaw == oldPreference?.rawValue { x.preferenceRaw = fresh.preference?.rawValue }
+            if x.weightModeRaw == parts[0].options.first?.weightMode?.rawValue ?? parts[0].weightMode?.rawValue {
+                x.weightModeRaw = fresh.weightMode?.rawValue ?? x.weightModeRaw
+            }
+            for (i, o) in options.enumerated() {
+                guard let f = fresh.options.first(where: { $0.sameWay(o) }) else { continue }
+                if o.preference == nil { options[i].preference = f.preference }
+                if o.precautions == nil { options[i].precautions = f.precautions }
+            }
+            if let first = fresh.options.first, let i = options.firstIndex(where: { $0.sameWay(first) }) { options.insert(options.remove(at: i), at: 0) }
+            var nv = v
+            nv.options = options
+            x.variantsJSON = nv.json()
+        }
+    }
+
+    /// Warm-up stretches done one side at a time say so (Claude, 19 Dec: Single Leg Wall Sit had no side mode).
+    func stretchSides() throws {
+        for x in try context.fetch(FetchDescriptor<Exercise>()) where x.sideModeRaw == nil {
+            if let s = Stretches.named(x.name), s.eachSide { x.sideModeRaw = SideMode.eachSide.rawValue }
+        }
     }
 
     /// Merges exercises into one (or renames one): the most used gives its details unless one already has the
@@ -292,14 +338,18 @@ public struct GymStore {
             all.first { Self.key($0.name) == Self.key(name) } ?? all.first { $0.aliases.contains { Self.key($0) == Self.key(name) } }
         }
         var models: [Exercise] = []
-        for n in m.from { if let x = find(n), !models.contains(where: { $0 === x }) { models.append(x) } }
+        for n in m.from {
+            // Every entry spelt this way ("Cat Cow" and "Cat-cow" both), else the one with it as another name.
+            let spelt = all.filter { Self.key($0.name) == Self.key(n) }
+            for x in spelt.isEmpty ? [find(n)].compactMap { $0 } : spelt where !models.contains(where: { $0 === x }) { models.append(x) }
+        }
         guard !models.isEmpty else { return }
         models.sort { ($0.uses?.count ?? 0) > ($1.uses?.count ?? 0) }
         let target = models.first { Self.key($0.name) == Self.key(m.name) } ?? models[0]
         models.removeAll { $0 === target }
         models.insert(target, at: 0)
         let parts = models.map(Self.ref)
-        var merged = LibraryRework.merged(m, parts: parts)
+        var merged = LibraryRework.merged(m, parts: parts, uses: models.map { $0.uses?.count ?? 0 })
         // An other name that is some other exercise's own name would make it ambiguous: left off.
         let others = all.filter { x in !models.contains { $0 === x } }
         merged.aliases.removeAll { a in others.contains { Self.key($0.name) == Self.key(a) } }
@@ -365,6 +415,11 @@ public struct GymStore {
         return last?.equipment ?? ref.options.first?.label
     }
 
+    /// A gym by name, letters only.
+    func gym(named name: String) throws -> Gym? {
+        try context.fetch(FetchDescriptor<Gym>()).first { Self.key($0.name) == Self.key(name) }
+    }
+
     public func library() throws -> ExerciseLibrary {
         ExerciseLibrary(try context.fetch(FetchDescriptor<Exercise>(sortBy: [SortDescriptor(\.name)])).map(Self.ref))
     }
@@ -420,6 +475,7 @@ public struct GymStore {
             if let v = record.humidity { workout.humidity = v }
             if let v = record.weatherCondition { workout.weatherCondition = v }
             if let v = record.weatherSymbol { workout.weatherSymbol = v }
+            if let v = record.gym, workout.gym?.name != v, let g = try gym(named: v) { workout.gym = g }
 
             let blocks = workout.orderedBlocks
             for (bi, b) in record.blocks.enumerated() {
@@ -538,6 +594,7 @@ public struct GymStore {
             if workout.name == "Workout" || workout.name.isEmpty { workout.name = plan.name }
         }
         if workout.estimatedMinutes == nil { workout.estimatedMinutes = plan.estimatedMinutes }
+        if workout.gym == nil, let v = plan.gym, let g = try gym(named: v) { workout.gym = g }
         for (bi, b) in plan.blocks.enumerated() {
             let block = WorkoutBlock(order: first + bi)
             context.insert(block)
@@ -611,6 +668,7 @@ public struct GymStore {
         r.humidity = w.humidity
         r.weatherCondition = w.weatherCondition
         r.weatherSymbol = w.weatherSymbol
+        r.gym = w.gym?.name
         return r
     }
 

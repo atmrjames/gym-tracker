@@ -166,6 +166,9 @@ public extension GymStore {
                 "notes": text(m.notes), "link": text(m.link), "symbol": text(m.symbol), "uses": .number(Double(m.uses?.count ?? 0)),
                 "equipmentOptions": Self.json(LibraryRework.Variants.read(m.variantsJSON).options ?? []),
                 "mergedFrom": list((LibraryRework.Variants.read(m.variantsJSON).mergedFrom ?? []).dropFirst().map(\.name)),
+                "reviewOn": text(m.reviewOn),
+                // strength, mobility or cardio (Claude, 19 Dec: "Mobility" read like a piece of equipment).
+                "category": .string(Self.category(Self.ref(m))),
             ])
         }
         let equipment = try context.fetch(FetchDescriptor<GymEquipment>()).map { q in
@@ -177,7 +180,8 @@ public extension GymStore {
                 "connectivity": text(q.connectivity), "plateKg": .array(q.plateKg.map(JSONValue.number)),
                 "barKg": q.barKg.map(JSONValue.number) ?? .null, "gym": text(q.gym?.name),
                 "setups": Self.json(e.setups ?? []), "photos": .number(Double(q.photos?.count ?? 0)),
-                "loads": .array(e.loads.map(JSONValue.number)),
+                // Only where it isn't availableKg already: plate totals (Claude, 19 Dec: the same list twice).
+                "loads": e.loads == q.availableKg.sorted() ? .null : .array(e.loads.map(JSONValue.number)),
             ])
         }
         let gyms = try context.fetch(FetchDescriptor<Gym>()).map { g in
@@ -188,6 +192,15 @@ public extension GymStore {
             ])
         }
         return exercises + equipment + gyms
+    }
+
+    /// What kind of exercise it is, by its muscles, name and measurement.
+    static func category(_ ref: ExerciseRef) -> String {
+        switch ExerciseClass(ref).region {
+        case .mobility: "mobility"
+        case .cardio: "cardio"
+        default: "strength"
+        }
     }
 
     /// A Codable value as JSON for an upload.
@@ -275,6 +288,7 @@ public extension GymStore {
                 case "preference": x.preferenceRaw = v.string.flatMap { ExercisePreference(rawValue: $0)?.rawValue }
                 case "defaultRestS": x.defaultRestS = v.int
                 case "precautions": x.precautions = v.string
+                case "reviewOn": x.reviewOn = v.string
                 case "notes": x.notes = v.string
                 case "link": x.link = v.string
                 case "symbol": x.symbol = v.string

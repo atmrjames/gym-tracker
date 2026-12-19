@@ -198,6 +198,21 @@ func legacyRows(_ store: GymStore, sessionOrder: [String]) throws -> [FitBodRow]
         #expect(names.isSuperset(of: ["Machine Bench Press", "Dumbbell Bench Press"]) && !names.contains("Bench Press"))
     }
 
+    @Test func secondReworkMergesSpellingsAndSidesStretches() throws {
+        let (_, store) = try makeStore()
+        for n in ["Cat Cow", "Cat-cow", "Dead bugs", "Single Leg Wall Sit"] {
+            let e = Exercise(name: n); store.context.insert(e)
+            let use = WorkoutExercise(order: 0, exerciseName: n); store.context.insert(use); use.exercise = e
+        }
+        try store.context.save()
+        try store.reworkLibrary()
+        let all = try store.context.fetch(FetchDescriptor<Exercise>())
+        #expect(all.filter { $0.name == "Cat Cow" }.count == 1 && !all.contains { $0.name == "Cat-cow" })
+        #expect(all.first { $0.name == "Cat Cow" }?.uses?.count == 2)
+        #expect(all.contains { $0.name == "Dead Bug" })
+        #expect(all.first { $0.name == "Single Leg Wall Sit" }?.sideModeRaw == "eachSide")
+    }
+
     @Test func planRoundTripsThroughTheStore() throws {
         let (_, store) = try makeStore()
         let url = try #require(Bundle.module.url(forResource: "Fixtures/chatgpt-test-plan.csv", withExtension: nil))

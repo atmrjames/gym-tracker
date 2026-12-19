@@ -275,7 +275,14 @@ struct ExerciseDetailView: View {
                     VStack(alignment: .leading, spacing: 4) {
                         Text("Done with").foregroundStyle(.secondary)
                         ForEach(options, id: \.self) { o in
-                            Text("• " + o.label + (o.weightMode.map { " (\(Self.label($0.rawValue).lowercased()))" } ?? ""))
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text("• " + o.label + (o.weightMode.map { " (\(Self.label($0.rawValue).lowercased()))" } ?? ""))
+                                // This way's own say (Claude, 19 Dec): dumbbells low while the machine is fine.
+                                if let p = o.preference {
+                                    Text(ExercisePreferenceSection.label(p)).font(.caption).foregroundStyle(p == .avoid ? .red : .secondary)
+                                }
+                                if let pre = o.precautions { Text(pre).font(.caption).foregroundStyle(.secondary) }
+                            }
                         }
                     }
                 } else {

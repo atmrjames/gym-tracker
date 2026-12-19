@@ -4,7 +4,7 @@
 export const COLUMNS = [
   "FormatVersion", "PlanID", "WorkoutName", "WorkoutDate", "EstMinutes", "Block", "BlockType", "RoundNo", "Order",
   "Exercise", "ExerciseID", "WeightMode", "SideMode", "SetType", "SetNo", "TargetReps", "TargetWeightKg",
-  "TargetDurationS", "TargetRIR", "RestS", "Cue", "Progression", "PlanNote", "SideRestS",
+  "TargetDurationS", "TargetRIR", "RestS", "Cue", "Progression", "PlanNote", "SideRestS", "Gym",
 ];
 const REQUIRED = ["FormatVersion", "PlanID", "WorkoutName", "Block", "BlockType", "RoundNo", "Order", "Exercise", "SetType", "SetNo"];
 const ENUMS: Record<string, string[]> = {
@@ -59,13 +59,18 @@ export function avoidedExercises(contextMarkdown: string | null | undefined): Ma
   if (start < 0) return out;
   for (const line of lines.slice(start + 1)) {
     if (line.startsWith("## ")) break;
-    const m = /^- (.+?)(?:: (.*))?$/.exec(line.trim());
+    // "- Leg Press (review 2026-12-23): physio" — the review date isn't part of the name.
+    const m = /^- (.+?)(?: \(review[^)]*\))?(?:: (.*))?$/.exec(line.trim());
     if (m) out.set(m[1].trim().toLowerCase(), (m[2] ?? "").trim());
   }
   return out;
 }
 
-export function checkPlan(input: string, knownExercises: Set<string> = new Set(), avoided: Map<string, string> = new Map()): PlanCheck {
+/** Ways of doing an exercise he has set to Avoid while the exercise itself is fine: name (lower case) → weight modes. */
+export type AvoidedWays = Map<string, Set<string>>;
+
+export function checkPlan(input: string, knownExercises: Set<string> = new Set(), avoided: Map<string, string> = new Map(),
+  avoidedWays: AvoidedWays = new Map()): PlanCheck {
   const csv = input.replace(/^\s*```[a-z]*\s*\n/i, "").replace(/\n\s*```\s*$/, "").trim();
   const errors: string[] = [];
   const warnings: string[] = [];
@@ -91,6 +96,7 @@ export function checkPlan(input: string, knownExercises: Set<string> = new Set()
   result.name = same("WorkoutName", true);
   result.date = same("WorkoutDate", false);
   if (result.date && !/^\d{4}-\d{2}-\d{2}$/.test(result.date)) errors.push(`WorkoutDate must look like 2026-12-14, not "${result.date}".`);
+  same("Gym", false);
   const est = same("EstMinutes", false);
   if (est && !/^\d+$/.test(est)) errors.push("EstMinutes must be a whole number.");
 
@@ -124,6 +130,12 @@ export function checkPlan(input: string, knownExercises: Set<string> = new Set()
     if (!avoided.has(e.toLowerCase())) continue;
     const why = avoided.get(e.toLowerCase());
     errors.push(`${e} is set to Avoid in the app${why ? ` (${why})` : ""}. Use an alternative for the same muscles.`);
+  }
+  // One way of doing it avoided (dumbbells, say), the others fine (Claude, 19 Dec).
+  for (const r of rows) {
+    const ways = avoidedWays.get((r.Exercise ?? "").toLowerCase());
+    if (ways && r.WeightMode && ways.has(r.WeightMode) && !errors.some((e) => e.startsWith(`${r.Exercise} with WeightMode`)))
+      errors.push(`${r.Exercise} with WeightMode ${r.WeightMode} is set to Avoid in the app. Use another of its equipment options.`);
   }
   if (errors.length > 20) errors.splice(20, errors.length - 20, `…and ${errors.length - 20} more.`);
   return result;

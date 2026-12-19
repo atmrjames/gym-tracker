@@ -111,6 +111,8 @@ public struct WorkoutRecord: Equatable, Codable, Sendable {
     /// WeatherKit's description ("Mostly Cloudy") and its SF Symbol.
     public var weatherCondition: String? = nil
     public var weatherSymbol: String? = nil
+    /// The gym it was (or is to be) done at, by name.
+    public var gym: String? = nil
 
     public init(id: UUID, planID: String? = nil, name: String, status: WorkoutStatus, source: WorkoutSource,
                 plannedFor: String? = nil, startedAt: Date? = nil, estimatedMinutes: Int? = nil, legacyDate: String? = nil,
@@ -179,6 +181,7 @@ public extension WorkoutRecord {
         self.init(id: StableID.make("plan|\(plan.planID)"), planID: plan.planID, name: plan.workoutName, status: .planned,
                   source: .plan, plannedFor: plan.workoutDate, startedAt: nil, estimatedMinutes: plan.estMinutes,
                   legacyDate: nil, blocks: blocks)
+        gym = plan.gym
     }
 }
 

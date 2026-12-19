@@ -27,6 +27,34 @@ struct LibraryReworkTests {
         #expect(Equipment.named("Stability ball")?.setups?.map(\.name) == ["55 cm ball", "65 cm ball"])
     }
 
+    @Test func aWaysOwnPrecautionAndPreferenceStayWithIt() {
+        var machine = ref("Machine Fly", ["Chest fly"], .stack)
+        machine.precautions = "Keep elbows soft."
+        var dumbbell = ref("Dumbbell Fly", ["Dumbbell pairs"], .perSide, pref: .low)
+        dumbbell.precautions = "Keep elbows soft if performed elsewhere.\nUse machine fly instead."
+        let m = LibraryRework.Merge(name: "Chest Fly", from: [], aliases: [], extra: [])
+        // The dumbbell one is first (it had the name), the machine done far more.
+        let r = LibraryRework.merged(m, parts: [dumbbell, machine], uses: [3, 40])
+        #expect(r.weightMode == .stack)
+        #expect(r.equipmentOptions?.first?.label == "Chest fly")
+        #expect(r.preference == nil)
+        #expect(r.precautions == "Keep elbows soft.")
+        let db = r.equipmentOptions?.first { $0.label == "Dumbbell pairs" }
+        #expect(db?.preference == .low && db?.precautions == "Use machine fly instead.")
+        #expect(r.equipmentOptions?.first?.preference == nil)
+    }
+
+    @Test func nearCopiesOfAPrecautionGo() {
+        #expect(LibraryRework.dedupe(["Brace the core.", "brace the core if performed elsewhere", "Slow down."]) == ["Brace the core.", "Slow down."])
+    }
+
+    @Test func clashingNamesAreFound() {
+        var squat = ref("Squat", [], .bodyweight); squat.aliases = ["Bodyweight Squat"]
+        let stretch = ref("Bodyweight squats", [], .bodyweight)
+        let c = ExerciseLibrary.clashes([squat, stretch, ref("Bench Press", [], .stack)])
+        #expect(c.count == 1 && c[0].0 == "Squat" && c[0].1 == "Bodyweight squats")
+    }
+
     @Test func plateTotals() {
         #expect(Equipment.plateTotals(bar: 10, pairs: [5, 2.5]) == [10, 15, 20, 25])
         var e = Equipment(name: "Plate-loaded row", kind: .station, loading: .plates)

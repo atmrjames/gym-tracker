@@ -196,15 +196,19 @@ enum WorkoutEdit {
 
     /// The stretches as exercises in the library, so they're found under Add exercise (James, 17 Dec).
     static func seedStretches(_ context: ModelContext) {
-        let have = Set(((try? context.fetch(FetchDescriptor<Exercise>())) ?? []).map { $0.name.lowercased() })
+        // By name or other name, letters only, so a stretch merged into the library's own entry ("Cat Cow",
+        // once "Cat-cow") isn't added again.
+        func key(_ s: String) -> String { s.lowercased().filter(\.isLetter) }
+        let have = Set(((try? context.fetch(FetchDescriptor<Exercise>())) ?? []).flatMap { [$0.name] + $0.aliases }.map(key))
         var added = false
-        for s in Stretches.all where !have.contains(s.name.lowercased()) {
+        for s in Stretches.all where !have.contains(key(s.name)) {
             let e = Exercise(name: s.name)
             e.measurementRaw = GymCore.Measurement.duration.rawValue
             e.weightModeRaw = WeightMode.bodyweight.rawValue
             e.primaryMuscles = s.muscles.map(\.rawValue)
             e.equipmentNames = ["Mobility"]
             e.notes = s.cue + (s.eachSide ? " Each side." : "")
+            if s.eachSide { e.sideModeRaw = SideMode.eachSide.rawValue }
             e.defaultRestS = 0
             context.insert(e)
             added = true

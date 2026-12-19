@@ -6,6 +6,8 @@ import { type Change, InputError, type Target } from "./model";
 
 export type LibraryKind = "exercise" | "equipment" | "gym" | "day" | "setting";
 export const LIBRARY_KINDS: LibraryKind[] = ["exercise", "equipment", "gym", "day", "setting"];
+/** Also stored, not edited: equipment photos, small JPEGs the app sends so Claude can look at a setup (19 Dec). */
+export const STORED_KINDS: string[] = [...LIBRARY_KINDS, "photo"];
 /** Library changes carry this in place of a workout uid. */
 export const LIBRARY = "library";
 /** A library exercise's change target, apart from an exercise in a workout ("exercise"). */
@@ -14,7 +16,7 @@ export const kindFor = (target: Target): LibraryKind => (target === "exerciseDef
 
 /** One uploaded item: an exercise or a piece of equipment by uid, a day by its date, a setting by its name. */
 export interface LibraryItem {
-  kind: LibraryKind;
+  kind: LibraryKind | "photo";
   key: string;
   doc?: Record<string, unknown>;
   deleted?: boolean;
@@ -25,7 +27,8 @@ const MUSCLES = ["chest", "frontDelts", "sideDelts", "rearDelts", "rotatorCuff",
 export const DAY_PLANS = ["gym", "run", "run-z2", "run-z3", "run-all-out", "swim", "walk", "football", "golf", "other", "rest",
   "break", "injured", "sick", "holiday", "busy", "cycle-indoor", "cycle-outdoor"];
 
-type Spec = { kind: "string" | "text" | "strings" | "muscles" | "num" | "nums" | "int" | "bool" | "enum" | "options" | "setups"; values?: string[]; nullable?: boolean };
+type Spec = { kind: "string" | "text" | "strings" | "muscles" | "num" | "nums" | "int" | "bool" | "enum" | "options" | "setups" | "date"; values?: string[]; nullable?: boolean };
+const PREFERENCES = ["preferred", "occasional", "low", "avoid"];
 const WEIGHT_MODES = ["stack", "total", "perSide", "bodyweight", "bodyweightPlus", "assisted"];
 
 /** What Claude may set on each kind. Read-only fields the app uploads (uses, muscle group) aren't here. */
@@ -40,7 +43,8 @@ export const FIELDS: Record<LibraryKind, Record<string, Spec>> = {
     primaryMuscles: { kind: "muscles" },
     secondaryMuscles: { kind: "muscles" },
     tertiaryMuscles: { kind: "muscles" },
-    preference: { kind: "enum", values: ["preferred", "occasional", "low", "avoid"], nullable: true },
+    preference: { kind: "enum", values: PREFERENCES, nullable: true },
+    reviewOn: { kind: "date", nullable: true },
     defaultRestS: { kind: "int", nullable: true },
     precautions: { kind: "text", nullable: true },
     notes: { kind: "text", nullable: true },
@@ -73,7 +77,7 @@ export const FIELDS: Record<LibraryKind, Record<string, Spec>> = {
     order: { kind: "int" },
     copyEquipmentFrom: { kind: "string" },
   },
-  day: { plan: { kind: "enum", values: DAY_PLANS } },
+  day: { plan: { kind: "enum", values: DAY_PLANS, nullable: true }, note: { kind: "text", nullable: true } },
   setting: { value: { kind: "bool" } },
 };
 
@@ -105,15 +109,24 @@ function check(kind: LibraryKind, field: string, v: unknown): unknown {
       return [...new Set(v as number[])].sort((a, b) => a - b);
     case "int": if (!Number.isInteger(v) || (v as number) < 0) throw bad("a whole number of 0 or more"); return v;
     case "bool": if (typeof v !== "boolean") throw bad("true or false"); return v;
+    case "date": if (typeof v !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(v)) throw bad("a date like 2026-12-23"); return v;
     case "enum": if (!spec.values!.includes(v as string)) throw bad(`one of ${spec.values!.join(", ")}`); return v;
     case "options": {
       // [{equipment: ["Press station"], weightMode: "stack"}, {equipment: ["Dumbbell pairs", "Adjustable bench"], weightMode: "perSide"}]
-      if (!Array.isArray(v)) throw bad("a list of {equipment: [names], weightMode}");
+      // Each way may carry its own preference and precautions (Claude, 19 Dec), e.g. dumbbells low, machine normal.
+      if (!Array.isArray(v)) throw bad("a list of {equipment: [names], weightMode, preference?, precautions?}");
       return v.map((o) => {
-        const e = (o as { equipment?: unknown }).equipment, m = (o as { weightMode?: unknown }).weightMode;
+        const x = o as { equipment?: unknown; weightMode?: unknown; preference?: unknown; precautions?: unknown };
+        const e = x.equipment, m = x.weightMode;
         if (!Array.isArray(e) || e.some((s) => typeof s !== "string")) throw bad("a list of {equipment: [names], weightMode}");
         if (m !== undefined && m !== null && !WEIGHT_MODES.includes(m as string)) throw bad(`weightMode one of ${WEIGHT_MODES.join(", ")}`);
-        return m ? { equipment: (e as string[]).map((s) => s.trim()).filter(Boolean), weightMode: m } : { equipment: (e as string[]).map((s) => s.trim()).filter(Boolean) };
+        if (x.preference !== undefined && x.preference !== null && !PREFERENCES.includes(x.preference as string)) throw bad(`preference one of ${PREFERENCES.join(", ")}`);
+        if (x.precautions !== undefined && x.precautions !== null && typeof x.precautions !== "string") throw bad("precautions as text");
+        const out: Record<string, unknown> = { equipment: (e as string[]).map((s) => s.trim()).filter(Boolean) };
+        if (m) out.weightMode = m;
+        if (x.preference) out.preference = x.preference;
+        if (x.precautions) out.precautions = x.precautions;
+        return out;
       });
     }
     case "setups": {
@@ -138,6 +151,22 @@ function pick(obj: Record<string, unknown>, keys: string[]): Record<string, unkn
   const out: Record<string, unknown> = {};
   for (const k of keys) out[k] = obj[k] === undefined ? null : obj[k];
   return out;
+}
+
+/** Letters only with a plural s off, as the app compares names: "Bodyweight squats" and "Bodyweight Squat" clash. */
+export function clashKey(s: string): string {
+  let k = s.toLowerCase().replace(/[^a-z]/g, "");
+  if (k.length > 4 && k.endsWith("sses")) k = k.slice(0, -2);
+  else if (k.length > 3 && k.endsWith("s") && !k.endsWith("ss")) k = k.slice(0, -1);
+  return k;
+}
+
+/** Other exercises sharing a name or other name with these names (Claude, 19 Dec: an Avoid on one missed the other). */
+export function clashesWith(items: LibraryItem[], names: string[], exceptKey?: string): string[] {
+  const keys = new Set(names.map(clashKey).filter(Boolean));
+  return items.filter((i) => i.kind === "exercise" && !i.deleted && i.key !== exceptKey)
+    .filter((i) => [String(i.doc?.name ?? ""), ...((i.doc?.aliases as string[] | undefined) ?? [])].some((n) => keys.has(clashKey(n))))
+    .map((i) => String(i.doc?.name));
 }
 
 /** Finds an item by its key, or an exercise or piece of equipment by name (or an exercise's other names). */
@@ -198,6 +227,13 @@ export function libraryChange(items: LibraryItem[], kind: LibraryKind, action: "
     if (!key) throw new InputError(kind === "day" ? "key is the day, like 2026-12-19" : "key is the setting's name");
     if (existing) return { ...base, targetKey: existing.key, op: "update", before: pick(existing.doc ?? {}, keys), after };
     return { ...base, targetKey: key, op: "insert", before: null, after: { doc: after } };
+  }
+
+  // A name or other name another exercise already answers to is refused (Claude, 19 Dec).
+  if (kind === "exercise" && (after.name || after.aliases)) {
+    const names = [...(after.name ? [after.name as string] : []), ...((after.aliases as string[] | undefined) ?? [])];
+    const clash = clashesWith(items, names, existing?.key).filter((n) => !(action === "update" && n === existing?.doc?.name));
+    if (clash.length) throw new InputError(`${names.join(", ")} would clash with ${clash.join(", ")}: an Avoid on one could miss the other. Merge them (action merge), or pick another name.`);
   }
 
   if (action === "update") {

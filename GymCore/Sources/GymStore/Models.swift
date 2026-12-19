@@ -98,6 +98,8 @@ import GymCore
     public var secondaryMuscles: [String] = []
     public var tertiaryMuscles: [String] = []
     public var preferenceRaw: String?
+    /// When a temporary preference is due for review, as "2026-12-23" (Claude, 19 Dec: Avoid until the physio).
+    public var reviewOn: String?
     public var defaultRestS: Int?
     public var precautions: String?
     public var notes: String?

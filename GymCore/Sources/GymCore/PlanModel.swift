@@ -65,6 +65,8 @@ public struct Plan: Equatable, Sendable {
     public var workoutName: String
     public var workoutDate: String?
     public var estMinutes: Int?
+    /// Which gym it's for, by name (Claude, 19 Dec: needed once there's a second gym). Optional column Gym.
+    public var gym: String? = nil
     public var rows: [PlanRow]
     /// Ramp-only or warm-up-only single blocks linked to the block holding the same exercise next (spec section 14).
     public var linkedBlocks: [Int: Int]

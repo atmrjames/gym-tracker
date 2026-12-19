@@ -30,7 +30,7 @@ public enum LibraryRework {
     }
 
     /// Bump when the list below changes, so the store runs it again (it's safe to run twice).
-    public static let version = 1
+    public static let version = 2   // 2: the duplicates Claude found, per-option preferences, tidier precautions
 
     public struct Group: Sendable {
         public var name: String
@@ -100,6 +100,12 @@ public enum LibraryRework {
         Group("Seated Rear Delt Raise", ["Seated Dumbbell Rear Delt Raise"]),
         Group("Standing Calf Raise", ["Standing Dumbbell Calf Raise"]),
         Group("Wide Curl", ["Dumbbell Wide Curls"]),
+        // Warm-up stretches that were already in the library under another spelling (Claude's review, 19 Dec).
+        Group("Dead Bug", ["Dead Bug", "Dead bugs"]),
+        Group("Cat Cow", ["Cat Cow", "Cat-cow"]),
+        Group("Glute Bridge", ["Glute Bridge", "Glute bridges"]),
+        Group("Thoracic Rotation", ["Thoracic Rotation", "Thoracic rotations"]),
+        Group("Wall Slide", ["Wall Slide Stretch", "Wall slides"], aliases: ["Wall Slide Stretch", "Wall slides"]),
     ]
 
     /// Exercises from the cable machine's charts and the speed bag, added when missing (James, 19 Dec photos).
@@ -157,8 +163,11 @@ public enum LibraryRework {
             let names = present + (present.contains(target) || library.match(target) == nil ? [] : [target])
             let ref = library.match(target)
             let needsAliases = g.aliases.contains { a in !(ref?.aliases ?? []).contains { ExerciseLibrary.key($0) == ExerciseLibrary.key(a) } }
-            let needsExtra = g.extra.contains { o in !(ref?.options ?? []).contains(o) }
-            if names == [target], ref?.name == g.name, !needsAliases, !needsExtra { continue }
+            let needsExtra = g.extra.contains { o in !(ref?.options ?? []).contains { $0.sameWay(o) } }
+            // Two entries spelt alike ("Cat Cow" and "Cat-cow") look like one to match(): count them by name.
+            let keys = Set(g.from.map(ExerciseLibrary.key) + [ExerciseLibrary.key(g.name)])
+            let spelt = library.exercises.filter { keys.contains(ExerciseLibrary.key($0.name)) }.count
+            if names == [target], ref?.name == g.name, !needsAliases, !needsExtra, spelt < 2 { continue }
             out.append(Merge(name: g.name, from: names, aliases: g.aliases, extra: g.extra))
             names.forEach { taken.insert(ExerciseLibrary.key($0)) }
         }
@@ -200,8 +209,28 @@ public enum LibraryRework {
         prefs.contains(.avoid) ? .avoid : prefs.first ?? nil
     }
 
-    /// The merged exercise from its parts (most used first), as a library entry. Equipment becomes options.
-    public static func merged(_ m: Merge, parts: [ExerciseRef]) -> ExerciseRef {
+    /// A precaution line reduced to what it says, so near-copies compare equal: "Keep elbows soft if performed
+    /// elsewhere." and "keep elbows soft" (Claude's review, 19 Dec: Bench Press had three of one line).
+    static func gist(_ line: String) -> String {
+        var t = line.lowercased().trimmingCharacters(in: .whitespacesAndNewlines)
+        for tail in [" if performed elsewhere", " if done elsewhere", " when performed elsewhere", " elsewhere"] {
+            t = t.replacingOccurrences(of: tail, with: "")
+        }
+        return t.filter { $0.isLetter || $0.isNumber || $0 == " " }.split(separator: " ").joined(separator: " ")
+    }
+
+    /// Precaution lines with near-copies taken out, the shortest wording of each kept, in first-seen order.
+    public static func dedupe(_ lines: [String]) -> [String] {
+        var out: [String] = []
+        for l in lines.flatMap({ $0.split(separator: "\n").map { String($0).trimmingCharacters(in: .whitespaces) } }) where !l.isEmpty {
+            if let i = out.firstIndex(where: { gist($0) == gist(l) }) { if l.count < out[i].count { out[i] = l } } else { out.append(l) }
+        }
+        return out
+    }
+
+    /// The merged exercise from its parts (target first, then most used), as a library entry. Equipment becomes
+    /// options; `uses` (one count per part, when known) picks the default way: the one done most.
+    public static func merged(_ m: Merge, parts: [ExerciseRef], uses: [Int] = []) -> ExerciseRef {
         var r = parts.first { ExerciseLibrary.key($0.name) == ExerciseLibrary.key(m.name) } ?? parts[0]
         r.name = m.name
         var aliases: [String] = []
@@ -211,7 +240,7 @@ public enum LibraryRework {
         }
         r.aliases = aliases
         var options: [EquipmentOption] = []
-        for o in parts.flatMap(\.options) + m.extra where !options.contains(o) { options.append(o) }
+        for o in parts.flatMap(\.options) + m.extra where !options.contains(where: { $0.sameWay(o) }) { options.append(o) }
         r.equipmentOptions = options.count > 1 ? options : nil
         var byName = r.optionByName ?? [:]
         for p in parts {
@@ -220,14 +249,32 @@ public enum LibraryRework {
         }
         r.optionByName = byName.isEmpty ? nil : byName
         r.equipmentNames = options.flatMap(\.equipment).reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }
+        // The way done most is the default, first in the list (Claude, 19 Dec: the fly defaulted to dumbbells).
+        let most = uses.count == parts.count ? (uses.indices.max { uses[$0] < uses[$1] } ?? 0) : 0
+        if most != 0, let o = parts[most].options.first, let i = options.firstIndex(where: { $0.sameWay(o) }) {
+            options.insert(options.remove(at: i), at: 0)
+        }
         r.weightMode = options.first?.weightMode ?? r.weightMode
         for p in parts {
             for x in p.primaryMuscles where !r.primaryMuscles.contains(x) && !r.secondaryMuscles.contains(x) { r.secondaryMuscles.append(x) }
         }
         r.secondaryMuscles.removeAll { r.primaryMuscles.contains($0) }
-        r.preference = preference([r.preference] + parts.map(\.preference))
-        let precautions = parts.compactMap(\.precautions).reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }
-        r.precautions = precautions.isEmpty ? nil : precautions.joined(separator: "\n")
+        let prefs = parts.map(\.preference)
+        r.preference = prefs.contains(.avoid) ? .avoid : prefs[most]
+        // Precautions: what holds for several of them stays on the exercise; what only one of them had goes on
+        // its own way of doing it, with its preference where that differs (Claude, 19 Dec).
+        let lines = parts.map { dedupe([$0.precautions ?? ""]) }
+        let shared = dedupe(lines.flatMap { $0 }).filter { l in options.count < 2 || lines.filter { $0.contains { gist($0) == gist(l) } }.count > 1 }
+        r.precautions = shared.isEmpty ? nil : shared.joined(separator: "\n")
+        if options.count > 1 {
+            for (i, p) in parts.enumerated() {
+                guard let own = p.options.first, let j = options.firstIndex(where: { $0.sameWay(own) }) else { continue }
+                let mine = lines[i].filter { l in !shared.contains { gist($0) == gist(l) } }
+                if !mine.isEmpty { options[j].precautions = dedupe([options[j].precautions ?? ""] + mine).joined(separator: "\n") }
+                if p.preference != r.preference, options[j].preference == nil { options[j].preference = p.preference }
+            }
+            r.equipmentOptions = options
+        }
         let notes = parts.compactMap { p in p.notes.map { parts.count > 1 && p.name != m.name ? "\(p.name): \($0)" : $0 } }
         r.notes = notes.isEmpty ? nil : notes.joined(separator: "\n")
         r.link = parts.compactMap(\.link).first

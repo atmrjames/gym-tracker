@@ -159,10 +159,37 @@ struct ExercisePreferenceSection: View {
             }
             .pickerStyle(.segmented)
             .listRowSeparator(.hidden)
+            // A temporary priority (an Avoid until the physio review) comes up for a look on its date (Claude, 19 Dec).
+            if !exercise.priority.isEmpty {
+                Toggle("Review on a date", isOn: Binding(get: { exercise.reviewOn != nil }, set: { on in
+                    exercise.reviewOn = on ? DayPlan.key(Calendar.current.date(byAdding: .day, value: 7, to: .now)!) : nil
+                    save()
+                }))
+                if let key = exercise.reviewOn, let date = DayPlan.date(fromKey: key) {
+                    DatePicker("Review", selection: Binding(get: { date }, set: { exercise.reviewOn = DayPlan.key($0); save() }),
+                               displayedComponents: .date)
+                    if date <= .now { Label("Due for review", systemImage: "exclamationmark.circle").foregroundStyle(.orange) }
+                }
+            }
         } header: {
             Text("Priority")
         } footer: {
             Text(Self.explain(exercise.priority))
+        }
+    }
+
+    private func save() {
+        try? context.save()
+        Exporter.shared.schedule()
+    }
+
+    /// "Avoid with this", "Low priority with this", for one way of doing an exercise.
+    static func label(_ p: ExercisePreference) -> String {
+        switch p {
+        case .avoid: "Avoid with this"
+        case .low: "Low priority with this"
+        case .preferred: "Preferred with this"
+        case .occasional: "Normal with this"
         }
     }
 

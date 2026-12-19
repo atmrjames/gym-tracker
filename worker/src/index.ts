@@ -2,7 +2,7 @@
 //   POST /mcp      MCP (streamable HTTP, JSON responses, stateless) for the Claude custom connector. Key: CLAUDE_KEY.
 //   /api/...       sync for the app. Key: APP_KEY.
 // Each key only opens its own side, and both are compared in constant time.
-import { LIBRARY_KINDS, type LibraryItem } from "./library";
+import { STORED_KINDS, type LibraryItem } from "./library";
 import { checkActivity, checkWorkout, InputError } from "./model";
 import * as store from "./store";
 import type { Env } from "./store";
@@ -60,6 +60,9 @@ async function rpc(env: Env, req: RpcRequest): Promise<unknown | undefined> {
       if (!tool) return fail(-32602, `Unknown tool: ${name}`);
       try {
         const out = await tool.run(env, (req.params?.arguments as Record<string, unknown>) ?? {});
+        // A tool can answer with MCP content of its own (an equipment photo as an image).
+        const own = (out as { content?: unknown[] } | null)?.content;
+        if (out && typeof out === "object" && Array.isArray(own) && (out as { mcpContent?: boolean }).mcpContent) return reply({ content: own });
         return reply({ content: [{ type: "text", text: typeof out === "string" ? out : JSON.stringify(out) }] });
       } catch (e) {
         const message = e instanceof InputError ? e.message : "The gym server hit an error. Try again, or tell James.";
@@ -149,7 +152,7 @@ async function api(request: Request, env: Env, path: string): Promise<Response> 
 
 function checkLibraryItem(v: unknown): LibraryItem {
   const i = v as LibraryItem;
-  if (!i || typeof i !== "object" || !LIBRARY_KINDS.includes(i.kind) || typeof i.key !== "string" || !i.key)
+  if (!i || typeof i !== "object" || !STORED_KINDS.includes(i.kind) || typeof i.key !== "string" || !i.key)
     throw new InputError("each item needs kind (exercise, equipment, gym, day or setting) and key");
   if (!i.deleted && (typeof i.doc !== "object" || i.doc === null)) throw new InputError(`${i.kind} ${i.key}: doc is required`);
   return { kind: i.kind, key: i.key, doc: i.doc ?? {}, deleted: i.deleted === true };

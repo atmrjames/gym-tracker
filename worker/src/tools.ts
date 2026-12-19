@@ -1,8 +1,8 @@
 // The MCP tools Claude sees. Reads cover the whole log; writes are plans and recorded, undoable log edits.
 import { addExerciseChange, deleteSetChange, EDITABLE, insertSetChange, inverse, moveSetChange, removeExerciseChange, updateChange } from "./edits";
-import { DAY_PLANS, FIELDS, isLibraryChange, kindFor, LIBRARY_KINDS, libraryChange, type LibraryKind, mergeChange, SETTINGS } from "./library";
+import { clashesWith, clashKey, DAY_PLANS, FIELDS, isLibraryChange, kindFor, LIBRARY, LIBRARY_KINDS, libraryChange, type LibraryItem, type LibraryKind, mergeChange, SETTINGS } from "./library";
 import { type Change, type ExerciseDoc, InputError, type WorkoutDoc } from "./model";
-import { avoidedExercises, checkPlan } from "./plan";
+import { type AvoidedWays, avoidedExercises, checkPlan } from "./plan";
 import * as store from "./store";
 import type { Env } from "./store";
 
@@ -61,19 +61,44 @@ function summary(doc: WorkoutDoc) {
   };
 }
 
+/** The context pack without its long tail of exercises not done in 6 months (Claude, 19 Dec: 53 KB, mostly that). */
+export function compactContext(markdown: string): string {
+  const lines = markdown.split("\n");
+  const start = lines.findIndex((l) => l.trim() === "## Other exercises in the library");
+  if (start < 0) return markdown;
+  let end = lines.findIndex((l, i) => i > start && l.startsWith("## "));
+  if (end < 0) end = lines.length;
+  const count = lines.slice(start, end).filter((l) => l.startsWith("- ")).length;
+  return [...lines.slice(0, start), "## Other exercises in the library", "",
+    `${count} more exercises, not done in the last 6 months: get_library kind exercise lists them all (query filters by name), or get_context with full true.`, "",
+    ...lines.slice(end)].join("\n");
+}
+
+/** Equipment names (and other names, and setups) some gym has, letters only. */
+function equipmentKeys(equipment: LibraryItem[]): Set<string> {
+  const out = new Set<string>();
+  for (const e of equipment.filter((i) => !i.deleted)) {
+    for (const n of [e.doc?.name, ...((e.doc?.aliases as string[] | undefined) ?? []),
+      ...((e.doc?.setups as { name?: string }[] | undefined) ?? []).map((x) => x.name)]) if (typeof n === "string") out.add(clashKey(n));
+  }
+  return out;
+}
+const NOT_GEAR = new Set(["mobility", "bodyweight", "none", "noequipment"].map(clashKey));
+
 export const TOOLS: Tool[] = [
   {
     name: "get_context",
     title: "Read the gym context pack",
-    description: "Start here. The app's context pack (GymApp_Context.md): exercise library and names to use, gym equipment and available loads, plan CSV rules and example, cycle, streak, recovery, recent training. Also says when the app last synced. You can change nearly everything in the app: plans (save_plan, and edit_set, add_set, delete_set, remove_exercise on a planned workout), the exercise library, equipment, days on the calendar and settings (get_library, edit_library), and logged workouts. Every change is listed in the app and can be undone.",
-    inputSchema: obj({}),
+    description: "Start here. The app's context pack (GymApp_Context.md), short by default (full true adds every other exercise in the library): exercises done in the last 6 months and names to use, gym equipment and available loads, plan CSV rules and example, cycle, streak, recovery, recent training. Also says when the app last synced. You can change nearly everything in the app: plans (save_plan, and edit_set, add_set, delete_set, remove_exercise on a planned workout), the exercise library, equipment, days on the calendar and settings (get_library, edit_library), and logged workouts. Every change is listed in the app and can be undone.",
+    inputSchema: obj({ full: { type: "boolean", description: "Include the list of every other exercise in the library (long). Default false: get_library has them." } }),
     annotations: read,
-    async run(env) {
+    async run(env, a) {
       const ctx = await store.getContext(env);
       const counts = await env.DB.prepare(
         "SELECT (SELECT COUNT(*) FROM workouts WHERE deleted = 0) AS workouts, (SELECT COUNT(*) FROM activities WHERE deleted = 0) AS activities, (SELECT MAX(updated_at) FROM workouts) AS lastWorkoutSync",
       ).first();
-      return { contextUpdatedAt: ctx?.updated_at ?? null, ...counts, contextPack: ctx?.markdown ?? "The app hasn't uploaded its context pack yet." };
+      const md = ctx?.markdown ? (a.full === true ? ctx.markdown : compactContext(ctx.markdown)) : "The app hasn't uploaded its context pack yet.";
+      return { contextUpdatedAt: ctx?.updated_at ?? null, ...counts, contextPack: md };
     },
   },
   {
@@ -184,17 +209,23 @@ export const TOOLS: Tool[] = [
   {
     name: "save_plan",
     title: "Send a workout plan to the app",
-    description: "Saves a workout plan for the app, as the app's plan CSV (FormatVersion 1, one row per set; the rules and an example are in get_context). Checked straight away: errors come back to fix, and nothing is saved until it passes. The app offers the plan when he taps Start on its WorkoutDate (or any day if blank), with its own review first. Saving the same PlanID again replaces it, also after he has opened it in the app, as long as he hasn't started it: on its next sync the app swaps the planned workout for the new version (his own edits to it go too, so read it first: list_workouts with status planned, then get_workout). A workout already started keeps its version, and the new one shows as dismissed in list_plans. For a small change to a planned workout (a weight, reps, rest), edit_set on its target fields is quicker and can be undone. Exercises he has set to Avoid are refused.",
+    description: "Saves a workout plan for the app, as the app's plan CSV (FormatVersion 1, one row per set; the rules and an example are in get_context; an optional Gym column names the gym it's for). Checked straight away: errors come back to fix, and nothing is saved until it passes. The app offers the plan when he taps Start on its WorkoutDate (or any day if blank), with its own review first. Saving the same PlanID again replaces it, also after he has opened it in the app, as long as he hasn't started it: on its next sync the app swaps the planned workout for the new version (his own edits to it go too, so read it first: list_workouts with status planned, then get_workout). A workout already started keeps its version, and the new one shows as dismissed in list_plans. For a small change to a planned workout (a weight, reps, rest), edit_set on its target fields is quicker and can be undone. Exercises he has set to Avoid are refused.",
     inputSchema: obj({ csv: { type: "string", description: "The plan CSV, header row first." }, note: { type: "string", description: "Optional note shown with the plan in the app." } }, ["csv"]),
     annotations: write(false),
     async run(env, a) {
       const context = (await store.getContext(env)) as { markdown?: string } | null;
       const avoided = avoidedExercises(context?.markdown);
+      const ways: AvoidedWays = new Map();
       for (const i of await store.getLibrary(env, "exercise")) {
-        if (i.deleted || i.doc?.preference !== "avoid") continue;
-        for (const n of [i.doc.name as string, ...((i.doc.aliases as string[] | undefined) ?? [])]) avoided.set(n.toLowerCase(), String(i.doc.notes ?? "").split("\n")[0]);
+        if (i.deleted) continue;
+        const names = [i.doc?.name as string, ...((i.doc?.aliases as string[] | undefined) ?? [])].filter(Boolean);
+        const modes = ((i.doc?.equipmentOptions as { weightMode?: string; preference?: string }[] | undefined) ?? [])
+          .filter((o) => o.preference === "avoid" && o.weightMode).map((o) => o.weightMode!);
+        if (modes.length) for (const n of names) ways.set(n.toLowerCase(), new Set(modes));
+        if (i.doc?.preference !== "avoid") continue;
+        for (const n of names) avoided.set(n.toLowerCase(), String(i.doc.notes ?? "").split("\n")[0]);
       }
-      const check = checkPlan(str(a, "csv")!, await store.knownExercises(env), avoided);
+      const check = checkPlan(str(a, "csv")!, await store.knownExercises(env), avoided, ways);
       if (check.errors.length) throw new InputError(`Plan not saved. Fix these and send it again:\n- ${check.errors.join("\n- ")}`);
       await store.savePlan(env, { planId: check.planId!, name: check.name, date: check.date, csv: check.csv, note: str(a, "note", false) });
       return { saved: true, planId: check.planId, workoutName: check.name, workoutDate: check.date ?? null, rows: check.rows, exercises: check.exercises, warnings: check.warnings };
@@ -336,25 +367,65 @@ export const TOOLS: Tool[] = [
         .filter((i) => !q || i.key.toLowerCase().startsWith(q) || String(i.doc?.name ?? "").toLowerCase().includes(q)
           || ((i.doc?.aliases as string[] | undefined) ?? []).some((n) => n.toLowerCase().includes(q)));
       if (!items.length && !q) return { items: [], note: "Nothing uploaded yet: the app sends its library on its next sync after it's updated." };
-      const out: Record<string, unknown> = { items: items.map((i) => ({ key: i.key, ...i.doc })) };
+      let list: Record<string, unknown>[] = items.map((i) => ({ key: i.key, ...i.doc }));
+      if (kind === "exercise") {
+        // What Claude's 19 Dec review found by hand: names another exercise shares, equipment no gym has.
+        const all = await store.getLibrary(env, "exercise");
+        const have = equipmentKeys(await store.getLibrary(env, "equipment"));
+        list = list.map((x) => {
+          const names = [String(x.name ?? ""), ...((x.aliases as string[] | undefined) ?? [])];
+          const clash = clashesWith(all, names, String(x.key));
+          const gear = ((x.equipmentOptions as { equipment?: string[] }[] | undefined)?.flatMap((o) => o.equipment ?? []) ?? (x.equipmentNames as string[] | undefined) ?? []);
+          const missing = have.size ? [...new Set(gear.filter((g) => !have.has(clashKey(g)) && !NOT_GEAR.has(clashKey(g))))] : [];
+          return { ...x, ...(clash.length ? { clashesWith: clash } : {}), ...(missing.length ? { noGymHas: missing } : {}) };
+        });
+      }
+      if (kind === "equipment") list = list.map(({ loads, ...x }) => (loads == null ? x : { ...x, loads }));
+      const out: Record<string, unknown> = { items: list };
       if (kind === "setting") out.settings = SETTINGS;
+      if (kind === "equipment") out.note = "photos is how many photos the app has of it: get_equipment_photo shows them.";
       return out;
+    },
+  },
+  {
+    name: "get_equipment_photo",
+    title: "Look at equipment photos",
+    description: "The photos James took of a piece of equipment in the app (a setup, its handles, the weight chart), as images, to check how it's set up. equipment is its key or name from get_library; index picks one photo (from 1), else the first three.",
+    inputSchema: obj({ equipment: { type: "string" }, index: { type: "integer" } }, ["equipment"]),
+    annotations: read,
+    async run(env, a) {
+      const name = str(a, "equipment")!;
+      const pieces = (await store.getLibrary(env, "equipment")).filter((i) => !i.deleted);
+      const k = name.trim().toLowerCase();
+      const piece = pieces.find((i) => i.key.toLowerCase() === k) ?? pieces.find((i) => String(i.doc?.name ?? "").toLowerCase() === k)
+        ?? pieces.find((i) => ((i.doc?.aliases as string[] | undefined) ?? []).some((n) => n.toLowerCase() === k));
+      if (!piece) throw new InputError(`No equipment ${name}. get_library kind equipment lists it.`);
+      const photos = (await store.getLibrary(env, "photo")).filter((p) => !p.deleted && p.doc?.equipment === piece.key)
+        .sort((x, y) => Number(x.doc?.order ?? 0) - Number(y.doc?.order ?? 0));
+      if (!photos.length) return `No photos of ${piece.doc?.name} have reached the server yet${Number(piece.doc?.photos ?? 0) ? " (the app sends them on its next sync)" : ""}.`;
+      const index = a.index === undefined ? undefined : int(a, "index", 1, photos.length);
+      const chosen = index ? [photos[index - 1]] : photos.slice(0, 3);
+      const content: unknown[] = [{ type: "text", text: `${piece.doc?.name}: ${photos.length} photo${photos.length === 1 ? "" : "s"}. ` +
+        chosen.map((p, i) => `${index ?? i + 1}: ${[p.doc?.setupName, p.doc?.caption, p.doc?.takenAt].filter(Boolean).join(", ") || "no caption"}`).join("; ") }];
+      for (const p of chosen) content.push({ type: "image", data: String(p.doc?.jpeg ?? ""), mimeType: "image/jpeg" });
+      return { mcpContent: true, content };
     },
   },
   {
     name: "edit_library",
     title: "Change the app's library",
-    description: `Creates, changes or deletes an exercise, a piece of equipment or a gym, merges exercises, plans a day on the calendar, or changes a setting. Recorded with before and after; the app applies it on its next sync and lists it under Edits from Claude, and undo_change reverses it (a merge's undo splits them back).
-- exercise: key is its key or name (from get_library). Fields: ${Object.keys(FIELDS.exercise).join(", ")}. preference: preferred, occasional (normal), low, avoid, or null for normal; avoided exercises are refused in plans. Muscles: chest, frontDelts, sideDelts, rearDelts, rotatorCuff, lats, upperBack, traps, lowerBack, biceps, triceps, forearms, abs, obliques, hipFlexors, glutes, quads, hamstrings, adductors, abductors, calves. notes are his own notes: read them first and keep what's there. An exercise any workout uses can't be deleted; avoid it instead.
-  Exercise names carry no equipment (Bench Press, not Machine Bench Press). equipmentOptions: the ways one exercise is done, e.g. [{"equipment":["Press station"],"weightMode":"stack"},{"equipment":["Dumbbell pairs","Adjustable bench"],"weightMode":"perSide"}]; he picks one when logging. action merge: key is the exercise to keep, fields {from: [other exercise names], name?: new name}; their history moves over keeping its equipment, and their names become other names.
+    description: `Creates, changes or deletes an exercise, a piece of equipment or a gym, merges exercises, plans a day on the calendar, or changes a setting. keys (instead of key) sets the same fields on many at once. Recorded with before and after; the app applies it on its next sync and lists it under Edits from Claude, and undo_change reverses it (a merge's undo splits them back).
+- exercise: key is its key or name (from get_library). Fields: ${Object.keys(FIELDS.exercise).join(", ")}. preference: preferred, occasional (normal), low, avoid, or null for normal; avoided exercises are refused in plans. reviewOn: a date (2026-12-23) when a temporary preference is due for a look, e.g. an Avoid until a physio review; the context pack flags it once due. A name or other name that another exercise already has is refused: merge them instead. get_library shows clashesWith and noGymHas (equipment no gym has) where they apply, and category (strength, mobility, cardio). Muscles: chest, frontDelts, sideDelts, rearDelts, rotatorCuff, lats, upperBack, traps, lowerBack, biceps, triceps, forearms, abs, obliques, hipFlexors, glutes, quads, hamstrings, adductors, abductors, calves. notes are his own notes: read them first and keep what's there. An exercise any workout uses can't be deleted; avoid it instead.
+  Exercise names carry no equipment (Bench Press, not Machine Bench Press). equipmentOptions: the ways one exercise is done, e.g. [{"equipment":["Press station"],"weightMode":"stack"},{"equipment":["Dumbbell pairs","Adjustable bench"],"weightMode":"perSide","preference":"low","precautions":"Use the machine instead"}]; he picks one when logging. A way's own preference and precautions apply to it only (avoid on a way refuses plans with that WeightMode); the first is the default. action merge: key is the exercise to keep, fields {from: [other exercise names], name?: new name}; their history moves over keeping its equipment, and their names become other names.
 - equipment: key is its key or name. Fields: ${Object.keys(FIELDS.equipment).join(", ")}. kind: weightStack, freeWeights, station, cardio, accessory. loading: stack, pairs (dumbbells: weight per hand), single, plates (plateKg one entry per pair, plus barKg), none. availableKg: every weight it offers, in kg (per dumbbell for pairs). gym: the gym's name (the same piece can be in two gyms). setups: the whole list, [{name, accessories, settings, availableKg (only if not the piece's), notes}], e.g. the pulley station's High pulley, Mid pulley, Low pulley, Chest fly, Leg extension and curl, Leg press, or a bike's resistance settings. Photos are added in the app.
 - gym: key is its key or name. Fields: ${Object.keys(FIELDS.gym).join(", ")}. copyEquipmentFrom: another gym's name, to copy all its equipment in. A gym with equipment can't be deleted.
-- day: key is the date (2026-12-19), action update with fields {plan}, one of ${DAY_PLANS.join(", ")}; delete clears it.
+- day: key is the date (2026-12-19), action update with fields {plan, note}: plan one of ${DAY_PLANS.join(", ")} (null clears it), note a short note on the day ("physio 8 am"); delete clears both.
 - setting: key is its name, fields {value}: ${Object.entries(SETTINGS).map(([k, v]) => `${k} (${v})`).join("; ")}`,
     inputSchema: obj({
       kind: { type: "string", enum: LIBRARY_KINDS },
       action: { type: "string", enum: ["create", "update", "delete", "merge"] },
       key: { type: "string", description: "Which one: its key or name; a day's date; a setting's name. Not for create of an exercise or equipment." },
+      keys: { type: "array", items: { type: "string" }, description: "For update or delete of many at once: the same fields set on each (e.g. one preference and note on 19 exercises). Each is its own change, undoable on its own." },
       fields: { type: "object", description: "field: new value" },
       reason,
     }, ["kind", "action", "reason"]),
@@ -374,6 +445,15 @@ export const TOOLS: Tool[] = [
         const key = str(a, "key", false);
         if (!key) throw new InputError("key is the exercise to keep");
         change = mergeChange(items, key, from as string[], typeof f.name === "string" ? f.name : undefined, str(a, "reason", false));
+      } else if (Array.isArray(a.keys)) {
+        // Many at once (Claude, 19 Dec: the Avoid sweep took 19 calls). All are checked before any is saved.
+        if (action !== "update" && action !== "delete") throw new InputError("keys is for update or delete");
+        const keys = (a.keys as unknown[]).filter((k): k is string => typeof k === "string" && !!k.trim());
+        if (!keys.length || keys.length > 100) throw new InputError("keys is a list of 1 to 100 keys or names");
+        const changes = keys.map((k) => libraryChange(items, kind, action, k, f, crypto.randomUUID().toUpperCase(), str(a, "reason", false)));
+        const saved: { key: string; change: number }[] = [];
+        for (const c of changes) saved.push({ key: c.targetKey, change: await store.saveLibraryEdit(env, items, c) });
+        return { saved: true, changes: saved, note: "The app applies these on its next sync. undo_change reverses each one." };
       } else {
         change = libraryChange(items, kind, action, str(a, "key", false), f, crypto.randomUUID().toUpperCase(), str(a, "reason", false));
       }
@@ -384,11 +464,17 @@ export const TOOLS: Tool[] = [
   {
     name: "list_changes",
     title: "List edits",
-    description: "Edits made through this connector, to workouts (planned or logged) and to the library (workout_uid \"library\"), newest first, with before and after values and whether the app has applied them.",
-    inputSchema: obj({ workout_uid: { type: "string" }, limit: { type: "integer", description: "Default 20, max 100." } }),
+    description: "Edits made through this connector, to workouts (planned or logged) and to the library (workout_uid \"library\", or scope library), newest first, with before and after values and whether the app has applied them.",
+    inputSchema: obj({ workout_uid: { type: "string" }, scope: { type: "string", enum: ["library", "workouts"], description: "Only library edits, or only edits to workouts." }, limit: { type: "integer", description: "Default 20, max 100." } }),
     annotations: read,
     async run(env, a) {
-      const uid = str(a, "workout_uid", false);
+      const scope = str(a, "scope", false);
+      if (scope === "workouts") {
+        const limit = int(a, "limit", 20, 100);
+        const { results } = await env.DB.prepare("SELECT * FROM changes WHERE workout_uid <> ? ORDER BY seq DESC LIMIT ?").bind(LIBRARY, limit).all();
+        return results.map((r) => ({ ...store.rowToChange(r), createdAt: r.created_at, appliedInApp: r.acked === 1 }));
+      }
+      const uid = scope === "library" ? LIBRARY : str(a, "workout_uid", false);
       const limit = int(a, "limit", 20, 100);
       const { results } = await env.DB.prepare(`SELECT * FROM changes ${uid ? "WHERE workout_uid = ?" : ""} ORDER BY seq DESC LIMIT ?`)
         .bind(...(uid ? [uid, limit] : [limit])).all();

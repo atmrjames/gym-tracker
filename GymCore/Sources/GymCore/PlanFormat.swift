@@ -24,6 +24,7 @@ public enum PlanFormat {
         r.append("RestS is the rest after that row: 0 between exercises within a superset round, the round's rest on its last row. A RestS above 0 on a working row mid-round is a rest between superset exercises.")
         r.append("SideRestS (optional) is a rest in seconds between the two sides of an eachSide exercise, e.g. 60; give it on the exercise's first row. The app times it after the first side.")
         r.append("Cue and Progression go on the first row of each exercise; PlanNote is for anything else.")
+        r.append("Gym (optional, the same on every row) is the gym's name, when he has more than one; the workout is linked to it.")
         return r
     }
 

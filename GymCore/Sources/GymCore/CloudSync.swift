@@ -143,6 +143,7 @@ public struct SyncWorkout: Codable, Equatable, Sendable {
     public var temperatureC: Double?
     public var humidity: Double?
     public var weatherCondition: String?
+    public var gym: String?
     public var blocks: [SyncBlock]
 
     public init(_ w: WorkoutRecord, updatedAt: Date = Date(), timeZone: TimeZone = .current) {
@@ -150,7 +151,7 @@ public struct SyncWorkout: Codable, Equatable, Sendable {
         name = w.name; status = w.status.rawValue; source = w.source.rawValue; planID = w.planID; plannedFor = w.plannedFor
         startedAt = SyncDate.string(w.startedAt, timeZone: timeZone); endedAt = SyncDate.string(w.endedAt, timeZone: timeZone)
         estimatedMinutes = w.estimatedMinutes; sessionRPE = w.sessionRPE; notes = w.notes
-        temperatureC = w.temperatureC; humidity = w.humidity; weatherCondition = w.weatherCondition
+        temperatureC = w.temperatureC; humidity = w.humidity; weatherCondition = w.weatherCondition; gym = w.gym
         blocks = w.blocks.enumerated().map { bi, b in
             SyncBlock(order: bi + 1, kind: b.kind.rawValue, rounds: b.rounds, linkedTo: b.linkedTo.map { $0 + 1 },
                       exercises: b.exercises.enumerated().map { ei, e in
@@ -186,6 +187,7 @@ public struct SyncWorkout: Codable, Equatable, Sendable {
         })
         r.endedAt = SyncDate.date(endedAt); r.sessionRPE = sessionRPE; r.notes = notes
         r.temperatureC = temperatureC; r.humidity = humidity; r.weatherCondition = weatherCondition
+        r.gym = gym
         return r
     }
 
