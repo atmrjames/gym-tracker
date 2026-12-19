@@ -11,7 +11,7 @@ struct HistorySections: View {
     @State private var month = HistorySections.thisMonth
     @State private var selectedDay: Date?
     @State private var recentDays = 14
-    @State private var kind: Activity.Kind?
+    @State private var filter: String?
     @State private var exporter = Exporter.shared
     @State private var plans = PlanStore.shared
 
@@ -31,7 +31,7 @@ struct HistorySections: View {
                 DayPlanRow(day: day)
             }
             if !futureMonth && !(selectedDay.map { $0 > Calendar.current.startOfDay(for: .now) } ?? false) {
-                WorkoutListRows(range: range, health: activity.health, kind: kind, deleting: $deleting)
+                WorkoutListRows(range: range, health: activity.health, filter: filter, deleting: $deleting)
             }
             if selectedDay == nil && showingThisMonth && !reachedStart {
                 // More loads as the end of the list comes into view (James, 12 Dec: no Show more button). The task
@@ -39,10 +39,10 @@ struct HistorySections: View {
                 // leaves few rows) it keeps going until the screen is full or history runs out.
                 HStack { Spacer(); ProgressView(); Spacer() }
                     .listRowSeparator(.hidden)
-                    .task(id: "\(recentDays)|\(kind?.rawValue ?? "")") {
+                    .task(id: "\(recentDays)|\(filter ?? "")") {
                         try? await Task.sleep(for: .milliseconds(120))
                         guard !Task.isCancelled, !reachedStart else { return }
-                        recentDays += kind == nil ? 14 : max(28, recentDays / 2)
+                        recentDays += filter == nil ? 14 : max(28, recentDays / 2)
                     }
             }
         } header: {
@@ -57,16 +57,16 @@ struct HistorySections: View {
                 Spacer()
                 // Filter by type (James, 11 Dec).
                 Menu {
-                    Picker("Type", selection: $kind) {
-                        Text("All").tag(Activity.Kind?.none)
-                        ForEach(ActivityStyle.filters, id: \.kind) { f in
-                            Label(f.label, systemImage: ActivityStyle(kind: f.kind, name: "").symbol).tag(Activity.Kind?.some(f.kind))
+                    Picker("Type", selection: $filter) {
+                        Text("All").tag(String?.none)
+                        ForEach(filters, id: \.label) { f in
+                            Label(f.label, systemImage: f.style.symbol).tag(String?.some(f.label))
                         }
                     }
                 } label: {
-                    let style = kind.map { ActivityStyle(kind: $0, name: "") }
-                    Label(kind.flatMap { k in ActivityStyle.filters.first { $0.kind == k }?.label } ?? "All",
-                          systemImage: kind == nil ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill")
+                    let style = filter.flatMap { l in filters.first { $0.label == l }?.style }
+                    Label(filter ?? "All",
+                          systemImage: filter == nil ? "line.3.horizontal.decrease.circle" : "line.3.horizontal.decrease.circle.fill")
                         .font(.subheadline.weight(.semibold)).foregroundStyle(style?.colour ?? .accentColor)
                         .textCase(nil)
                 }
@@ -88,8 +88,10 @@ struct HistorySections: View {
         // and makes it jump while you're scrolling the calendar (James, 14 Dec).
         Section { Color.clear.frame(height: 480).listRowBackground(Color.clear).listRowSeparator(.hidden) }
         .task { await activity.refresh(context.container) }
-        .onChange(of: kind) { recentDays = 14 }
+        .onChange(of: filter) { recentDays = 14 }
     }
+
+    private var filters: [(label: String, style: ActivityStyle)] { ActivityStyle.filters(health: activity.health, keeping: filter) }
 
     /// The window already goes back past the first workout, so there's nothing more to load.
     private var reachedStart: Bool {
@@ -120,17 +122,17 @@ private struct WorkoutListRows: View {
     @Query private var workouts: [Workout]
     let health: [Activity]
     let range: DateInterval
-    let kind: Activity.Kind?
+    let filter: String?
     @Binding var deleting: Workout?
 
-    init(range: DateInterval, health: [Activity], kind: Activity.Kind?, deleting: Binding<Workout?>) {
+    init(range: DateInterval, health: [Activity], filter: String?, deleting: Binding<Workout?>) {
         let done = WorkoutStatus.completed.rawValue
         let start = range.start, end = range.end
         let predicate = #Predicate<Workout> { $0.statusRaw == done && $0.startedAt != nil && $0.startedAt! >= start && $0.startedAt! < end }
         _workouts = Query(FetchDescriptor(predicate: predicate, sortBy: [SortDescriptor(\Workout.startedAt, order: .reverse)]))
         self.health = health
         self.range = range
-        self.kind = kind
+        self.filter = filter
         _deleting = deleting
     }
 
@@ -153,6 +155,12 @@ private struct WorkoutListRows: View {
             switch self {
             case .workout(_, let k, _): k
             case .health(let a): a.kind
+            }
+        }
+        var filterLabel: String {
+            switch self {
+            case .workout(_, let k, let extra): ActivityStyle.filterLabel(kind: k, name: extra?.name ?? "")
+            case .health(let a): ActivityStyle.filterLabel(kind: a.kind, name: a.name)
             }
         }
     }
@@ -200,7 +208,7 @@ private struct WorkoutListRows: View {
             list.append(.workout(w, k, extra))
         }
         list += others.map(Item.health)
-        return list.filter { kind == nil || $0.kind == kind }.sorted { $0.date > $1.date }
+        return list.filter { filter == nil || $0.filterLabel == filter }.sorted { $0.date > $1.date }
     }
 
     var body: some View {
@@ -376,7 +384,7 @@ struct HealthActivityView: View {
                 if let c = activity.calories { stat("Active calories", "flame.fill", "\(Int(c.rounded())) kcal") }
                 if let t = activity.temperatureC {
                     stat("Weather", "thermometer.medium", WorkoutSummary.weatherText(temperatureC: t, humidity: activity.humidity, condition: activity.weatherCondition))
-                    if let h = activity.humidity { stat("Sweatiness", "humidity", Comfort.short(temperatureC: t, humidity: h)) }
+                    if let h = activity.humidity { stat("Sweatiness", "humidity", Comfort.short(temperatureC: t, humidity: h), detail: Comfort.detail(temperatureC: t, humidity: h)) }
                 }
                 // Where it started, from its route (James, 16 Dec). Indoor and pool workouts have no route.
                 if let c = details?.coordinate {
@@ -410,8 +418,8 @@ struct HealthActivityView: View {
         }
     }
 
-    private func stat(_ title: String, _ icon: String, _ value: String) -> some View {
-        LabeledContent { Text(value) } label: { Label(title, systemImage: icon) }
+    private func stat(_ title: String, _ icon: String, _ value: String, detail: String? = nil) -> some View {
+        InfoRow(title: title, icon: icon, value: value, detail: detail)
     }
 }
 

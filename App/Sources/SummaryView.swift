@@ -81,7 +81,7 @@ struct SummarySections<Exercises: View>: View {
                         Text(WorkoutSummary.weatherText(temperatureC: t, humidity: workout.humidity, condition: workout.weatherCondition))
                     }
                 } label: { Label("Weather", systemImage: "thermometer.medium") }
-                if let h = workout.humidity { info("Sweatiness", "humidity", Comfort.short(temperatureC: t, humidity: h)) }
+                if let h = workout.humidity { info("Sweatiness", "humidity", Comfort.short(temperatureC: t, humidity: h), detail: Comfort.detail(temperatureC: t, humidity: h)) }
             } else if let weatherProblem {
                 info("Weather", "thermometer.medium", weatherProblem).foregroundStyle(.secondary)
             }
@@ -212,8 +212,8 @@ struct SummarySections<Exercises: View>: View {
         }
     }
 
-    private func info(_ title: String, _ icon: String, _ value: String) -> some View {
-        LabeledContent { Text(value) } label: { Label(title, systemImage: icon) }
+    private func info(_ title: String, _ icon: String, _ value: String, detail: String? = nil) -> some View {
+        InfoRow(title: title, icon: icon, value: value, detail: detail)
     }
 
     private var notesBinding: Binding<String> {

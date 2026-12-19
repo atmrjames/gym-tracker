@@ -231,6 +231,8 @@ struct RecoveryView: View {
                 if let m = selected.flatMap({ byMuscle[$0] }) {
                     MuscleRecoveryRow(recovery: m, detailed: true)
                     if let history { FatigueChart(history: history) }
+                    // What loaded it lately, newest first (James, 19 Dec).
+                    if let history, !history.entries.isEmpty { MuscleRecentList(entries: history.entries).id(m.muscle) }
                     // Its exercises, most used first, each opening its page (James, 15 Dec).
                     MuscleExerciseLinks(muscle: m.muscle)
                 } else {
@@ -364,6 +366,60 @@ struct FatigueChart: View {
             Text("Dots mark workouts that worked it; bigger means more sets.").font(.caption2).foregroundStyle(.secondary)
         }
         .padding(.vertical, 4)
+    }
+}
+
+/// The exercises and Health workouts that loaded the selected muscle in the last 4 weeks, newest first: five, then
+/// "Show more" adds ten at a time (James, 19 Dec).
+struct MuscleRecentList: View {
+    let entries: [FatigueHistory.Entry]
+    @Query(sort: \Exercise.name) private var exercises: [Exercise]
+    @State private var shown = 5
+
+    var body: some View {
+        let byName = Dictionary(exercises.map { ($0.name, $0) }, uniquingKeysWith: { a, _ in a })
+        Text("Recent").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+        ForEach(Array(entries.prefix(shown).enumerated()), id: \.offset) { _, e in
+            if !e.fromHealth, let ex = byName[e.name] {
+                NavigationLink(value: ex) { row(e, icon: AnyView(ExerciseIcon(exercise: ex, name: ex.name))) }
+            } else {
+                let style = ActivityStyle.cardio(exerciseName: e.name)
+                row(e, icon: AnyView(Image(systemName: e.fromHealth ? style.symbol : "dumbbell")
+                    .font(.title3).foregroundStyle(e.fromHealth ? style.colour : .secondary).frame(minWidth: 26)))
+            }
+        }
+        if entries.count > shown {
+            Button { withAnimation(.snappy) { shown += 10 } } label: {
+                Label("Show more (\(entries.count - shown))", systemImage: "chevron.down")
+            }
+        }
+    }
+
+    private func row(_ e: FatigueHistory.Entry, icon: AnyView) -> some View {
+        HStack(spacing: 10) {
+            icon
+            VStack(alignment: .leading, spacing: 1) {
+                Text(e.name)
+                Text(Self.day(e.date)).font(.caption).foregroundStyle(.secondary)
+            }
+            Spacer()
+            Text(Self.sets(e.sets)).font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
+        }
+    }
+
+    /// "Today 7:10 am", "Yesterday", "Thu 17 Dec".
+    static func day(_ d: Date) -> String {
+        let cal = Calendar.current
+        if cal.isDateInToday(d) { return "Today, " + d.formatted(date: .omitted, time: .shortened) }
+        if cal.isDateInYesterday(d) { return "Yesterday" }
+        return d.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated))
+    }
+
+    /// Set-equivalents, to the half: "3 sets", "1.5 sets" (a secondary muscle counts half; a ride counts per 10 min).
+    static func sets(_ x: Double) -> String {
+        let r = (x * 2).rounded() / 2
+        let n = r == r.rounded() ? String(Int(r)) : String(format: "%.1f", r)
+        return n + (r == 1 ? " set" : " sets")
     }
 }
 

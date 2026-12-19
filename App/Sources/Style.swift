@@ -79,7 +79,7 @@ struct ActivityStyle: Hashable {
     init(activity a: Activity) {
         if a.kind == .run, a.avgHR != nil { self = DayPlan.run(avgHR: a.avgHR).style }
         // An indoor ride has the indoor bike's badge, as an indoor ride planned on Home does (James, 19 Dec).
-        else if a.indoor == true, a.name == "Cycling" { self = ActivityStyle("figure.indoor.cycle", .green, "Ride") }
+        else if a.indoor == true, a.name == "Cycling" { self = ActivityStyle("figure.indoor.cycle", .green, "Cycle") }
         else { self.init(kind: a.kind, name: a.name) }
     }
     static let walk = ActivityStyle("figure.walk", .yellow, "Walk")
@@ -87,7 +87,7 @@ struct ActivityStyle: Hashable {
     static let swim = ActivityStyle("figure.pool.swim", .blue, "Swim")
     static let football = ActivityStyle("figure.soccer", Color(red: 0.20, green: 0.62, blue: 0.36), "Football")
     static let golf = ActivityStyle("figure.golf", .mint, "Golf")
-    static let ride = ActivityStyle("figure.outdoor.cycle", .green, "Ride")
+    static let ride = ActivityStyle("figure.outdoor.cycle", .green, "Cycle")   // "Cycle", not "Ride" (James, 19 Dec)
     static let bike = ActivityStyle("figure.indoor.cycle", .green, "Bike")
     static let row = ActivityStyle("figure.rower", .cyan, "Row")
     static let elliptical = ActivityStyle("figure.elliptical", .pink, "Elliptical")
@@ -134,9 +134,37 @@ struct ActivityStyle: Hashable {
         return .other
     }
 
-    /// Plural label for filters: "Runs", "Walks".
-    static let filters: [(label: String, kind: Activity.Kind)] =
-        [("Gym", .gym), ("Runs", .run), ("Walks", .walk), ("Swims", .swim), ("Football", .football), ("Golf", .golf), ("Other", .other)]
+    /// The History filter an activity falls under: "Gym", "Runs", "Cycling", "Rowing" (James, 19 Dec).
+    static func filterLabel(kind: Activity.Kind, name: String) -> String {
+        switch kind {
+        case .gym: "Gym"
+        case .run: "Runs"
+        case .walk: "Walks"
+        case .swim: "Swims"
+        case .football: "Football"
+        case .golf: "Golf"
+        case .other:
+            switch ActivityStyle(kind: .other, name: name).tag {
+            case "Cycle": "Cycling"
+            case "Row": "Rowing"
+            case let t: t
+            }
+        }
+    }
+
+    /// The filters for the types done in the last 90 days, Gym first, then the most often done (James, 19 Dec:
+    /// "the filter list should show all the exercise options that have been used recently").
+    static func filters(health: [Activity], keeping current: String?) -> [(label: String, style: ActivityStyle)] {
+        let since = Date.now.addingTimeInterval(-90 * 86_400)
+        var counts: [String: (n: Int, style: ActivityStyle)] = ["Gym": (Int.max, .gym)]
+        for a in health where a.date >= since && a.kind != .gym {
+            let label = filterLabel(kind: a.kind, name: a.name)
+            counts[label] = ((counts[label]?.n ?? 0) &+ 1, counts[label]?.style ?? ActivityStyle(kind: a.kind, name: a.name))
+        }
+        var list = counts.sorted { $0.value.n != $1.value.n ? $0.value.n > $1.value.n : $0.key < $1.key }.map { ($0.key, $0.value.style) }
+        if let current, !list.contains(where: { $0.0 == current }) { list.append((current, .other)) }
+        return list
+    }
 
     init(_ symbol: String, _ colour: Color, _ tag: String) { self.symbol = symbol; self.colour = colour; self.tag = tag }
 }
@@ -333,5 +361,27 @@ extension View {
                     .padding(3)
             }
         }
+    }
+}
+
+/// A summary row whose value can run to several lines: the title stays on one line at the top, and the value
+/// (and any detail under it) wraps on the right, as a long muscle list or the sweatiness detail does (James, 19 Dec).
+struct InfoRow: View {
+    let title: String
+    let icon: String
+    let value: String
+    var detail: String? = nil
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
+            Label(title, systemImage: icon).fixedSize()
+            Spacer(minLength: 8)
+            VStack(alignment: .trailing, spacing: 2) {
+                Text(value).multilineTextAlignment(.trailing)
+                if let detail { Text(detail).font(.caption).multilineTextAlignment(.trailing) }
+            }
+            .foregroundStyle(.secondary)
+        }
+        .accessibilityElement(children: .combine)
     }
 }

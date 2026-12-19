@@ -488,7 +488,7 @@ struct DayPlanMenuItems: View {
         ForEach(DayPlan.offered.filter { !$0.isRun && !$0.isRide }, id: \.self) { p in
             if p == .swim {
                 group("Run", "figure.run", [.runZ2, .runZ3, .runAllOut])
-                group("Ride", "figure.outdoor.cycle", [.cycleIndoor, .cycleOutdoor])
+                group("Cycle", "figure.outdoor.cycle", [.cycleIndoor, .cycleOutdoor])
             }
             item(p)
         }
