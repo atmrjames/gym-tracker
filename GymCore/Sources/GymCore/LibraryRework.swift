@@ -140,6 +140,9 @@ public enum LibraryRework {
         public var from: [String]
         public var aliases: [String]
         public var extra: [EquipmentOption]
+        public init(name: String, from: [String], aliases: [String], extra: [EquipmentOption]) {
+            self.name = name; self.from = from; self.aliases = aliases; self.extra = extra
+        }
     }
 
     /// The merges this library needs: the list's groups that have something to do, then plain-name renames for the
@@ -159,7 +162,9 @@ public enum LibraryRework {
             out.append(Merge(name: g.name, from: names, aliases: g.aliases, extra: g.extra))
             names.forEach { taken.insert(ExerciseLibrary.key($0)) }
         }
-        for e in library.exercises where !taken.contains(ExerciseLibrary.key(e.name)) {
+        // The additions are named as chosen ("Cable Crossover" is only ever a cable exercise): not renamed.
+        let added = Set(additions.map { ExerciseLibrary.key($0.name) })
+        for e in library.exercises where !taken.contains(ExerciseLibrary.key(e.name)) && !added.contains(ExerciseLibrary.key(e.name)) {
             guard let plain = plainName(e.name) else { continue }
             if let other = library.match(plain), ExerciseLibrary.key(other.name) != ExerciseLibrary.key(e.name) {
                 // Two that differ only by equipment ("Dumbbell Pullover" and "Pullover"): one.
