@@ -117,8 +117,10 @@ extension WorkoutExercise {
     /// Working sets from the most recent finished workout with this exercise.
     func lastTime(excluding current: Workout?) -> (date: Date?, sets: [WorkoutSet]) {
         guard let exercise else { return (nil, []) }
+        // The same equipment's last time, for an exercise done several ways (dumbbell kg isn't stack kg).
         let previous = (exercise.uses ?? [])
             .filter { $0.block?.workout !== current && $0.block?.workout?.status == .completed }
+            .filter { equipment == nil || $0.equipment == nil || $0.equipment == equipment }
             .max { ($0.block?.workout?.startedAt ?? .distantPast) < ($1.block?.workout?.startedAt ?? .distantPast) }
         let sets = previous?.orderedSets.filter { $0.status == .completed && $0.kind == .working } ?? []
         return (previous?.block?.workout?.startedAt, sets)
@@ -133,6 +135,14 @@ enum Session {
 
     /// Rest lengths offered when tapping a rest.
     static let restChoices = [0, 30, 45, 60, 75, 90, 105, 120, 150, 180, 240, 300]
+
+    /// Picks the equipment an exercise done several ways is being done with; its weight mode follows (per hand for
+    /// dumbbell pairs, stack for a station) (James, 19 Dec).
+    static func setEquipment(_ option: EquipmentOption, entry: WorkoutExercise, _ context: ModelContext) {
+        entry.equipment = option.label
+        if let mode = option.weightMode { entry.weightModeRaw = mode.rawValue }
+        try? context.save()
+    }
 
     /// Sets the rest after every planned set of the exercise: its working sets, or its ramps and warm-ups.
     static func setRest(_ seconds: Int, entry: WorkoutExercise, ramps: Bool, _ context: ModelContext) {

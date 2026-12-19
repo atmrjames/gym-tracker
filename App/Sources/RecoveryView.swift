@@ -387,12 +387,39 @@ struct MuscleExerciseLinks: View {
                 }
             }
         }
+        // Swims, runs, rides and other Health workouts that work it too (James, 19 Dec), with the last 4 weeks' count.
+        let kinds = Recovery.activities(for: muscle)
+        let since = Date.now.addingTimeInterval(-28 * 86_400)
+        ForEach(kinds, id: \.self) { name in
+            let recent = activity.health.filter { $0.date >= since && Recovery.load(for: $0)?[muscle] != nil && ActivityName.matches($0, name) }
+            HStack(spacing: 10) {
+                let style = ActivityStyle.cardio(exerciseName: name)
+                Image(systemName: style.symbol).font(.title3).foregroundStyle(style.colour).frame(minWidth: 26)
+                Text(name)
+                Spacer()
+                Text(recent.isEmpty ? "none in 4 weeks" : "\(recent.count)× in 4 weeks").font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
+            }
+        }
         // Counted as the list it opens does, secondary muscles too.
         let all = exercises.filter { $0.primaryMuscles.contains(muscle.rawValue) || $0.secondaryMuscles.contains(muscle.rawValue) }.count
         if all > 5 {
             NavigationLink { LibraryView(muscle: muscle) } label: {
                 Label("All \(all) \(muscle.displayName.lowercased()) exercises", systemImage: "list.bullet")
             }
+        }
+    }
+}
+
+/// A Health workout's kind by the name Recovery lists it under ("Running" is a run, "Cycling" a ride).
+enum ActivityName {
+    static func matches(_ a: Activity, _ name: String) -> Bool {
+        switch name {
+        case "Running": a.kind == .run
+        case "Swimming": a.kind == .swim
+        case "Walking": a.kind == .walk
+        case "Football": a.kind == .football
+        case "Golf": a.kind == .golf
+        default: a.name.lowercased() == name.lowercased()
         }
     }
 }

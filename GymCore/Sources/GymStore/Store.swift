@@ -471,8 +471,25 @@ public struct GymStore {
     /// what changed, matched by ID; nothing already here is deleted.
     @discardableResult
     public func restore(_ backup: Backup, progress: ((Double) -> Void)? = nil) throws -> LoadResult {
+        try restoreEquipment(backup.equipment ?? [])
         try upsert(library: ExerciseLibrary(backup.library))
         return try upsert(backup.workouts, progress: progress)
+    }
+
+    /// Pieces from a backup that aren't here (matched by gym and name), with their gyms; nothing here changes.
+    func restoreEquipment(_ list: [Equipment]) throws {
+        guard !list.isEmpty else { return }
+        var gyms = try context.fetch(FetchDescriptor<Gym>())
+        let have = try context.fetch(FetchDescriptor<GymEquipment>())
+        for e in list {
+            let gymName = e.gym ?? gyms.first?.name ?? "My gym"
+            let gym = gyms.first { Self.key($0.name) == Self.key(gymName) } ?? {
+                let g = Gym(name: gymName); g.order = gyms.count; context.insert(g); gyms.append(g); return g
+            }()
+            if have.contains(where: { $0.gym === gym && Self.key($0.name) == Self.key(e.name) }) { continue }
+            insert(e, into: gym)
+        }
+        try context.save()
     }
 
     /// FitBod history into the store: library seeded from it first (existing entries keep their edits), then workouts.

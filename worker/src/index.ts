@@ -150,7 +150,7 @@ async function api(request: Request, env: Env, path: string): Promise<Response> 
 function checkLibraryItem(v: unknown): LibraryItem {
   const i = v as LibraryItem;
   if (!i || typeof i !== "object" || !LIBRARY_KINDS.includes(i.kind) || typeof i.key !== "string" || !i.key)
-    throw new InputError("each item needs kind (exercise, equipment, day or setting) and key");
+    throw new InputError("each item needs kind (exercise, equipment, gym, day or setting) and key");
   if (!i.deleted && (typeof i.doc !== "object" || i.doc === null)) throw new InputError(`${i.kind} ${i.key}: doc is required`);
   return { kind: i.kind, key: i.key, doc: i.doc ?? {}, deleted: i.deleted === true };
 }

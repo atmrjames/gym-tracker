@@ -265,6 +265,12 @@ enum WorkoutEdit {
         target.exercise = exercise
         target.weightModeRaw = exercise?.weightModeRaw
         target.sideModeRaw = exercise?.sideModeRaw
+        // Its equipment as last done, and the weight mode that goes with it (James, 19 Dec).
+        target.equipment = nil
+        if let label = GymStore.pickEquipment(for: target), let o = exercise?.options.first(where: { $0.label == label }) {
+            target.equipment = label
+            if let m = o.weightMode { target.weightModeRaw = m.rawValue }
+        }
         // Ramps planned as their own block just before (they're done with the superset, matched by name): not
         // started yet, they become the new exercise's warm-ups; part done, the rest are skipped, as they were
         // building up to the old exercise.

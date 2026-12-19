@@ -147,6 +147,8 @@ enum WorkoutPlace {
         workout.latitude = location.coordinate.latitude
         workout.longitude = location.coordinate.longitude
         workout.placeName = await name(location)
+        // Filed under the gym it's at (James, 19 Dec: equipment by gym).
+        if workout.gym == nil, let gym = gym(near: location, in: (try? context.fetch(FetchDescriptor<Gym>())) ?? []) { workout.gym = gym }
         try? context.save()
     }
 

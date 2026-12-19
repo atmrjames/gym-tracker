@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { applyChange, inverse, removeExerciseChange } from "../src/edits";
-import { applyLibraryChange, libraryChange, type LibraryItem } from "../src/library";
+import { applyLibraryChange, libraryChange, mergeChange, type LibraryItem } from "../src/library";
 import { APP, call, tool, workout } from "./helpers";
 
 const lib = (items: unknown[]) => call("/api/library", { method: "PUT", key: APP, body: { items } });
@@ -34,6 +34,33 @@ describe("library functions", () => {
     expect(() => libraryChange(list, "setting", "update", "theme", { value: true }, "n")).toThrow(/No setting/);
     expect(() => libraryChange(list, "day", "update", "tomorrow", { plan: "gym" }, "n")).toThrow(/like 2026/);
     expect(() => libraryChange(list, "day", "update", "2026-12-19", { plan: "nap" }, "n")).toThrow(/one of/);
+  });
+
+  it("merges exercises and undoes as a split; checks options, setups and gyms", () => {
+    const list = items();
+    const c = mergeChange(list, "Leg Press", ["Cable Curl"], undefined, "test");
+    expect(c).toMatchObject({ target: "exerciseDef", targetKey: "E-LP", op: "update", after: { mergeFrom: ["Cable Curl"] }, before: { splitMerge: ["Cable Curl"] } });
+    applyLibraryChange(list, c);
+    expect(list[1].deleted).toBe(true);
+    expect(list[0].doc!.aliases).toContain("Cable Curl");
+    expect(inverse(c).after).toMatchObject({ splitMerge: ["Cable Curl"] });
+    expect(() => mergeChange(list, "Leg Press", ["Nope"], undefined)).toThrow(/No exercise/);
+
+    const o = libraryChange(items(), "exercise", "update", "Leg Press",
+      { equipmentOptions: [{ equipment: ["Pulley station"], weightMode: "stack" }, { equipment: ["Dumbbell pairs"] }] }, "n");
+    expect(o.after).toMatchObject({ equipmentOptions: [{ equipment: ["Pulley station"], weightMode: "stack" }, { equipment: ["Dumbbell pairs"] }] });
+    expect(() => libraryChange(items(), "exercise", "update", "Leg Press", { equipmentOptions: [{ equipment: "x" }] }, "n")).toThrow(/list of/);
+    const s = libraryChange(items(), "equipment", "update", "Adjustable bench",
+      { setups: [{ name: "Flat", accessories: ["Pad"] }, { name: "Incline 30°", settings: "Notch 3" }], loading: "none", brand: "Matrix" }, "n");
+    expect(s.after).toMatchObject({ setups: [{ name: "Flat", accessories: ["Pad"] }, { name: "Incline 30°", accessories: [], settings: "Notch 3" }] });
+    expect(() => libraryChange(items(), "equipment", "update", "Adjustable bench", { setups: [{}] }, "n")).toThrow(/name/);
+    // The same piece can be added to another gym, not twice to one.
+    const two = items();
+    two[2].doc!.gym = "Home";
+    expect(libraryChange(two, "equipment", "create", undefined, { name: "Adjustable bench", kind: "station", gym: "Work" }, "Q-2").op).toBe("insert");
+    expect(() => libraryChange(two, "equipment", "create", undefined, { name: "Adjustable bench", kind: "station", gym: "Home" }, "Q-3")).toThrow(/in that gym/);
+    const g = libraryChange(two, "gym", "create", undefined, { name: "Work", copyEquipmentFrom: "Home" }, "G-1");
+    expect(g).toMatchObject({ target: "gym", op: "insert" });
   });
 
   it("creates and deletes; plans a day and clears it", () => {

@@ -20,7 +20,7 @@ enum ExportBuilder {
                         cardio: [Activity]?) async throws -> String {
         try await Background.run(container) { modelContext in
             let store = GymStore(modelContext)
-            return ContextPack.markdown(.init(exportedAt: .now, equipment: Equipment.gym, library: try store.library(),
+            return ContextPack.markdown(.init(exportedAt: .now, equipment: try store.equipmentList(), library: try store.library(),
                                               workouts: try store.records(), contextLog: contextLog, cardio: cardio,
                                               planned: PlanStore.load()))
         }
@@ -32,10 +32,11 @@ enum ExportBuilder {
         let records = try store.records()
         let library = try store.library()
         return [
-            .backup: try Backup(exportedAt: exportedAt, library: library.exercises, workouts: records).json(),
+            .backup: try { var b = Backup(exportedAt: exportedAt, library: library.exercises, workouts: records)
+                b.equipment = try store.equipmentList(); return try b.json() }(),
             .legacy: FitBod.legacyExport(records, library: library),
             .history: HistoryCSV.write(records, exportedAt: exportedAt),
-            .context: ContextPack.markdown(.init(exportedAt: exportedAt, equipment: Equipment.gym, library: library,
+            .context: ContextPack.markdown(.init(exportedAt: exportedAt, equipment: try store.equipmentList(), library: library,
                                                  workouts: records, contextLog: contextLog, cardio: cardio,
                                                  planned: PlanStore.load())),
         ]
