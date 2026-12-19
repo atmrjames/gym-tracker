@@ -65,7 +65,8 @@ public enum LibraryRework {
         Group("Hip Thrust", ["Dumbbell Hip Thrust", "Hip Thrust", "Barbell Hip Thrust"]),
         Group("Lunge", ["Dumbbell Lunge", "Lunge"]),
         Group("Bulgarian Split Squat", ["Dumbbell Bulgarian Split Squat", "Bodyweight Bulgarian Split Squat"]),
-        Group("Squat", ["Dumbbell Squat", "Air Squats"], aliases: ["Bodyweight Squat", "Machine Squat"],
+        // Not "Bodyweight Squat": it clashes with Warm-up Squat's old name (Claude, 20 Dec).
+        Group("Squat", ["Dumbbell Squat", "Air Squats"], aliases: ["Machine Squat"],
               extra: [EquipmentOption([press], weightMode: .stack)]),
         Group("Superman", ["Superman", "Dumbbell Superman"]),
         Group("Overhead Tricep Extension", ["Dumbbell Tricep Extension", "Cable Rope Tricep Extension"],
