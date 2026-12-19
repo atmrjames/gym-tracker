@@ -45,6 +45,20 @@ struct HealthDetails {
         guard let w = try? await HKSampleQueryDescriptor(predicates: [.workout(HKQuery.predicateForObject(with: id))],
                                                          sortDescriptors: [], limit: 1).result(for: store).first else { return out }
         out.metrics = ActivityMetrics(w)
+        // Steps for anything on foot (runs, walks, golf, football...), James 19 Dec. Health often keeps no step
+        // total on the workout itself, so add up the steps in its time (the statistics query counts the Watch's
+        // and the phone's overlapping steps once).
+        if out.metrics?.steps == nil, ![.swimming, .cycling, .handCycling, .rowing, .traditionalStrengthTraining,
+                                         .functionalStrengthTraining].contains(w.workoutActivityType) {
+            let predicate = HKQuery.predicateForSamples(withStart: w.startDate, end: w.endDate, options: .strictStartDate)
+            let query = HKStatisticsQueryDescriptor(predicate: .quantitySample(type: HKQuantityType(.stepCount), predicate: predicate),
+                                                    options: .cumulativeSum)
+            if let steps = try? await query.result(for: store)?.sumQuantity()?.doubleValue(for: .count()), steps > 0 {
+                var m = out.metrics ?? ActivityMetrics()
+                m.steps = steps
+                out.metrics = m
+            }
+        }
         let route = await route(w)
         if w.workoutActivityType == .swimming {
             out.swim = await swim(w)

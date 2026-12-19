@@ -382,6 +382,8 @@ struct HealthActivityView: View {
                     }
                 }
                 if let c = activity.calories { stat("Active calories", "flame.fill", "\(Int(c.rounded())) kcal") }
+                // On foot, when Health has them (James, 19 Dec).
+                if let n = details?.metrics?.steps { stat("Steps", "shoeprints.fill", n.formatted(.number.precision(.fractionLength(0)))) }
                 if let t = activity.temperatureC {
                     stat("Weather", "thermometer.medium", WorkoutSummary.weatherText(temperatureC: t, humidity: activity.humidity, condition: activity.weatherCondition))
                     if let h = activity.humidity { stat("Sweatiness", "humidity", Comfort.short(temperatureC: t, humidity: h), detail: Comfort.detail(temperatureC: t, humidity: h)) }
