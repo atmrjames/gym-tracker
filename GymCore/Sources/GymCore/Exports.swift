@@ -396,7 +396,7 @@ public enum ContextPack {
     }
 
     /// "5-35 by 5, 45-125 by 10" style ranges.
-    static func loads(_ kg: [Double]) -> String {
+    public static func loads(_ kg: [Double]) -> String {
         var runs: [(start: Double, end: Double, step: Double?)] = []
         for v in kg.sorted() {
             if var last = runs.last {
