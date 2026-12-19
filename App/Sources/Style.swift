@@ -77,7 +77,10 @@ struct ActivityStyle: Hashable {
 
     /// As init(kind:name:), with a run shaded by its average heart rate.
     init(activity a: Activity) {
-        if a.kind == .run, a.avgHR != nil { self = DayPlan.run(avgHR: a.avgHR).style } else { self.init(kind: a.kind, name: a.name) }
+        if a.kind == .run, a.avgHR != nil { self = DayPlan.run(avgHR: a.avgHR).style }
+        // An indoor ride has the indoor bike's badge, as an indoor ride planned on Home does (James, 19 Dec).
+        else if a.indoor == true, a.name == "Cycling" { self = ActivityStyle("figure.indoor.cycle", .green, "Ride") }
+        else { self.init(kind: a.kind, name: a.name) }
     }
     static let walk = ActivityStyle("figure.walk", .yellow, "Walk")
     static let hike = ActivityStyle("figure.hiking", .yellow, "Hike")
