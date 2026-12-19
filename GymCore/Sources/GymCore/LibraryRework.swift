@@ -201,7 +201,9 @@ public enum LibraryRework {
         r.equipmentNames = equipmentFixes[ExerciseLibrary.key(r.name)] ?? fix(r.equipmentNames)
         // A barbell exercise with no equipment set: say barbell, so it doesn't read as bodyweight once merged.
         if r.equipmentNames.isEmpty, r.name.lowercased().hasPrefix("barbell ") { r.equipmentNames = ["Barbell"] }
-        r.equipmentOptions = r.equipmentOptions?.map { EquipmentOption(fix($0.equipment), weightMode: $0.weightMode) }
+        // Only the equipment names change: each way keeps its own preference and precautions (James, 20 Dec:
+        // rebuilding the options here wiped them library-wide).
+        r.equipmentOptions = r.equipmentOptions?.map { var o = $0; o.equipment = fix(o.equipment); return o }
         return r
     }
 

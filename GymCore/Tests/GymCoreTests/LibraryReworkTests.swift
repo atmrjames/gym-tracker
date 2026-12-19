@@ -134,4 +134,15 @@ struct LibraryReworkTests {
         let r = LibraryRework.merged(.init(name: "Squat", from: ["Squat", "Squats"], aliases: [], extra: []), parts: [a, b])
         #expect(r.notes?.components(separatedBy: "Slow and deep").count == 2)
     }
+
+    // James, 20 Dec: the launch rework wiped every option's preference and precautions.
+    @Test func fixingEquipmentKeepsEachWaysOwnDetails() {
+        var fly = ref("Chest Fly", ["Chest fly", "Dumbbells"], .stack)
+        fly.equipmentOptions = [EquipmentOption(["Chest fly"], weightMode: .stack, preference: .preferred, precautions: "Comfortable grip."),
+                                EquipmentOption(["Dumbbells"], weightMode: .perSide, preference: .low, precautions: "Thumb discomfort.")]
+        let r = LibraryRework.fixEquipment(fly)
+        #expect(r.equipmentOptions?.map(\.preference) == [.preferred, .low])
+        #expect(r.equipmentOptions?.map(\.precautions) == ["Comfortable grip.", "Thumb discomfort."])
+        #expect(LibraryRework.fixEquipment(r) == r)
+    }
 }
