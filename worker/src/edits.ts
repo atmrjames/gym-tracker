@@ -6,7 +6,7 @@ type Kind = "string" | "text" | "int" | "num" | "rpe" | "date" | "day" | "tags" 
 type LogTarget = "workout" | "exercise" | "set";
 const FIELDS: Record<LogTarget, Record<string, Kind>> = {
   workout: { name: "string", notes: "text", sessionRPE: "rpe", startedAt: "date", endedAt: "date", plannedFor: "day", deleted: "bool" },
-  exercise: { name: "string", effortRPE: "rpe", effortRPERight: "rpe", notes: "text", feedbackTags: "tags", sideRestS: "int" },
+  exercise: { name: "string", effortRPE: "rpe", effortRPERight: "rpe", notes: "text", feedbackTags: "tags", sideRestS: "int", painScore: "int", painNextDay: "int" },
   set: {
     reps: "int", weightKg: "num", repsRight: "int", weightKgRight: "num", durationS: "num", distanceM: "num",
     note: "text", status: "status", kind: "setKind", roundNo: "int",

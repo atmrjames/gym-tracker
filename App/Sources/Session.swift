@@ -237,6 +237,9 @@ enum Session {
     }
 
     static func start(_ workout: Workout, _ context: ModelContext) {
+        // The plan's length from his real pace per set and changeover, not the plan's guess (Claude, 20 Dec), so the
+        // summary and Claude can set planned against actual.
+        if let m = Estimates.shared.minutesLeft(workout) { workout.estimatedMinutes = m }
         workout.statusRaw = WorkoutStatus.active.rawValue
         workout.startedAt = .now
         save(context)

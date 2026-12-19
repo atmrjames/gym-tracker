@@ -317,6 +317,31 @@ public enum ContextPack {
                     "The same top set for 3+ sessions, or at the heaviest load the gym has for that way. Only these options exist here.", ""]
             out += Stalls.lines(stalls)
         }
+        // How long things take him (Claude, 20 Dec: estimates from his real time per set and changeover).
+        let pace = DurationModel.learn(input.workouts.filter { ($0.startedAt ?? .distantPast) >= now.addingTimeInterval(-183 * 86400) })
+        out += ["", "## How long his workouts take", "",
+                "From his own logged sets, last 6 months: each set takes about \(Int(pace.sameDefault.rounded())) s on top of the planned "
+                + "rest when it's the same exercise again, and \(Int(pace.changeDefault.rounded())) s when it's a new exercise (setting "
+                + "up weights, the app, gloves). Use these for EstMinutes; the app replaces it with its own estimate when he starts.", ""]
+        let timed = done.filter { $0.source == .app && $0.estimatedMinutes != nil && $0.endedAt != nil }.prefix(6)
+        for w in timed {
+            let actual = Int((w.endedAt!.timeIntervalSince(w.startedAt!) / 60).rounded())
+            out.append("- \(HistoryCSV.day(w.startedAt)) \(w.name): planned \(w.estimatedMinutes!) min, took \(actual) min")
+        }
+        let pairs = SupersetHistory.lines(input.workouts, now: now)
+        if !pairs.isEmpty {
+            out += ["", "## Supersets, last 8 weeks", "",
+                    "Each pairing he's done, how often every set got done, and how long it took. Keep what works; the app warns "
+                    + "about shared dumbbells or one stack with two setups when a plan is saved (save_plan warnings).", ""]
+            out += pairs
+        }
+        let pain = PainLog.entries(input.workouts, since: now.addingTimeInterval(-28 * 86400))
+        if !pain.isEmpty {
+            out += ["", "## Pain, last 4 weeks", "",
+                    "Exercises he tagged with pain, scored 0-10 during and at the next morning's check-in, newest first. The "
+                    + "physio's limit is 2-3/10: back off anything over it.", ""]
+            out += PainLog.lines(pain, calendar: c)
+        }
         out += ["", "## Working sets per muscle, last 7 days", "",
                 "Completed working sets: primary muscles count 1, secondary 0.5. Targets are his, set in the app or with edit_library "
                 + "(setting weeklySetTargets).", ""]

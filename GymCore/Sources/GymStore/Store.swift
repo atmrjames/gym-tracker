@@ -556,6 +556,8 @@ public struct GymStore {
                     if let v = e.effortRPE { we.effortRPE = v }
                     if let v = e.effortRPERight { we.effortRPERight = v; we.logsEachSide = true }
                     if !e.feedbackTags.isEmpty { we.feedbackTags = e.feedbackTags }
+                    if let v = e.painScore { we.painScore = v }
+                    if let v = e.painNextDay { we.painNextDay = v }
                     if let v = e.notes { we.notes = v }
                     if let v = e.equipment { we.equipment = v } else if we.equipment == nil { we.equipment = Self.pickEquipment(for: we, lastDone: false) }
                     for (si, s) in e.sets.enumerated() {
@@ -727,6 +729,8 @@ public struct GymStore {
                 entry.effortRPE = e.effortRPE
                 entry.effortRPERight = e.effortRPERight
                 entry.feedbackTags = e.feedbackTags
+                entry.painScore = e.painScore
+                entry.painNextDay = e.painNextDay
                 entry.notes = e.notes
                 entry.equipment = e.equipment
                 return entry

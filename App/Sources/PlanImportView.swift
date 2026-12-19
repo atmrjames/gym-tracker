@@ -363,6 +363,9 @@ enum PlanLoader {
             for w in parsed.warnings where !(w.message.contains("isn't available on") || w.message.contains("isn't in your library")) {
                 issues.append(Issue(kind: .note, text: w.description))
             }
+            for w in PlanReview.supersetWarnings(plan, library: library, equipment: (try? store.equipmentList()) ?? Equipment.gym) {
+                issues.append(Issue(kind: .note, text: w))
+            }
             try store.upsert(library: library)
             let target: Workout
             if let appendTo = pending.appendTo {

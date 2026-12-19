@@ -41,4 +41,45 @@ import Foundation
         let p = Progression(weightKg: 8, reps: "12-15", next: "9 kg at 15", changedOn: "2026-12-18", why: "all sets RIR 2")
         #expect(p.line == "8 kg x 12-15 reps; next: 9 kg at 15; changed 2026-12-18 (all sets RIR 2)")
     }
+
+    @Test func painOverTheLimitIsFlagged() {
+        let now = Date(timeIntervalSince1970: 100 * 86400)
+        var e = ExerciseEntry(exercise: "Leg Extension", sets: [set(20, 12)]); e.feedbackTags = ["Pain"]; e.painScore = 4; e.painNextDay = 2
+        let w = WorkoutRecord(id: UUID(), name: "A", status: .completed, source: .app, startedAt: now.addingTimeInterval(-86400),
+                              blocks: [BlockRecord(kind: .single, rounds: 1, exercises: [e, ExerciseEntry(exercise: "Curl", sets: [set(10, 10)])])])
+        let p = PainLog.entries([w], since: now.addingTimeInterval(-7 * 86400))
+        #expect(p.count == 1 && p[0].over)
+        var c = Calendar(identifier: .gregorian); c.timeZone = TimeZone(identifier: "UTC")!
+        #expect(PainLog.lines(p, calendar: c)[0].hasSuffix("4/10 during, 2/10 next morning (over the physio's 2-3/10 limit)"))
+    }
+
+    @Test func supersetsSharingDumbbellsOrAStackAreFlagged() throws {
+        var lib = ExerciseLibrary()
+        lib.add(ExerciseRef(name: "Lateral Raise", equipment: Equipment.named("Dumbbell pairs"), weightMode: .perSide))
+        lib.add(ExerciseRef(name: "Curl", equipment: Equipment.named("Dumbbell pairs"), weightMode: .perSide))
+        lib.add(ExerciseRef(name: "Tricep Pushdown", equipment: Equipment.named("High pulley"), weightMode: .stack))
+        lib.add(ExerciseRef(name: "Cable Curl", equipment: Equipment.named("Low pulley"), weightMode: .stack))
+        let csv = """
+        FormatVersion,PlanID,WorkoutName,Block,BlockType,RoundNo,Order,Exercise,SetType,SetNo,TargetReps,TargetWeightKg
+        1,P,A,1,superset,1,1,Lateral Raise,working,1,12,8
+        1,P,A,1,superset,1,2,Curl,working,1,10,12
+        1,P,A,2,superset,1,1,Tricep Pushdown,working,1,12,65
+        1,P,A,2,superset,1,2,Cable Curl,working,1,12,35
+        """
+        let plan = try #require(PlanParser.parse(csv, library: lib).plan)
+        let w = PlanReview.supersetWarnings(plan, library: lib)
+        #expect(w.count == 2)
+        #expect(w[0].contains("dumbbells") && w[1].contains("Pulley station"))
+    }
+
+    @Test func supersetHistoryCountsFullRounds() {
+        let now = Date(timeIntervalSince1970: 100 * 86400)
+        var skipped = set(8, 12); skipped.status = .skipped
+        let block = { (s: SetRecord) in BlockRecord(kind: .superset, rounds: 1, exercises: [
+            ExerciseEntry(exercise: "Lateral Raise", sets: [set(8, 12)]), ExerciseEntry(exercise: "Knee Raise", sets: [s])]) }
+        let ws = [block(set(0, 12)), block(skipped)].map {
+            WorkoutRecord(id: UUID(), name: "A", status: .completed, source: .app, startedAt: now.addingTimeInterval(-86400), blocks: [$0])
+        }
+        #expect(SupersetHistory.lines(ws, now: now) == ["- Lateral Raise + Knee Raise: 2 times, every set done 1 of 2"])
+    }
 }

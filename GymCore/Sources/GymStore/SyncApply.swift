@@ -57,6 +57,8 @@ public extension GymStore {
                 case "effortRPERight": entry.effortRPERight = v.double
                 case "notes": entry.notes = v.string
                 case "feedbackTags": entry.feedbackTags = v.strings ?? []
+                case "painScore": entry.painScore = v.int.map { min(10, max(0, $0)) }
+                case "painNextDay": entry.painNextDay = v.int.map { min(10, max(0, $0)) }
                 case "sideRestS": entry.sideRestS = v.int
                 default: break
                 }
@@ -129,6 +131,7 @@ public extension GymStore {
             entry.cue = doc.cue; entry.progression = doc.progression; entry.notes = doc.notes
             entry.effortRPE = doc.effortRPE; entry.effortRPERight = doc.effortRPERight; entry.feedbackTags = doc.feedbackTags
             entry.sideRestS = doc.sideRestS
+            entry.painScore = doc.painScore; entry.painNextDay = doc.painNextDay
             for (si, sd) in doc.sets.sorted(by: { $0.order < $1.order }).enumerated() {
                 let set = WorkoutSet(uid: sd.record.id, order: si)
                 context.insert(set)

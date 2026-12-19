@@ -24,6 +24,7 @@ struct HomeView: View {
     var body: some View {
         NavigationStack(path: $path) {
             List {
+                PainCheckIn()
                 NextPlanSection(planned: planned, live: inProgress.first)
                 CycleSection(log: activity)
                 RecoverySection(log: activity)
@@ -510,5 +511,35 @@ struct DayPlanMenuItems: View {
 
     private func group(_ title: String, _ symbol: String, _ plans: [DayPlan]) -> some View {
         Menu(title, systemImage: symbol) { ForEach(plans, id: \.self) { item($0) } }
+    }
+}
+
+
+/// The morning after an exercise he tagged with pain: how it feels today, 0-10 (Claude, 20 Dec). Shown on the day
+/// after the workout, all that day (so a mis-tap can be fixed).
+struct PainCheckIn: View {
+    @Query(filter: #Predicate<Workout> { $0.statusRaw == "completed" }, sort: [SortDescriptor(\Workout.startedAt, order: .reverse)])
+    private var done: [Workout]
+
+    var body: some View {
+        let cal = Calendar.current
+        let yesterday = cal.date(byAdding: .day, value: -1, to: cal.startOfDay(for: .now))!
+        let due = done.prefix(10).filter { w in w.startedAt.map { cal.isDate($0, inSameDayAs: yesterday) } ?? false }
+            .flatMap { $0.orderedBlocks.flatMap(\.orderedExercises) }
+            .filter { $0.feedbackTags.contains("Pain") || $0.painScore != nil }
+        if !due.isEmpty {
+            Section {
+                ForEach(due, id: \.persistentModelID) { e in
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(e.exerciseName).font(.headline)
+                        if let s = e.painScore { Text("Yesterday: \(s)/10 during").font(.caption).foregroundStyle(.secondary) }
+                        PainScale(entry: e, onPanel: false, nextDay: true)
+                    }
+                    .padding(.vertical, 4)
+                }
+            } header: { Text("Pain check-in") } footer: {
+                Text("From exercises you tagged with pain yesterday. Claude reads these.")
+            }
+        }
     }
 }

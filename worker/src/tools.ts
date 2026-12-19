@@ -2,7 +2,7 @@
 import { addExerciseChange, deleteSetChange, EDITABLE, insertSetChange, inverse, moveSetChange, removeExerciseChange, updateChange } from "./edits";
 import { clashesWith, clashKey, DAY_PLANS, FIELDS, isLibraryChange, kindFor, LIBRARY, LIBRARY_KINDS, libraryChange, type LibraryItem, type LibraryKind, mergeChange, SETTINGS } from "./library";
 import { type Change, type ExerciseDoc, InputError, type WorkoutDoc } from "./model";
-import { type AvoidedWays, avoidedExercises, checkPlan } from "./plan";
+import { type AvoidedWays, avoidedExercises, checkPlan, type Gear } from "./plan";
 import * as store from "./store";
 import type { Env } from "./store";
 
@@ -235,16 +235,24 @@ export const TOOLS: Tool[] = [
       const context = (await store.getContext(env)) as { markdown?: string } | null;
       const avoided = avoidedExercises(context?.markdown);
       const ways: AvoidedWays = new Map();
+      const gear: Gear = { ways: new Map(), pieceOf: new Map() };
+      for (const e of await store.getLibrary(env, "equipment")) {
+        if (e.deleted) continue;
+        for (const s of (e.doc?.setups as { name?: string }[] | undefined) ?? []) if (s.name) gear.pieceOf.set(s.name.toLowerCase(), String(e.doc?.name));
+      }
       for (const i of await store.getLibrary(env, "exercise")) {
         if (i.deleted) continue;
         const names = [i.doc?.name as string, ...((i.doc?.aliases as string[] | undefined) ?? [])].filter(Boolean);
+        const opts = (i.doc?.equipmentOptions as { equipment: string[]; weightMode?: string }[] | undefined) ?? [];
+        const all = opts.length ? opts : [{ equipment: (i.doc?.equipmentNames as string[] | undefined) ?? [], weightMode: i.doc?.weightMode as string | undefined }];
+        for (const n of names) gear.ways.set(n.toLowerCase(), all);
         const modes = ((i.doc?.equipmentOptions as { weightMode?: string; preference?: string }[] | undefined) ?? [])
           .filter((o) => o.preference === "avoid" && o.weightMode).map((o) => o.weightMode!);
         if (modes.length) for (const n of names) ways.set(n.toLowerCase(), new Set(modes));
         if (i.doc?.preference !== "avoid") continue;
         for (const n of names) avoided.set(n.toLowerCase(), String(i.doc.notes ?? "").split("\n")[0]);
       }
-      const check = checkPlan(str(a, "csv")!, await store.knownExercises(env), avoided, ways);
+      const check = checkPlan(str(a, "csv")!, await store.knownExercises(env), avoided, ways, gear);
       if (a.dry_run) return { saved: false, dryRun: true, ok: !check.errors.length, errors: check.errors, planId: check.planId ?? null,
         workoutName: check.name ?? null, workoutDate: check.date ?? null, rows: check.rows, exercises: check.exercises, warnings: check.warnings };
       if (check.errors.length) throw new InputError(`Plan not saved. Fix these and send it again:\n- ${check.errors.join("\n- ")}`);

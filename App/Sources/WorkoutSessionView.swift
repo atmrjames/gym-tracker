@@ -630,6 +630,8 @@ struct RIRPanel: View {
                 }
             }
         }
+        // Tagged pain: how much, 0-10 (Claude, 20 Dec).
+        if entry.feedbackTags.contains("Pain") { PainScale(entry: entry, onPanel: true) }
         if let note = entry.notes {
             Button { NotePrompt.ask(entry, context) } label: {
                 Label(note, systemImage: "note.text").font(.subheadline).lineLimit(2).opacity(0.9).multilineTextAlignment(.leading)
@@ -1067,6 +1069,7 @@ struct ExerciseFeedback: View {
                     }
                 }
             }
+            if entry.feedbackTags.contains("Pain") { PainScale(entry: entry, onPanel: false) }
         }
         .buttonStyle(.borderless)
     }
@@ -1715,6 +1718,44 @@ private struct TimelineChunk: View {
                 Spacer()
                 // Small, as the warm-ups' times (James, 18 Dec).
                 if let summary { Text(summary).font(.footnote.monospacedDigit()).foregroundStyle(.secondary) }
+            }
+        }
+    }
+}
+
+
+/// Pain 0-10 for an exercise tagged Pain (Claude, 20 Dec). Over 3 is past the physio's 2-3/10 limit, so it shows orange.
+struct PainScale: View {
+    let entry: WorkoutExercise
+    var onPanel: Bool
+    var nextDay = false
+    @Environment(\.modelContext) private var context
+
+    var body: some View {
+        let value = nextDay ? entry.painNextDay : entry.painScore
+        VStack(alignment: .leading, spacing: 4) {
+            Text(nextDay ? "Pain this morning" : "Pain now, 0-10").font(.caption.weight(.semibold))
+                .foregroundStyle(onPanel ? Color.white.opacity(0.9) : Color.secondary)
+            HStack(spacing: 3) {
+                ForEach(0...10, id: \.self) { n in
+                    let on = value == n
+                    Button {
+                        if nextDay { entry.painNextDay = on ? nil : n } else { entry.painScore = on ? nil : n }
+                        try? context.save()
+                        Exporter.shared.schedule()
+                    } label: {
+                        Text("\(n)").font(.caption.monospacedDigit().weight(.semibold)).frame(maxWidth: .infinity, minHeight: 28)
+                            .foregroundStyle(on ? (onPanel ? Color.green : .white) : (n > PainLog.limit ? Color.orange : (onPanel ? .white : .primary)))
+                            .background(on ? (onPanel ? Color.white : (n > PainLog.limit ? Color.orange : Color.accentColor))
+                                        : (onPanel ? Color.white.opacity(0.2) : Color.secondary.opacity(0.12)), in: .rect(cornerRadius: 6))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Pain \(n) out of 10")
+                }
+            }
+            if let value, value > PainLog.limit {
+                Label("Over the physio's 2-3/10 limit", systemImage: "exclamationmark.triangle.fill").font(.caption)
+                    .foregroundStyle(onPanel ? Color.white : Color.orange)
             }
         }
     }

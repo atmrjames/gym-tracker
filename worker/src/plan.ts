@@ -69,8 +69,40 @@ export function avoidedExercises(contextMarkdown: string | null | undefined): Ma
 /** Ways of doing an exercise he has set to Avoid while the exercise itself is fine: name (lower case) → weight modes. */
 export type AvoidedWays = Map<string, Set<string>>;
 
+/** What a superset check needs: each exercise's ways (equipment and weight mode), and which piece each setup is on. */
+export interface Gear { ways: Map<string, { equipment: string[]; weightMode?: string }[]>; pieceOf: Map<string, string> }
+
+/** Supersets that will be awkward (Claude, 20 Dec): two exercises on the dumbbells at different weights, or on one
+ * stack (the pulley station) with different setups, so every round means a changeover. */
+export function supersetWarnings(rows: Record<string, string>[], gear: Gear): string[] {
+  const out: string[] = [];
+  const blocks = new Map<string, Record<string, string>[]>();
+  for (const r of rows) if (r.BlockType && r.BlockType !== "single") blocks.set(r.Block, [...(blocks.get(r.Block) ?? []), r]);
+  for (const [block, rs] of blocks) {
+    const names = [...new Set(rs.map((r) => r.Exercise))];
+    const used = names.map((n) => {
+      const r = rs.find((x) => x.Exercise === n)!;
+      const ways = gear.ways.get(n.toLowerCase()) ?? [];
+      const way = ways.find((w) => r.WeightMode && w.weightMode === r.WeightMode) ?? ways[0];
+      const kg = [...new Set(rs.filter((x) => x.Exercise === n && x.SetType === "working" && x.TargetWeightKg).map((x) => Number(x.TargetWeightKg)))];
+      return { name: n, equipment: way?.equipment ?? [], kg };
+    });
+    for (let i = 0; i < used.length; i++) for (let j = i + 1; j < used.length; j++) {
+      const a = used[i], b = used[j];
+      const dumbbells = (x: typeof a) => x.equipment.some((e) => /dumbbell/i.test(e));
+      if (dumbbells(a) && dumbbells(b) && a.kg.length && b.kg.length && a.kg.join() !== b.kg.join())
+        out.push(`Block ${block}: ${a.name} (${a.kg.join("/")} kg) and ${b.name} (${b.kg.join("/")} kg) both use the dumbbells, so he needs two pairs or a change every round.`);
+      const piece = (x: typeof a) => x.equipment.map((e) => ({ e, p: gear.pieceOf.get(e.toLowerCase()) })).find((y) => y.p);
+      const pa = piece(a), pb = piece(b);
+      if (pa && pb && pa.p === pb.p && pa.e.toLowerCase() !== pb.e.toLowerCase())
+        out.push(`Block ${block}: ${a.name} (${pa.e}) and ${b.name} (${pb.e}) share the ${pa.p}'s one stack with different setups: a changeover every round.`);
+    }
+  }
+  return out;
+}
+
 export function checkPlan(input: string, knownExercises: Set<string> = new Set(), avoided: Map<string, string> = new Map(),
-  avoidedWays: AvoidedWays = new Map()): PlanCheck {
+  avoidedWays: AvoidedWays = new Map(), gear?: Gear): PlanCheck {
   const csv = input.replace(/^\s*```[a-z]*\s*\n/i, "").replace(/\n\s*```\s*$/, "").trim();
   const errors: string[] = [];
   const warnings: string[] = [];
@@ -137,6 +169,7 @@ export function checkPlan(input: string, knownExercises: Set<string> = new Set()
     if (ways && r.WeightMode && ways.has(r.WeightMode) && !errors.some((e) => e.startsWith(`${r.Exercise} with WeightMode`)))
       errors.push(`${r.Exercise} with WeightMode ${r.WeightMode} is set to Avoid in the app. Use another of its equipment options.`);
   }
+  if (gear) warnings.push(...supersetWarnings(rows, gear));
   if (errors.length > 20) errors.splice(20, errors.length - 20, `…and ${errors.length - 20} more.`);
   return result;
 }

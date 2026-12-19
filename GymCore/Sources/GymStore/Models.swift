@@ -219,6 +219,9 @@ import GymCore
     public var sideRestS: Int?
     /// Quick feedback (spec section 11): pain, reduced range, compensation, stopped early, good technique.
     public var feedbackTags: [String] = []
+    /// Pain 0-10 during, and at the next morning's check-in (Claude, 20 Dec).
+    public var painScore: Int?
+    public var painNextDay: Int?
     /// The equipment it was done with, for an exercise done several ways (EquipmentOption.label).
     public var equipment: String?
     public var block: WorkoutBlock?

@@ -63,6 +63,9 @@ public struct ExerciseEntry: Equatable, Codable, Sendable {
     /// The right side's effort when logged per side (effortRPE is then the left).
     public var effortRPERight: Double? = nil
     public var feedbackTags: [String] = []
+    /// Pain 0-10 during, and at the next morning's check-in (Claude, 20 Dec: the physio's limit is 2-3/10).
+    public var painScore: Int? = nil
+    public var painNextDay: Int? = nil
     public var notes: String? = nil
     /// Rest between sides (eachSide exercises), seconds.
     public var sideRestS: Int? = nil

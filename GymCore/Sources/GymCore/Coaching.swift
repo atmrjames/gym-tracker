@@ -107,3 +107,60 @@ public enum Stalls {
         entries.map { "- \($0.exercise): \($0.reason). Try " + $0.suggestions.joined(separator: "; ") + "." }
     }
 }
+
+/// Pain scores (Claude, 20 Dec): 0-10 during an exercise he tagged with pain, and at a next-morning check-in. The
+/// physio's limit is 2-3/10, so anything over 3 is flagged.
+public enum PainLog {
+    public static let limit = 3
+
+    public struct Entry: Equatable, Sendable {
+        public var date: Date
+        public var exercise: String
+        public var during: Int?
+        public var nextDay: Int?
+        public var over: Bool { max(during ?? 0, nextDay ?? 0) > PainLog.limit }
+    }
+
+    /// Exercises tagged Pain or scored, newest first.
+    public static func entries(_ workouts: [WorkoutRecord], since: Date) -> [Entry] {
+        workouts.filter { $0.status == .completed && ($0.startedAt ?? .distantPast) >= since }
+            .sorted { $0.startedAt! > $1.startedAt! }
+            .flatMap { w in
+                w.blocks.flatMap(\.exercises).filter { $0.painScore != nil || $0.painNextDay != nil || $0.feedbackTags.contains("Pain") }
+                    .map { Entry(date: w.startedAt!, exercise: $0.exercise, during: $0.painScore, nextDay: $0.painNextDay) }
+            }
+    }
+
+    public static func lines(_ entries: [Entry], calendar: Calendar) -> [String] {
+        entries.map { e in
+            let f = DateFormatter(); f.calendar = calendar; f.timeZone = calendar.timeZone; f.dateFormat = "d MMM"
+            let scores = [e.during.map { "\($0)/10 during" } ?? "tagged, no score", e.nextDay.map { "\($0)/10 next morning" }].compactMap { $0 }
+            return "- \(f.string(from: e.date)) \(e.exercise): \(scores.joined(separator: ", "))" + (e.over ? " (over the physio's 2-3/10 limit)" : "")
+        }
+    }
+}
+
+/// How his supersets went (Claude, 20 Dec): each pairing in the last 8 weeks, how often, and how often every
+/// set was done, so plans keep what works.
+public enum SupersetHistory {
+    public static func lines(_ workouts: [WorkoutRecord], now: Date = .now) -> [String] {
+        let from = now.addingTimeInterval(-56 * 86400)
+        var seen: [String: (times: Int, full: Int, minutes: [Double])] = [:]
+        for w in workouts where w.status == .completed && w.source != .fitbod && (w.startedAt ?? .distantPast) >= from {
+            for b in w.blocks where b.kind != .single && b.exercises.count > 1 {
+                let key = b.exercises.map(\.exercise).joined(separator: " + ")
+                let sets = b.exercises.flatMap(\.sets).filter { $0.kind != .warmup }
+                let full = !sets.isEmpty && sets.allSatisfy { $0.status == .completed }
+                let times = sets.compactMap(\.loggedAt)
+                var e = seen[key] ?? (0, 0, [])
+                e.times += 1; if full { e.full += 1 }
+                if let a = times.min(), let z = times.max() { e.minutes.append(z.timeIntervalSince(a) / 60) }
+                seen[key] = e
+            }
+        }
+        return seen.sorted { $0.value.times > $1.value.times }.prefix(12).map { k, v in
+            let mins = v.minutes.isEmpty ? "" : ", about \(Int((v.minutes.reduce(0, +) / Double(v.minutes.count)).rounded())) min"
+            return "- \(k): \(v.times) time\(v.times == 1 ? "" : "s"), every set done \(v.full) of \(v.times)\(mins)"
+        }
+    }
+}

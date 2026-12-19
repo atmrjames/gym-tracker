@@ -66,7 +66,9 @@ struct SummarySections<Exercises: View>: View {
             // A FitBod run or walk has no end time: the same session from Apple Health fills in (James, 11 Dec).
             let health = matchingHealth
             if let s = summary {
-                info("Duration", "clock", (s.durationS ?? health.map { $0.minutes * 60 }).map(Fmt.minutes) ?? "–")
+                // Planned (the app's estimate from his own pace, set at Start) against actual (Claude, 20 Dec).
+                info("Duration", "clock", (s.durationS ?? health.map { $0.minutes * 60 }).map(Fmt.minutes) ?? "–",
+                     detail: workout.estimatedMinutes.map { "planned ~\($0) min" })
             } else {
                 ProgressView().frame(maxWidth: .infinity)
             }

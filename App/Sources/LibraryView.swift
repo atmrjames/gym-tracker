@@ -239,6 +239,8 @@ struct ExerciseDetailView: View {
             if let p = exercise.precautions {
                 Section { Label(p, systemImage: "exclamationmark.triangle").foregroundStyle(.orange) }
             }
+            CoachingSection(exercise: exercise)
+            PainTrend(exercise: exercise)
             // His priority near the top, where it's seen, and changeable here (James, 18 Dec).
             ExercisePreferenceSection(exercise: exercise)
             if !all.equipmentUsed.isEmpty {
@@ -515,5 +517,38 @@ struct SymbolPicker: View {
         exercise.symbol = name
         try? context.save()
         dismiss()
+    }
+}
+
+
+/// Pain scores on this exercise over time, during and the next morning (Claude, 20 Dec), with the physio's limit.
+struct PainTrend: View {
+    let exercise: Exercise
+    private struct Point: Identifiable { var date: Date; var score: Int; var kind: String; var id: String { "\(date)\(kind)" } }
+
+    var body: some View {
+        let points = (exercise.uses ?? []).compactMap { u -> [Point]? in
+            guard let d = u.block?.workout?.startedAt, u.block?.workout?.statusRaw == "completed" else { return nil }
+            return [u.painScore.map { Point(date: d, score: $0, kind: "During") },
+                    u.painNextDay.map { Point(date: d.addingTimeInterval(86_400), score: $0, kind: "Next morning") }].compactMap { $0 }
+        }.flatMap { $0 }.sorted { $0.date < $1.date }
+        if !points.isEmpty {
+            Section("Pain") {
+                Chart {
+                    RuleMark(y: .value("Limit", PainLog.limit)).foregroundStyle(.orange.opacity(0.6))
+                        .lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 3]))
+                    ForEach(points) { p in
+                        LineMark(x: .value("Day", p.date), y: .value("Pain", p.score)).foregroundStyle(by: .value("When", p.kind))
+                        PointMark(x: .value("Day", p.date), y: .value("Pain", p.score)).foregroundStyle(by: .value("When", p.kind))
+                    }
+                }
+                .chartYScale(domain: 0...10)
+                .frame(height: 160)
+                if let last = points.last, last.score > PainLog.limit {
+                    Label("Last score \(last.score)/10 is over the physio's 2-3/10 limit", systemImage: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.orange).font(.footnote)
+                }
+            }
+        }
     }
 }
