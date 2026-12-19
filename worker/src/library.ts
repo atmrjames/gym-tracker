@@ -4,8 +4,8 @@
 // do almost anything in the app).
 import { type Change, InputError, type Target } from "./model";
 
-export type LibraryKind = "exercise" | "equipment" | "day" | "setting";
-export const LIBRARY_KINDS: LibraryKind[] = ["exercise", "equipment", "day", "setting"];
+export type LibraryKind = "exercise" | "equipment" | "gym" | "day" | "setting";
+export const LIBRARY_KINDS: LibraryKind[] = ["exercise", "equipment", "gym", "day", "setting"];
 /** Library changes carry this in place of a workout uid. */
 export const LIBRARY = "library";
 /** A library exercise's change target, apart from an exercise in a workout ("exercise"). */
@@ -25,7 +25,8 @@ const MUSCLES = ["chest", "frontDelts", "sideDelts", "rearDelts", "rotatorCuff",
 export const DAY_PLANS = ["gym", "run", "run-z2", "run-z3", "run-all-out", "swim", "walk", "football", "golf", "other", "rest",
   "break", "injured", "sick", "holiday", "busy", "cycle-indoor", "cycle-outdoor"];
 
-type Spec = { kind: "string" | "text" | "strings" | "muscles" | "num" | "nums" | "int" | "bool" | "enum"; values?: string[]; nullable?: boolean };
+type Spec = { kind: "string" | "text" | "strings" | "muscles" | "num" | "nums" | "int" | "bool" | "enum" | "options" | "setups"; values?: string[]; nullable?: boolean };
+const WEIGHT_MODES = ["stack", "total", "perSide", "bodyweight", "bodyweightPlus", "assisted"];
 
 /** What Claude may set on each kind. Read-only fields the app uploads (uses, muscle group) aren't here. */
 export const FIELDS: Record<LibraryKind, Record<string, Spec>> = {
@@ -45,6 +46,7 @@ export const FIELDS: Record<LibraryKind, Record<string, Spec>> = {
     notes: { kind: "text", nullable: true },
     link: { kind: "text", nullable: true },
     symbol: { kind: "text", nullable: true },
+    equipmentOptions: { kind: "options" },
   },
   equipment: {
     name: { kind: "string" },
@@ -52,6 +54,24 @@ export const FIELDS: Record<LibraryKind, Record<string, Spec>> = {
     availableKg: { kind: "nums" },
     perSide: { kind: "bool" },
     notes: { kind: "text", nullable: true },
+    aliases: { kind: "strings" },
+    loading: { kind: "enum", values: ["stack", "pairs", "single", "plates", "none"] },
+    brand: { kind: "text", nullable: true },
+    model: { kind: "text", nullable: true },
+    connectivity: { kind: "text", nullable: true },
+    plateKg: { kind: "nums" },
+    barKg: { kind: "num", nullable: true },
+    gym: { kind: "string" },
+    setups: { kind: "setups" },
+  },
+  gym: {
+    name: { kind: "string" },
+    notes: { kind: "text", nullable: true },
+    latitude: { kind: "num", nullable: true },
+    longitude: { kind: "num", nullable: true },
+    radiusM: { kind: "num", nullable: true },
+    order: { kind: "int" },
+    copyEquipmentFrom: { kind: "string" },
   },
   day: { plan: { kind: "enum", values: DAY_PLANS } },
   setting: { value: { kind: "bool" } },
@@ -86,6 +106,31 @@ function check(kind: LibraryKind, field: string, v: unknown): unknown {
     case "int": if (!Number.isInteger(v) || (v as number) < 0) throw bad("a whole number of 0 or more"); return v;
     case "bool": if (typeof v !== "boolean") throw bad("true or false"); return v;
     case "enum": if (!spec.values!.includes(v as string)) throw bad(`one of ${spec.values!.join(", ")}`); return v;
+    case "options": {
+      // [{equipment: ["Press station"], weightMode: "stack"}, {equipment: ["Dumbbell pairs", "Adjustable bench"], weightMode: "perSide"}]
+      if (!Array.isArray(v)) throw bad("a list of {equipment: [names], weightMode}");
+      return v.map((o) => {
+        const e = (o as { equipment?: unknown }).equipment, m = (o as { weightMode?: unknown }).weightMode;
+        if (!Array.isArray(e) || e.some((s) => typeof s !== "string")) throw bad("a list of {equipment: [names], weightMode}");
+        if (m !== undefined && m !== null && !WEIGHT_MODES.includes(m as string)) throw bad(`weightMode one of ${WEIGHT_MODES.join(", ")}`);
+        return m ? { equipment: (e as string[]).map((s) => s.trim()).filter(Boolean), weightMode: m } : { equipment: (e as string[]).map((s) => s.trim()).filter(Boolean) };
+      });
+    }
+    case "setups": {
+      // [{name, accessories?: [..], settings?, availableKg?: [..], notes?}]
+      if (!Array.isArray(v)) throw bad("a list of {name, accessories, settings, availableKg, notes}");
+      return v.map((s) => {
+        const o = s as Record<string, unknown>;
+        if (typeof o.name !== "string" || !o.name.trim()) throw bad("setups that each have a name");
+        const acc = Array.isArray(o.accessories) ? (o.accessories as unknown[]).filter((a) => typeof a === "string") : [];
+        const kg = Array.isArray(o.availableKg) ? [...new Set((o.availableKg as unknown[]).filter((n) => typeof n === "number" && n >= 0) as number[])].sort((a, b) => a - b) : undefined;
+        const out: Record<string, unknown> = { name: o.name.trim(), accessories: acc };
+        if (typeof o.settings === "string" && o.settings) out.settings = o.settings;
+        if (kg && kg.length) out.availableKg = kg;
+        if (typeof o.notes === "string" && o.notes) out.notes = o.notes;
+        return out;
+      });
+    }
   }
 }
 
@@ -104,6 +149,27 @@ export function findItem(items: LibraryItem[], kind: LibraryKind, keyOrName: str
     ?? live.find((i) => ((i.doc?.aliases as string[] | undefined) ?? []).some((a) => a.toLowerCase() === k));
 }
 
+/** Merges exercises into one (James, 19 Dec): the most used (or the one already called name) keeps its key; the
+ * others' history moves to it in the app. Undo splits them back. */
+export function mergeChange(items: LibraryItem[], into: string, from: string[], name: string | undefined, reason?: string): Change {
+  const all = [into, ...from].map((n) => {
+    const it = findItem(items, "exercise", n);
+    if (!it) throw new InputError(`No exercise ${n}`);
+    return it;
+  }).filter((it, i, a) => a.findIndex((x) => x.key === it.key) === i);
+  if (all.length < 2 && !name) throw new InputError("Give at least two exercises to merge, or a new name");
+  const named = name ? all.find((i) => String(i.doc?.name).toLowerCase() === name.toLowerCase()) : undefined;
+  const target = named ?? [...all].sort((a, b) => Number(b.doc?.uses ?? 0) - Number(a.doc?.uses ?? 0))[0];
+  const others = all.filter((i) => i.key !== target.key).map((i) => String(i.doc?.name));
+  const other = name ? findItem(items, "exercise", name) : undefined;
+  if (other && !all.some((i) => i.key === other.key)) throw new InputError(`There's already an exercise called ${name}; include it in the merge`);
+  return {
+    workoutUid: LIBRARY, target: "exerciseDef", targetKey: target.key, op: "update", reason,
+    before: { splitMerge: others, name: target.doc?.name ?? null },
+    after: { mergeFrom: others, mergeName: name ?? target.doc?.name ?? null },
+  };
+}
+
 /** Builds a change to the library: create, update or delete one item. */
 export function libraryChange(items: LibraryItem[], kind: LibraryKind, action: "create" | "update" | "delete",
   key: string | undefined, fields: Record<string, unknown>, newKey: string, reason?: string): Change {
@@ -117,6 +183,8 @@ export function libraryChange(items: LibraryItem[], kind: LibraryKind, action: "
     if (!existing) throw new InputError(`No ${kind} ${key}`);
     if (kind === "exercise" && Number(existing.doc?.uses ?? 0) > 0)
       throw new InputError(`${existing.doc?.name} is in ${existing.doc?.uses} logged or planned workouts, so it can't be deleted. Set its preference to avoid instead.`);
+    if (kind === "gym" && Number(existing.doc?.equipment ?? 0) > 0)
+      throw new InputError(`${existing.doc?.name} still has ${existing.doc?.equipment} pieces of equipment; move or delete them first`);
     return { ...base, targetKey: existing.key, op: "delete", before: { doc: existing.doc ?? {} }, after: null };
   }
 
@@ -135,12 +203,17 @@ export function libraryChange(items: LibraryItem[], kind: LibraryKind, action: "
   if (action === "update") {
     if (!existing) throw new InputError(`No ${kind} ${key}. Use action create for a new one.`);
     if (after.name && findItem(items, kind, after.name as string) && findItem(items, kind, after.name as string)!.key !== existing.key)
-      throw new InputError(`There's already ${kind === "exercise" ? "an exercise" : "equipment"} called ${after.name}`);
+      throw new InputError(`There's already ${kind === "exercise" ? "an exercise" : kind === "gym" ? "a gym" : "equipment"} called ${after.name}`);
     return { ...base, targetKey: existing.key, op: "update", before: pick(existing.doc ?? {}, keys), after };
   }
 
   if (typeof after.name !== "string") throw new InputError("A new one needs a name");
-  if (findItem(items, kind, after.name)) throw new InputError(`There's already ${kind === "exercise" ? "an exercise" : "equipment"} called ${after.name}`);
+  // The same piece can be in two gyms (James, 19 Dec): equipment names need only be new in their gym.
+  const clash = kind === "equipment"
+    ? items.find((i) => i.kind === "equipment" && !i.deleted && String(i.doc?.name ?? "").toLowerCase() === (after.name as string).toLowerCase()
+      && String(i.doc?.gym ?? "") === String(after.gym ?? i.doc?.gym ?? ""))
+    : findItem(items, kind, after.name);
+  if (clash) throw new InputError(`There's already ${kind === "exercise" ? "an exercise" : kind === "gym" ? "a gym" : "equipment"} called ${after.name}${kind === "equipment" ? " in that gym" : ""}`);
   if (kind === "equipment" && !after.kind) throw new InputError("New equipment needs a kind");
   return { ...base, targetKey: newKey, op: "insert", before: null, after: { doc: after } };
 }
@@ -156,7 +229,23 @@ export function applyLibraryChange(items: LibraryItem[], c: Change): boolean {
   }
   if (!item || item.deleted) return false;
   if (c.op === "delete") { item.deleted = true; return true; }
-  item.doc = { ...item.doc, ...c.after };
+  const after = (c.after ?? {}) as Record<string, unknown>;
+  if (Array.isArray(after.mergeFrom)) {
+    // Until the app uploads the merged library: the others gone, their names now other names of this one.
+    const names = after.mergeFrom as string[];
+    for (const n of names) { const o = findItem(items, "exercise", n); if (o && o.key !== item.key) o.deleted = true; }
+    const aliases = new Set([...((item.doc?.aliases as string[] | undefined) ?? []), ...names, String(item.doc?.name)]);
+    const name = typeof after.mergeName === "string" ? after.mergeName : String(item.doc?.name);
+    aliases.delete(name);
+    item.doc = { ...item.doc, name, aliases: [...aliases] };
+    return true;
+  }
+  if (Array.isArray(after.splitMerge)) {
+    // Undone in the app; its next upload brings the split exercises back.
+    item.doc = { ...item.doc, name: after.name ?? item.doc?.name };
+    return true;
+  }
+  item.doc = { ...item.doc, ...after };
   return true;
 }
 

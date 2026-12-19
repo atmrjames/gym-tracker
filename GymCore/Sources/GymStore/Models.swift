@@ -13,6 +13,10 @@ import GymCore
     public var latitude: Double?
     public var longitude: Double?
     public var radiusM: Double?
+    /// Address or notes, free text (James, 19 Dec: more than one gym).
+    public var notes: String?
+    /// Order in lists; the first is the default for new equipment.
+    public var order: Int = 0
     @Relationship(deleteRule: .cascade, inverse: \GymEquipment.gym) public var equipment: [GymEquipment]? = []
     @Relationship(inverse: \Workout.gym) public var workouts: [Workout]? = []
 
@@ -29,6 +33,18 @@ import GymCore
     /// A photo of the piece at his gym (James, 16 Dec), JPEG, kept outside the database row.
     @Attribute(.externalStorage) public var photo: Data?
     public var gym: Gym?
+    // Added 19 Dec (James): details, loading, plates, setups and several photos.
+    public var aliases: [String] = []
+    /// EquipmentLoading raw value; nil: worked out from kind and perSide.
+    public var loadingRaw: String?
+    public var brand: String?
+    public var model: String?
+    public var connectivity: String?
+    /// Plates, one entry per pair, and the bar's weight, for plate-loaded pieces.
+    public var plateKg: [Double] = []
+    public var barKg: Double?
+    @Relationship(deleteRule: .cascade, inverse: \GymEquipmentSetup.equipment) public var setups: [GymEquipmentSetup]? = []
+    @Relationship(deleteRule: .cascade, inverse: \GymEquipmentPhoto.equipment) public var photos: [GymEquipmentPhoto]? = []
     /// Exercises done on this piece (many to many: a cable station serves many exercises, and an exercise
     /// such as Dumbbell Bench Press uses dumbbells and the bench).
     @Relationship(inverse: \Exercise.equipment) public var exercises: [Exercise]? = []
@@ -36,6 +52,35 @@ import GymCore
     public init(name: String, kind: String, availableKg: [Double], perSide: Bool) {
         self.name = name; self.kind = kind; self.availableKg = availableKg; self.perSide = perSide
     }
+}
+
+/// One way of using a piece: a pulley position, a ball size, a bike's resistance settings (James, 19 Dec).
+@Model public final class GymEquipmentSetup {
+    public var uid: UUID = UUID()
+    public var order: Int = 0
+    public var name: String = ""
+    public var accessories: [String] = []
+    public var settings: String?
+    /// Its own loads; empty: the piece's.
+    public var availableKg: [Double] = []
+    public var notes: String?
+    public var equipment: GymEquipment?
+
+    public init(name: String, order: Int) { self.name = name; self.order = order }
+}
+
+/// A photo of a piece (several each, James, 19 Dec), optionally of one setup.
+@Model public final class GymEquipmentPhoto {
+    public var uid: UUID = UUID()
+    public var order: Int = 0
+    @Attribute(.externalStorage) public var data: Data?
+    public var caption: String?
+    /// The setup it shows, by name; nil: the piece.
+    public var setupName: String?
+    public var takenAt: Date?
+    public var equipment: GymEquipment?
+
+    public init(data: Data, order: Int) { self.data = data; self.order = order; self.takenAt = .now }
 }
 
 @Model public final class Exercise {
@@ -59,6 +104,9 @@ import GymCore
     public var link: String?
     /// An SF Symbol he picked for it, in place of the automatic one (James, 14 Dec: custom symbols).
     public var symbol: String?
+    /// LibraryRework.Variants as JSON: the equipment it can be done with, which old name means which, and what it was
+    /// merged from (James, 19 Dec: equipment out of exercise names).
+    public var variantsJSON: String?
     @Relationship(inverse: \WorkoutExercise.exercise) public var uses: [WorkoutExercise]? = []
 
     public init(name: String) { self.name = name }
@@ -161,6 +209,8 @@ import GymCore
     public var sideRestS: Int?
     /// Quick feedback (spec section 11): pain, reduced range, compensation, stopped early, good technique.
     public var feedbackTags: [String] = []
+    /// The equipment it was done with, for an exercise done several ways (EquipmentOption.label).
+    public var equipment: String?
     public var block: WorkoutBlock?
     @Relationship(deleteRule: .cascade, inverse: \WorkoutSet.workoutExercise) public var sets: [WorkoutSet]? = []
 
@@ -208,7 +258,7 @@ import GymCore
 
 public enum GymSchema {
     public static var models: [any PersistentModel.Type] {
-        [Gym.self, GymEquipment.self, Exercise.self, Workout.self, WorkoutBlock.self, WorkoutExercise.self, WorkoutSet.self]
+        [Gym.self, GymEquipment.self, GymEquipmentSetup.self, GymEquipmentPhoto.self, Exercise.self, Workout.self, WorkoutBlock.self, WorkoutExercise.self, WorkoutSet.self]
     }
 
     /// `cloudKitContainer` nil keeps the store local (tests, previews); the app passes its iCloud container.
@@ -256,9 +306,14 @@ public extension WorkoutExercise {
     var heaviestLoadKg: Double? {
         let mode = (weightModeRaw ?? exercise?.weightModeRaw).flatMap(WeightMode.init)
         guard mode != .bodyweight, mode != .assisted else { return nil }
-        let kit = (exercise?.equipment ?? []).filter { !$0.availableKg.isEmpty }
+        // Only the equipment it's being done with, for an exercise done several ways (James, 19 Dec).
+        let names = equipment.map { $0.components(separatedBy: " + ").map { $0.lowercased() } }
+        let kit = (exercise?.equipment ?? []).filter { q in
+            names == nil || names!.contains { n in q.name.lowercased() == n || q.aliases.contains { $0.lowercased() == n }
+                || (q.setups ?? []).contains { $0.name.lowercased() == n } }
+        }.map(GymStore.equipment).filter { !$0.loads.isEmpty }
         guard !kit.isEmpty else { return nil }
-        return kit.compactMap { q in q.availableKg.max().map { q.perSide && mode == .total ? $0 * 2 : $0 } }.max()
+        return kit.compactMap { q in q.loads.max().map { q.effectiveLoading == .pairs && mode == .total ? $0 * 2 : $0 } }.max()
     }
 }
 #endif

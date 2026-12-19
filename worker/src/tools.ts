@@ -1,6 +1,6 @@
 // The MCP tools Claude sees. Reads cover the whole log; writes are plans and recorded, undoable log edits.
 import { addExerciseChange, deleteSetChange, EDITABLE, insertSetChange, inverse, moveSetChange, removeExerciseChange, updateChange } from "./edits";
-import { DAY_PLANS, FIELDS, isLibraryChange, kindFor, LIBRARY_KINDS, libraryChange, type LibraryKind, SETTINGS } from "./library";
+import { DAY_PLANS, FIELDS, isLibraryChange, kindFor, LIBRARY_KINDS, libraryChange, type LibraryKind, mergeChange, SETTINGS } from "./library";
 import { type Change, type ExerciseDoc, InputError, type WorkoutDoc } from "./model";
 import { avoidedExercises, checkPlan } from "./plan";
 import * as store from "./store";
@@ -325,7 +325,7 @@ export const TOOLS: Tool[] = [
   {
     name: "get_library",
     title: "Read the app's library",
-    description: "What's set up in the app: exercise (the exercise library: names, other names, muscles, equipment, how it's measured, preference incl. avoid, notes, precautions, how many workouts use it), equipment (the gym's equipment and the weights each offers), day (days planned on the calendar: gym, a run, rest, injured…) or setting. query filters by name. As of the app's last sync, with your own unapplied changes included.",
+    description: "What's set up in the app: exercise (the exercise library: names, other names (also known as), muscles, equipment and the equipment options of exercises done several ways, how it's measured, preference incl. avoid, notes, precautions, how many workouts use it, what it was merged from), equipment (each gym's equipment: weights or plates, loading, brand, model, connectivity, setups with accessories and settings, photo count), gym (his gyms, their places and equipment counts), day (days planned on the calendar: gym, a run, rest, injured…) or setting. query filters by name. As of the app's last sync, with your own unapplied changes included.",
     inputSchema: obj({ kind: { type: "string", enum: LIBRARY_KINDS }, query: { type: "string", description: "Part of a name (exercises, equipment) or a date prefix (days)." } }, ["kind"]),
     annotations: read,
     async run(env, a) {
@@ -344,14 +344,16 @@ export const TOOLS: Tool[] = [
   {
     name: "edit_library",
     title: "Change the app's library",
-    description: `Creates, changes or deletes an exercise or a piece of equipment, plans a day on the calendar, or changes a setting. Recorded with before and after; the app applies it on its next sync and lists it under Edits from Claude, and undo_change reverses it.
+    description: `Creates, changes or deletes an exercise, a piece of equipment or a gym, merges exercises, plans a day on the calendar, or changes a setting. Recorded with before and after; the app applies it on its next sync and lists it under Edits from Claude, and undo_change reverses it (a merge's undo splits them back).
 - exercise: key is its key or name (from get_library). Fields: ${Object.keys(FIELDS.exercise).join(", ")}. preference: preferred, occasional (normal), low, avoid, or null for normal; avoided exercises are refused in plans. Muscles: chest, frontDelts, sideDelts, rearDelts, rotatorCuff, lats, upperBack, traps, lowerBack, biceps, triceps, forearms, abs, obliques, hipFlexors, glutes, quads, hamstrings, adductors, abductors, calves. notes are his own notes: read them first and keep what's there. An exercise any workout uses can't be deleted; avoid it instead.
-- equipment: key is its key or name. Fields: ${Object.keys(FIELDS.equipment).join(", ")}. kind: weightStack, freeWeights, station, cardio, accessory. availableKg: every weight it offers, in kg (per dumbbell, or per side when perSide).
+  Exercise names carry no equipment (Bench Press, not Machine Bench Press). equipmentOptions: the ways one exercise is done, e.g. [{"equipment":["Press station"],"weightMode":"stack"},{"equipment":["Dumbbell pairs","Adjustable bench"],"weightMode":"perSide"}]; he picks one when logging. action merge: key is the exercise to keep, fields {from: [other exercise names], name?: new name}; their history moves over keeping its equipment, and their names become other names.
+- equipment: key is its key or name. Fields: ${Object.keys(FIELDS.equipment).join(", ")}. kind: weightStack, freeWeights, station, cardio, accessory. loading: stack, pairs (dumbbells: weight per hand), single, plates (plateKg one entry per pair, plus barKg), none. availableKg: every weight it offers, in kg (per dumbbell for pairs). gym: the gym's name (the same piece can be in two gyms). setups: the whole list, [{name, accessories, settings, availableKg (only if not the piece's), notes}], e.g. the pulley station's High pulley, Mid pulley, Low pulley, Chest fly, Leg extension and curl, Leg press, or a bike's resistance settings. Photos are added in the app.
+- gym: key is its key or name. Fields: ${Object.keys(FIELDS.gym).join(", ")}. copyEquipmentFrom: another gym's name, to copy all its equipment in. A gym with equipment can't be deleted.
 - day: key is the date (2026-12-19), action update with fields {plan}, one of ${DAY_PLANS.join(", ")}; delete clears it.
 - setting: key is its name, fields {value}: ${Object.entries(SETTINGS).map(([k, v]) => `${k} (${v})`).join("; ")}`,
     inputSchema: obj({
       kind: { type: "string", enum: LIBRARY_KINDS },
-      action: { type: "string", enum: ["create", "update", "delete"] },
+      action: { type: "string", enum: ["create", "update", "delete", "merge"] },
       key: { type: "string", description: "Which one: its key or name; a day's date; a setting's name. Not for create of an exercise or equipment." },
       fields: { type: "object", description: "field: new value" },
       reason,
@@ -360,11 +362,21 @@ export const TOOLS: Tool[] = [
     async run(env, a) {
       const kind = str(a, "kind") as LibraryKind;
       if (!LIBRARY_KINDS.includes(kind)) throw new InputError(`kind is one of ${LIBRARY_KINDS.join(", ")}`);
-      const action = str(a, "action") as "create" | "update" | "delete";
-      if (!["create", "update", "delete"].includes(action)) throw new InputError("action is create, update or delete");
+      const action = str(a, "action") as "create" | "update" | "delete" | "merge";
+      if (!["create", "update", "delete", "merge"].includes(action)) throw new InputError("action is create, update, delete or merge");
       const f = action === "delete" ? {} : fields(a);
       const items = await store.getLibrary(env, kind);
-      const change = libraryChange(items, kind, action, str(a, "key", false), f, crypto.randomUUID().toUpperCase(), str(a, "reason", false));
+      let change;
+      if (action === "merge") {
+        if (kind !== "exercise") throw new InputError("Only exercises can be merged");
+        const from = f.from;
+        if (!Array.isArray(from) || from.some((n) => typeof n !== "string")) throw new InputError("fields.from is a list of exercise names to merge in");
+        const key = str(a, "key", false);
+        if (!key) throw new InputError("key is the exercise to keep");
+        change = mergeChange(items, key, from as string[], typeof f.name === "string" ? f.name : undefined, str(a, "reason", false));
+      } else {
+        change = libraryChange(items, kind, action, str(a, "key", false), f, crypto.randomUUID().toUpperCase(), str(a, "reason", false));
+      }
       const seq = await store.saveLibraryEdit(env, items, change);
       return { saved: true, change: seq, key: change.targetKey, before: change.before, after: change.after, note: "The app applies this on its next sync. undo_change reverses it." };
     },

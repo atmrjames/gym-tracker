@@ -277,7 +277,7 @@ public enum PlanParser {
         }
     }
 
-    static func format(_ kg: Double) -> String {
+    public static func format(_ kg: Double) -> String {
         kg == kg.rounded() ? String(Int(kg)) : String(kg)
     }
 }

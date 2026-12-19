@@ -76,8 +76,10 @@ public enum Recovery {
     /// (James, 16 Dec: a fatigue chart over time per muscle). Pass workouts from a week before `from` on, so the
     /// first days carry what came before.
     public static func history(_ workouts: [WorkoutRecord], library: ExerciseLibrary, muscle m: Muscle,
-                               from: Date, to: Date, step: TimeInterval = 3 * 3600) -> FatigueHistory {
-        let hits = hits(workouts, library: library, from: from.addingTimeInterval(-window), to: to)
+                               from: Date, to: Date, step: TimeInterval = 3 * 3600, cardio: [Activity] = []) -> FatigueHistory {
+        // Rides, runs and swims from Health too, as the map counts them (James, 19 Dec: today's ride missing).
+        let hits = (hits(workouts, library: library, from: from.addingTimeInterval(-window), to: to)
+                    + cardioHits(cardio, from: from.addingTimeInterval(-window), to: to))
             .filter { $0.load[m] != nil }.sorted { $0.date < $1.date }
         var points: [FatigueHistory.Point] = []
         var t = from
@@ -146,9 +148,30 @@ public enum Recovery {
         .golf: [.obliques: 0.3, .lowerBack: 0.2],
     ]
 
+    /// Other Health workouts by name: rides, the elliptical, rowing and boxing (James, 19 Dec: cycling too).
+    static let namedLoad: [String: [Muscle: Double]] = [
+        "cycling": [.quads: 0.7, .glutes: 0.3, .hamstrings: 0.3, .calves: 0.3],
+        "elliptical": [.quads: 0.4, .glutes: 0.3, .hamstrings: 0.2, .calves: 0.2],
+        "rowing": [.lats: 0.4, .upperBack: 0.4, .quads: 0.4, .biceps: 0.2, .lowerBack: 0.2],
+        "boxing": [.frontDelts: 0.4, .sideDelts: 0.3, .triceps: 0.2, .obliques: 0.3],
+    ]
+
+    /// How a Health workout loads each muscle, per 10 minutes; nil when it doesn't count.
+    public static func load(for a: Activity) -> [Muscle: Double]? {
+        cardioLoad[a.kind] ?? namedLoad.first { a.name.lowercased().contains($0.key) }?.value
+    }
+
+    /// The kinds of Health workout that work a muscle, by name as Health gives it ("Running", "Swimming"), most first.
+    public static func activities(for muscle: Muscle) -> [String] {
+        let names: [Activity.Kind: String] = [.run: "Running", .football: "Football", .swim: "Swimming", .walk: "Walking", .golf: "Golf"]
+        let all = cardioLoad.compactMap { k, v in v[muscle].map { (names[k] ?? k.rawValue.capitalized, $0) } }
+            + namedLoad.compactMap { k, v in v[muscle].map { (k.capitalized, $0) } }
+        return all.sorted { $0.1 != $1.1 ? $0.1 > $1.1 : $0.0 < $1.0 }.map(\.0)
+    }
+
     static func cardioHits(_ cardio: [Activity], from: Date, to now: Date) -> [Hit] {
         cardio.compactMap { a in
-            guard a.date > from, a.date <= now, let shares = cardioLoad[a.kind], a.minutes >= 10 else { return nil }
+            guard a.date > from, a.date <= now, let shares = load(for: a), a.minutes >= 10 else { return nil }
             let units = a.minutes / 10 * ((a.effort ?? 5) >= 7 ? 1.33 : 1)
             var hit = Hit(date: a.date, load: [:], exercises: [:])
             for (m, share) in shares {

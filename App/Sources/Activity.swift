@@ -411,6 +411,7 @@ extension Activity {
         calories = w.statistics(for: HKQuantityType(.activeEnergyBurned))?.sumQuantity()?.doubleValue(for: .kilocalorie())
         measured = ActivityMetrics(w)
         healthID = w.uuid
+        indoor = (w.metadata?[HKMetadataKeyIndoorWorkout] as? Bool) ?? (w.metadata?[HKMetadataKeyIndoorWorkout] as? NSNumber)?.boolValue
     }
 }
 

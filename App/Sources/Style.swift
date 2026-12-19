@@ -77,7 +77,10 @@ struct ActivityStyle: Hashable {
 
     /// As init(kind:name:), with a run shaded by its average heart rate.
     init(activity a: Activity) {
-        if a.kind == .run, a.avgHR != nil { self = DayPlan.run(avgHR: a.avgHR).style } else { self.init(kind: a.kind, name: a.name) }
+        if a.kind == .run, a.avgHR != nil { self = DayPlan.run(avgHR: a.avgHR).style }
+        // An indoor ride has the indoor bike's badge, as an indoor ride planned on Home does (James, 19 Dec).
+        else if a.indoor == true, a.name == "Cycling" { self = ActivityStyle("figure.indoor.cycle", .green, "Ride") }
+        else { self.init(kind: a.kind, name: a.name) }
     }
     static let walk = ActivityStyle("figure.walk", .yellow, "Walk")
     static let hike = ActivityStyle("figure.hiking", .yellow, "Hike")
@@ -159,12 +162,14 @@ extension GymEquipment {
         if n.contains("elliptical") { return "figure.elliptical" }
         if n.contains("bike") { return "figure.indoor.cycle" }
         if n.contains("rowing") { return "figure.rower" }
-        if n.contains("boxing") { return "figure.boxing" }
+        if n.contains("boxing") || n.contains("speed bag") { return "figure.boxing" }
+        if n.contains("ball") || n.contains("bosu") { return "circle.circle.fill" }
+        if n.contains("barbell") || n.contains("plate") { return "scalemass.fill" }
         if n.contains("kettlebell") { return "figure.strengthtraining.functional" }
         if n.contains("dumbbell") { return "dumbbell.fill" }
         if n.contains("tower") { return "figure.core.training" }
         if n.contains("bench") { return "figure.strengthtraining.traditional" }
-        if n.contains("pulley") { return "arrow.up.and.down.circle.fill" }
+        if n.contains("pulley") || n.contains("cable") { return "arrow.up.and.down.circle.fill" }
         if n.contains("leg") { return "figure.step.training" }
         switch EquipmentKind(rawValue: kind) {
         case .weightStack: return "square.stack.3d.up.fill"
@@ -197,6 +202,18 @@ extension GymEquipment {
 }
 
 extension Exercise {
+    /// Its drawn icon, by name or by an old name (Machine Bench Press's drawing for Bench Press).
+    var glyph: ExerciseGlyph? { ExerciseGlyph.named(name) ?? aliases.lazy.compactMap { ExerciseGlyph.named($0) }.first }
+
+    /// The ways it can be done (merged exercises have several).
+    var options: [EquipmentOption] { GymStore.ref(self).options }
+
+    /// The names it was merged from or renamed from, for Split back.
+    var mergedFrom: [String]? {
+        guard let parts = LibraryRework.Variants.read(variantsJSON).mergedFrom else { return nil }
+        return parts.count > 1 ? parts.map(\.name) : parts.first.map { $0.name == name ? [] : [$0.name] }
+    }
+
     /// Cardio in its activity's colour (a walk is yellow everywhere); everything else in its muscle group's.
     var colour: Color {
         muscleGroup == .cardio ? ActivityStyle.cardio(exerciseName: name).colour : muscleGroup.colour
@@ -245,7 +262,7 @@ struct ExerciseIcon: View {
         let image = Image(systemName: Self.checked(exercise?.symbol ?? c?.symbol(name: name) ?? "dumbbell.fill"))
         Group {
             // A drawn icon for his most-done exercises, unless he picked a symbol (James, 17 Dec).
-            if exercise?.symbol == nil, let glyph = ExerciseGlyph.named(exercise?.name ?? name) {
+            if exercise?.symbol == nil, let glyph = exercise?.glyph ?? ExerciseGlyph.named(name) {
                 ExerciseGlyphView(glyph: glyph).frame(width: Self.side(box: box, size: size), height: Self.side(box: box, size: size))
             } else if let box {
                 image.resizable().scaledToFit().frame(width: box, height: box * 0.8)

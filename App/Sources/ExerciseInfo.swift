@@ -121,11 +121,15 @@ struct EquipmentPhotos: View {
     let exercise: Exercise
 
     var body: some View {
-        let photos = (exercise.equipment ?? []).compactMap { e in e.photo.flatMap(UIImage.init(data:)).map { (e.name, $0) } }
+        // Every photo of every piece it uses; a setup's own photos first when it was done on that setup.
+        let photos = (exercise.equipment ?? []).flatMap { e in
+            e.orderedPhotos.filter { p in p.setupName == nil || exercise.equipmentNames.contains(p.setupName!) }
+                .compactMap { p in p.data.flatMap(UIImage.init(data:)).map { (p.setupName ?? e.name, $0, p.uid) } }
+        }
         if !photos.isEmpty {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack {
-                    ForEach(photos, id: \.0) { name, image in
+                    ForEach(photos, id: \.2) { name, image, _ in
                         Image(uiImage: image).resizable().scaledToFill().frame(width: 160, height: 120)
                             .clipShape(.rect(cornerRadius: 10)).accessibilityLabel(name)
                     }

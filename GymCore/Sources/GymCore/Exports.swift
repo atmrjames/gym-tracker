@@ -203,6 +203,38 @@ public enum ContextPack {
         }
     }
 
+    /// One line per piece, grouped by gym when there's more than one, with setups, plates and details.
+    public static func equipmentLines(_ equipment: [Equipment]) -> [String] {
+        let gyms = equipment.map { $0.gym ?? "" }.reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }
+        var out: [String] = []
+        for g in gyms {
+            if gyms.count > 1 { out.append("### \(g.isEmpty ? "Gym" : g)") }
+            for e in equipment where (e.gym ?? "") == g {
+                var line = "- \(e.name)"
+                let kg = e.loads
+                if !kg.isEmpty { line += ": \(loads(kg)) kg" + (e.effectiveLoading == .pairs ? " per hand (pairs)" : "") }
+                if e.effectiveLoading == .plates, let p = e.plateKg { line += " (plates \(loads(p)) kg a pair, bar \(PlanParser.format(e.barKg ?? 0)) kg)" }
+                let about = [e.brand, e.model].compactMap { $0 }.joined(separator: " ")
+                if !about.isEmpty { line += ". \(about)" }
+                if let c = e.connectivity, !c.isEmpty { line += ". Connects: \(c)" }
+                if let setups = e.setups, !setups.isEmpty {
+                    line += ". Setups: " + setups.map { s in
+                        var t = s.name
+                        var bits: [String] = []
+                        if !s.accessories.isEmpty { bits.append(s.accessories.joined(separator: ", ")) }
+                        if let x = s.settings, !x.isEmpty { bits.append(x) }
+                        if let k = s.availableKg, !k.isEmpty { bits.append("\(loads(k)) kg") }
+                        if !bits.isEmpty { t += " (\(bits.joined(separator: "; ")))" }
+                        return t
+                    }.joined(separator: ", ")
+                }
+                if let n = e.notes, !n.isEmpty { line += ". \(n)" }
+                out.append(line)
+            }
+        }
+        return out
+    }
+
     public static func markdown(_ input: Input) -> String {
         var c = Calendar(identifier: .gregorian)
         c.timeZone = HistoryCSV.timeZone
@@ -219,10 +251,8 @@ public enum ContextPack {
         // The log moved to a Google Doc (James, 18 Dec): name it, with no file date that goes stale.
         out.append("Context log: the Google Doc \"Health and Workout Context Log\" in Google Drive, Personal AI › Health and Workout.")
 
-        out += ["", "## Gym equipment", "", "Only these loads exist. Dumbbells and kettlebells are per hand.", ""]
-        for e in input.equipment {
-            out.append("- \(e.name)" + (e.availableKg.isEmpty ? "" : ": \(loads(e.availableKg))\(e.perSide ? " kg each" : " kg")"))
-        }
+        out += ["", "## Gym equipment", "", "Only these loads exist. Pairs (dumbbells) are per hand. A setup uses its piece's loads unless it lists its own.", ""]
+        out += equipmentLines(input.equipment)
 
         // Performances per exercise, newest first.
         var performances: [String: [(date: Date, entry: ExerciseEntry)]] = [:]
@@ -245,7 +275,9 @@ public enum ContextPack {
         for x in recent {
             var line = "- **\(x.name)**"
             var facts: [String] = []
-            if !x.equipmentNames.isEmpty { facts.append(x.equipmentNames.joined(separator: ", ")) }
+            if let o = x.equipmentOptions, o.count > 1 { facts.append("with " + o.map(\.label).joined(separator: " or ")) }
+            else if !x.equipmentNames.isEmpty { facts.append(x.equipmentNames.joined(separator: ", ")) }
+            if !x.aliases.isEmpty { facts.append("also called " + x.aliases.prefix(4).joined(separator: ", ")) }
             if let m = x.weightMode { facts.append(m.rawValue) }
             if x.sideMode == .eachSide { facts.append("reps per side") }
             if !x.primaryMuscles.isEmpty { facts.append(x.primaryMuscles.map(\.displayName).joined(separator: ", ")) }
@@ -256,7 +288,8 @@ public enum ContextPack {
                 let working = p.entry.sets.filter { $0.status == .completed && $0.kind == .working }
                 let sets = working.isEmpty ? p.entry.sets.filter { $0.status == .completed } : working
                 let rir = p.entry.effortRPE.map { " RIR \(PlanParser.format(10 - $0))" } ?? ""
-                return "\(HistoryCSV.day(p.date)) \(WorkoutSummary.group(sets))\(rir)"
+                let with = p.entry.equipment.map { " (\($0))" } ?? ""
+                return "\(HistoryCSV.day(p.date))\(with) \(WorkoutSummary.group(sets))\(rir)"
             }
             out.append("  - Recent: " + perf.joined(separator: " · "))
             if let pre = x.precautions, !pre.isEmpty { out.append("  - Precaution: \(pre)") }
@@ -363,7 +396,7 @@ public enum ContextPack {
     }
 
     /// "5-35 by 5, 45-125 by 10" style ranges.
-    static func loads(_ kg: [Double]) -> String {
+    public static func loads(_ kg: [Double]) -> String {
         var runs: [(start: Double, end: Double, step: Double?)] = []
         for v in kg.sorted() {
             if var last = runs.last {
@@ -407,8 +440,8 @@ public extension WorkoutSummary {
 
 public enum PromptSnippet {
     public static func text(equipment: [Equipment]) -> String {
-        let loads = equipment.filter { !$0.availableKg.isEmpty }
-            .map { "\($0.name): \(ContextPack.loads($0.availableKg)) kg\($0.perSide ? " per hand" : "")" }
+        let loads = equipment.filter { !$0.loads.isEmpty }
+            .map { "\($0.name): \(ContextPack.loads($0.loads)) kg\($0.effectiveLoading == .pairs ? " per hand" : "")" }
         return """
         When I ask for a gym routine, give me the usual table, then the same plan as CSV in a single code block for my gym \
         app. Use only exercise names from my context pack (GymApp_Context.md) and only these loads: \(loads.joined(separator: "; ")). \

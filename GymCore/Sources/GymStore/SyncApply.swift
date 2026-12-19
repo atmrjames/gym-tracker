@@ -164,15 +164,42 @@ public extension GymStore {
                 "tertiaryMuscles": list(m.tertiaryMuscles), "preference": text(m.preferenceRaw),
                 "defaultRestS": m.defaultRestS.map { .number(Double($0)) } ?? .null, "precautions": text(m.precautions),
                 "notes": text(m.notes), "link": text(m.link), "symbol": text(m.symbol), "uses": .number(Double(m.uses?.count ?? 0)),
+                "equipmentOptions": Self.json(LibraryRework.Variants.read(m.variantsJSON).options ?? []),
+                "mergedFrom": list((LibraryRework.Variants.read(m.variantsJSON).mergedFrom ?? []).dropFirst().map(\.name)),
             ])
         }
         let equipment = try context.fetch(FetchDescriptor<GymEquipment>()).map { q in
-            SyncLibraryItem(kind: "equipment", key: q.uid.uuidString, doc: [
+            let e = Self.equipment(q)
+            return SyncLibraryItem(kind: "equipment", key: q.uid.uuidString, doc: [
                 "name": .string(q.name), "kind": .string(q.kind), "availableKg": .array(q.availableKg.map(JSONValue.number)),
                 "perSide": .bool(q.perSide), "notes": text(q.notes), "exercises": .number(Double(q.exercises?.count ?? 0)),
+                "aliases": list(q.aliases), "loading": .string(e.effectiveLoading.rawValue), "brand": text(q.brand), "model": text(q.model),
+                "connectivity": text(q.connectivity), "plateKg": .array(q.plateKg.map(JSONValue.number)),
+                "barKg": q.barKg.map(JSONValue.number) ?? .null, "gym": text(q.gym?.name),
+                "setups": Self.json(e.setups ?? []), "photos": .number(Double(q.photos?.count ?? 0)),
+                "loads": .array(e.loads.map(JSONValue.number)),
             ])
         }
-        return exercises + equipment
+        let gyms = try context.fetch(FetchDescriptor<Gym>()).map { g in
+            SyncLibraryItem(kind: "gym", key: g.uid.uuidString, doc: [
+                "name": .string(g.name), "notes": text(g.notes), "latitude": g.latitude.map(JSONValue.number) ?? .null,
+                "longitude": g.longitude.map(JSONValue.number) ?? .null, "radiusM": g.radiusM.map(JSONValue.number) ?? .null,
+                "order": .number(Double(g.order)), "equipment": .number(Double(g.equipment?.count ?? 0)),
+            ])
+        }
+        return exercises + equipment + gyms
+    }
+
+    /// A Codable value as JSON for an upload.
+    static func json<T: Encodable>(_ value: T) -> JSONValue {
+        guard let d = try? JSONEncoder().encode(value), let v = try? JSONDecoder().decode(JSONValue.self, from: d) else { return .null }
+        return v
+    }
+
+    /// A JSON value back as a Codable value.
+    static func decode<T: Decodable>(_ v: JSONValue, as type: T.Type) -> T? {
+        guard let d = try? JSONEncoder().encode(v) else { return nil }
+        return try? JSONDecoder().decode(T.self, from: d)
     }
 
     /// What a library change is about, for the list of Claude's edits: the exercise or equipment's name.
@@ -180,12 +207,14 @@ public extension GymStore {
         if let n = (change.after?["doc"] ?? change.before?["doc"])?.object?["name"]?.string { return n }
         guard let uid = UUID(uuidString: change.targetKey) else { return change.target == .day ? "Calendar" : "Settings" }
         if change.target == .exerciseDef { return (try? context.fetch(FetchDescriptor<Exercise>(predicate: #Predicate { $0.uid == uid })).first?.name) ?? "Exercise" }
+        if change.target == .gym { return (try? context.fetch(FetchDescriptor<Gym>(predicate: #Predicate { $0.uid == uid })).first?.name) ?? "Gym" }
         return (try? context.fetch(FetchDescriptor<GymEquipment>(predicate: #Predicate { $0.uid == uid })).first?.name) ?? "Equipment"
     }
 
     /// An exercise or equipment change. Days and settings are the app's: skipped here.
     private func applyLibrary(_ change: SyncChange) throws -> ApplyResult {
-        guard change.target == .exerciseDef || change.target == .equipment else { return .skipped }
+        guard [.exerciseDef, .equipment, .gym].contains(change.target) else { return .skipped }
+        if change.target == .gym { return try applyGym(change) }
         let uid = UUID(uuidString: change.targetKey)
         let fields: [String: JSONValue]
         switch change.op {
@@ -214,14 +243,29 @@ public extension GymStore {
                 let n = Exercise(name: name); if let uid { n.uid = uid }; context.insert(n); m = n
             }
             let x = m!
+            // A merge (Claude's merge action) and its undo, a split.
+            if let from = fields["mergeFrom"]?.strings {
+                let name = fields["mergeName"]?.string ?? x.name
+                try merge(LibraryRework.Merge(name: name, from: [x.name] + from.filter { Self.key($0) != Self.key(x.name) }, aliases: [], extra: []))
+                return .applied
+            }
+            if fields["splitMerge"] != nil {
+                try split(x)
+                return .applied
+            }
             for (k, v) in fields {
                 switch k {
+                case "equipmentOptions":
+                    var vv = LibraryRework.Variants.read(x.variantsJSON)
+                    let o = Self.decode(v, as: [EquipmentOption].self) ?? []
+                    vv.options = o.count > 1 ? o : nil
+                    x.variantsJSON = vv.json()
+                    for n in o.flatMap(\.equipment) where !x.equipmentNames.contains(n) { x.equipmentNames.append(n) }
                 case "name": if let s = v.string, !s.isEmpty { x.name = s }
                 case "aliases": x.aliases = v.strings ?? []
                 case "equipmentNames":
                     x.equipmentNames = v.strings ?? []
-                    let all = try context.fetch(FetchDescriptor<GymEquipment>())
-                    x.equipment = x.equipmentNames.compactMap { n in all.first { Self.key($0.name) == Self.key(n) } }
+                    try relinkEquipment()
                 case "measurement": if let s = v.string, GymCore.Measurement(rawValue: s) != nil { x.measurementRaw = s }
                 case "weightMode": x.weightModeRaw = v.string.flatMap { WeightMode(rawValue: $0)?.rawValue }
                 case "sideMode": x.sideModeRaw = v.string.flatMap { SideMode(rawValue: $0)?.rawValue }
@@ -244,7 +288,7 @@ public extension GymStore {
                 let n = GymEquipment(name: name, kind: fields["kind"]?.string ?? EquipmentKind.accessory.rawValue, availableKg: [], perSide: false)
                 if let uid { n.uid = uid }
                 context.insert(n)
-                n.gym = try context.fetch(FetchDescriptor<Gym>()).first
+                n.gym = try context.fetch(FetchDescriptor<Gym>(sortBy: [SortDescriptor(\.order)])).first
                 q = n
             }
             let x = q!
@@ -256,10 +300,77 @@ public extension GymStore {
                     if case .array(let a) = v { x.availableKg = a.compactMap(\.double).sorted() }
                 case "perSide": if let b = v.bool { x.perSide = b }
                 case "notes": x.notes = v.string
+                case "aliases": x.aliases = v.strings ?? []
+                case "loading": x.loadingRaw = v.string.flatMap { EquipmentLoading(rawValue: $0)?.rawValue }
+                case "brand": x.brand = v.string
+                case "model": x.model = v.string
+                case "connectivity": x.connectivity = v.string
+                case "plateKg": if case .array(let a) = v { x.plateKg = a.compactMap(\.double).sorted() }
+                case "barKg": x.barKg = v.double
+                case "gym":
+                    let gyms = try context.fetch(FetchDescriptor<Gym>())
+                    if let n = v.string, let g = gyms.first(where: { Self.key($0.name) == Self.key(n) }) { x.gym = g }
+                case "setups":
+                    let list = Self.decode(v, as: [EquipmentSetup].self) ?? []
+                    var old = x.setups ?? []
+                    for (i, s) in list.enumerated() {
+                        let m = old.first { Self.key($0.name) == Self.key(s.name) } ?? {
+                            let n = GymEquipmentSetup(name: s.name, order: i); context.insert(n); n.equipment = x; return n
+                        }()
+                        old.removeAll { $0 === m }
+                        m.name = s.name; m.order = i; m.accessories = s.accessories; m.settings = s.settings
+                        m.availableKg = s.availableKg ?? []; m.notes = s.notes
+                    }
+                    for gone in old { context.delete(gone) }
                 default: break
                 }
             }
+            try context.save()
+            try relinkEquipment()
         }
+        try context.save()
+        return .applied
+    }
+
+    /// A gym: created, changed or deleted. A gym with equipment isn't deleted (the Worker refuses that too).
+    private func applyGym(_ change: SyncChange) throws -> ApplyResult {
+        let uid = UUID(uuidString: change.targetKey)
+        var g = try uid.flatMap { u in try context.fetch(FetchDescriptor<Gym>(predicate: #Predicate { $0.uid == u })).first }
+        switch change.op {
+        case .delete:
+            guard let g else { return .skipped }
+            if !(g.equipment ?? []).isEmpty { return .skipped }
+            context.delete(g)
+        case .insert, .update:
+            let fields = (change.op == .insert ? change.after?["doc"]?.object : change.after) ?? [:]
+            if g == nil {
+                guard change.op == .insert, let name = fields["name"]?.string else { return .skipped }
+                let n = Gym(name: name); if let uid { n.uid = uid }
+                n.order = (try context.fetch(FetchDescriptor<Gym>()).map(\.order).max() ?? -1) + 1
+                context.insert(n); g = n
+            }
+            let x = g!
+            for (k, v) in fields {
+                switch k {
+                case "name": if let s = v.string, !s.isEmpty { x.name = s }
+                case "notes": x.notes = v.string
+                case "latitude": x.latitude = v.double
+                case "longitude": x.longitude = v.double
+                case "radiusM": x.radiusM = v.double
+                case "order": if let i = v.int { x.order = i }
+                case "copyEquipmentFrom":
+                    // A new gym with another's equipment (James, 19 Dec: the same treadmill in two gyms).
+                    let gyms = try context.fetch(FetchDescriptor<Gym>())
+                    if let n = v.string, let from = gyms.first(where: { Self.key($0.name) == Self.key(n) }), from !== x {
+                        for q in from.equipment ?? [] { insert(Self.equipment(q), into: x) }
+                    }
+                default: break
+                }
+            }
+        case .unknown: return .skipped
+        }
+        try context.save()
+        try relinkEquipment()
         try context.save()
         return .applied
     }

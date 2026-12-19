@@ -33,18 +33,158 @@ public struct GymStore {
 
     // MARK: Gym
 
-    /// The one gym with its real equipment (spec round 2). Existing equipment is left as the user edited it.
+    /// The first gym, with its real equipment when it has none yet (spec round 2). Equipment he has edited or
+    /// deleted is left alone: only an empty gym is filled (James, 19 Dec: equipment is his to edit).
     @discardableResult
     public func seedGym(name: String = "My gym") throws -> Gym {
-        let gym = try context.fetch(FetchDescriptor<Gym>()).first ?? { let g = Gym(name: name); context.insert(g); return g }()
-        let have = Set((gym.equipment ?? []).map(\.name))
-        for e in Equipment.gym where !have.contains(e.name) {
-            let item = GymEquipment(name: e.name, kind: e.kind.rawValue, availableKg: e.availableKg, perSide: e.perSide)
-            item.gym = gym
-            context.insert(item)
+        let gym = try context.fetch(FetchDescriptor<Gym>(sortBy: [SortDescriptor(\.order)])).first
+            ?? { let g = Gym(name: name); context.insert(g); return g }()
+        if (gym.equipment ?? []).isEmpty {
+            for e in Equipment.gym { insert(e, into: gym) }
         }
         try context.save()
         return gym
+    }
+
+    /// A new piece from its description, in a gym.
+    @discardableResult
+    public func insert(_ e: Equipment, into gym: Gym?) -> GymEquipment {
+        let item = GymEquipment(name: e.name, kind: e.kind.rawValue, availableKg: e.availableKg, perSide: e.perSide)
+        context.insert(item)
+        item.gym = gym
+        Self.assign(e, to: item)
+        for (i, s) in (e.setups ?? []).enumerated() {
+            let m = GymEquipmentSetup(name: s.name, order: i)
+            context.insert(m)
+            m.accessories = s.accessories; m.settings = s.settings; m.availableKg = s.availableKg ?? []; m.notes = s.notes
+            m.equipment = item
+        }
+        return item
+    }
+
+    /// Details from a description onto a piece (not its setups, photos or gym).
+    static func assign(_ e: Equipment, to item: GymEquipment) {
+        item.name = e.name
+        item.kind = e.kind.rawValue
+        item.availableKg = e.availableKg.sorted()
+        item.perSide = e.perSide
+        item.aliases = e.aliases ?? []
+        item.loadingRaw = e.loading?.rawValue
+        item.brand = e.brand
+        item.model = e.model
+        item.connectivity = e.connectivity
+        item.plateKg = e.plateKg ?? []
+        item.barKg = e.barKg
+        item.notes = e.notes
+    }
+
+    /// A piece as GymCore sees it, with its setups and its gym's name.
+    public static func equipment(_ q: GymEquipment) -> Equipment {
+        var e = Equipment(name: q.name, kind: EquipmentKind(rawValue: q.kind) ?? .accessory, availableKg: q.availableKg, perSide: q.perSide,
+                          loading: q.loadingRaw.flatMap(EquipmentLoading.init), aliases: q.aliases.isEmpty ? nil : q.aliases)
+        e.brand = q.brand; e.model = q.model; e.connectivity = q.connectivity
+        e.plateKg = q.plateKg.isEmpty ? nil : q.plateKg
+        e.barKg = q.barKg
+        e.notes = q.notes
+        e.gym = q.gym?.name
+        let setups = (q.setups ?? []).sorted { $0.order < $1.order }
+        e.setups = setups.isEmpty ? nil : setups.map {
+            EquipmentSetup(name: $0.name, accessories: $0.accessories, settings: $0.settings,
+                           availableKg: $0.availableKg.isEmpty ? nil : $0.availableKg, notes: $0.notes)
+        }
+        return e
+    }
+
+    /// Every piece in every gym, gyms in order then by name: what the context pack lists and plans are checked
+    /// against (until 19 Dec the app's built-in list was used, so his edits never reached Claude).
+    public func equipmentList() throws -> [Equipment] {
+        let gyms = try context.fetch(FetchDescriptor<Gym>(sortBy: [SortDescriptor(\.order), SortDescriptor(\.name)]))
+        var out: [Equipment] = []
+        for g in gyms { out += (g.equipment ?? []).sorted { $0.name < $1.name }.map(Self.equipment) }
+        let loose = try context.fetch(FetchDescriptor<GymEquipment>()).filter { $0.gym == nil }
+        out += loose.sorted { $0.name < $1.name }.map(Self.equipment)
+        return out.isEmpty ? Equipment.gym : out
+    }
+
+    /// Links each exercise to the pieces its equipment names mean: a piece by name or other name, or the piece a
+    /// setup belongs to ("High pulley" is the pulley station's). The same piece in two gyms links both.
+    public func relinkEquipment() throws {
+        let pieces = try context.fetch(FetchDescriptor<GymEquipment>())
+        func matches(_ name: String) -> [GymEquipment] {
+            let k = Self.key(name)
+            return pieces.filter { q in Self.key(q.name) == k || q.aliases.contains { Self.key($0) == k } || (q.setups ?? []).contains { Self.key($0.name) == k } }
+        }
+        for x in try context.fetch(FetchDescriptor<Exercise>()) {
+            var linked: [GymEquipment] = []
+            for n in x.equipmentNames { for q in matches(n) where !linked.contains(where: { $0 === q }) { linked.append(q) } }
+            if Set((x.equipment ?? []).map(\.persistentModelID)) != Set(linked.map(\.persistentModelID)) { x.equipment = linked }
+        }
+    }
+
+    /// The 19 Dec equipment rework, safe to run again (James): stacks 10 to 200 kg, dumbbell pairs from 3 kg, one
+    /// pulley station whose setups are the old high, mid and low pulley, leg extension and curl and leg press pieces
+    /// (their photos and notes move with them), a 6 kg medicine ball, 55 and 65 cm stability balls, the speed bag,
+    /// and each single photo into the photo list.
+    public func reworkEquipment() throws {
+        let gym = try seedGym()
+        var pieces = gym.equipment ?? []
+        func piece(_ name: String) -> GymEquipment? { pieces.first { Self.key($0.name) == Self.key(name) } }
+        let oldDumbbells: [Double] = Array(stride(from: 1.0, through: 10, by: 1)) + [12.5, 15]
+
+        for q in pieces {
+            if Self.key(q.name) == "dumbbells" {
+                q.name = Equipment.dumbbells.name
+                if q.availableKg == oldDumbbells { q.availableKg = Equipment.dumbbells.availableKg }
+                q.loadingRaw = EquipmentLoading.pairs.rawValue
+                if !q.aliases.contains("Dumbbells") { q.aliases.append("Dumbbells") }
+            }
+            if q.availableKg == Equipment.oldStackLoads { q.availableKg = Equipment.stackLoads }
+            if Self.key(q.name) == "medicine ball", q.availableKg.isEmpty {
+                q.availableKg = [6]; q.loadingRaw = EquipmentLoading.single.rawValue
+            }
+            if Self.key(q.name) == "stability ball", (q.setups ?? []).isEmpty {
+                for (i, n) in ["55 cm ball", "65 cm ball"].enumerated() {
+                    let s = GymEquipmentSetup(name: n, order: i); context.insert(s); s.equipment = q
+                }
+                if q.aliases.isEmpty { q.aliases = ["Swiss ball", "Exercise ball"] }
+            }
+            if Self.key(q.name) == "bosu", q.notes == nil { q.notes = Equipment.named("BOSU")?.notes }
+            if let photo = q.photo, (q.photos ?? []).isEmpty {
+                let p = GymEquipmentPhoto(data: photo, order: 0); context.insert(p); p.equipment = q
+                q.photo = nil
+            }
+        }
+
+        // One pulley station; the old separate pieces become its setups.
+        let template = Equipment.gym.first { $0.name == "Pulley station" }!
+        let station = piece("Pulley station") ?? { let n = insert(template, into: gym); pieces.append(n); return n }()
+        let old: [(piece: String, setup: String)] = [("High pulley", "High pulley"), ("Mid pulley", "Mid pulley"), ("Low pulley", "Low pulley"),
+                                                    ("Leg extension and curl", "Leg extension and curl"), ("Leg press machine", "Leg press")]
+        var photoOrder = (station.photos ?? []).count
+        for (name, setupName) in old {
+            guard let q = piece(name), q !== station else { continue }
+            let setup = (station.setups ?? []).first { Self.key($0.name) == Self.key(setupName) } ?? {
+                let s = GymEquipmentSetup(name: setupName, order: (station.setups ?? []).count); context.insert(s); s.equipment = station; return s
+            }()
+            if let n = q.notes, !n.isEmpty { setup.notes = [setup.notes, n].compactMap { $0 }.joined(separator: "\n") }
+            if q.availableKg != station.availableKg && !q.availableKg.isEmpty && q.availableKg != Equipment.stackLoads { setup.availableKg = q.availableKg }
+            for p in (q.photos ?? []).sorted(by: { $0.order < $1.order }) {
+                p.equipment = station; p.setupName = setupName; p.order = photoOrder; photoOrder += 1
+            }
+            if let data = q.photo {
+                let p = GymEquipmentPhoto(data: data, order: photoOrder); photoOrder += 1
+                context.insert(p); p.equipment = station; p.setupName = setupName
+            }
+            context.delete(q)
+            pieces.removeAll { $0 === q }
+        }
+        // Pieces new on 19 Dec.
+        for name in ["Medicine ball", "Speed bag"] where piece(name) == nil {
+            if let e = Equipment.gym.first(where: { $0.name == name }) { pieces.append(insert(e, into: gym)) }
+        }
+        try context.save()
+        try relinkEquipment()
+        try context.save()
     }
 
     // MARK: Library
@@ -53,8 +193,6 @@ public struct GymStore {
     public func upsert(library: ExerciseLibrary) throws {
         try seedGym()   // so exercises can link to the gym's equipment
         let existing = try context.fetch(FetchDescriptor<Exercise>())
-        var equipment: [String: GymEquipment] = [:]
-        for item in try context.fetch(FetchDescriptor<GymEquipment>()) { equipment[Self.key(item.name)] = item }
         var byKey: [String: Exercise] = [:]
         for e in existing { for n in [e.name] + e.aliases { byKey[Self.key(n)] = byKey[Self.key(n)] ?? e } }
         for ref in library.exercises {
@@ -69,45 +207,166 @@ public struct GymStore {
                     context.delete(other)
                 }
             }
-            model.name = ref.name
-            model.aliases = ref.aliases
-            model.equipmentNames = ref.equipmentNames
-            model.equipment = ref.equipmentNames.compactMap { equipment[Self.key($0)] }
-            model.measurementRaw = ref.measurement.rawValue
-            model.weightModeRaw = ref.weightMode?.rawValue
-            model.sideModeRaw = ref.sideMode?.rawValue
-            model.needsConfirmation = ref.needsConfirmation
-            model.primaryMuscles = ref.primaryMuscles.map(\.rawValue)
-            model.secondaryMuscles = ref.secondaryMuscles.map(\.rawValue)
-            model.tertiaryMuscles = ref.tertiaryMuscles.map(\.rawValue)
-            model.preferenceRaw = ref.preference?.rawValue
-            model.defaultRestS = ref.defaultRestS
-            model.precautions = ref.precautions
-            model.notes = ref.notes
-            model.link = ref.link
+            Self.assign(ref, to: model)
             for n in [ref.name] + ref.aliases { byKey[Self.key(n)] = model }
         }
+        try relinkEquipment()
         try context.save()
     }
 
+    /// A library entry's fields onto an exercise. Its equipment options are kept when the entry has none (a library
+    /// CSV doesn't carry them), and so is what it was merged from.
+    static func assign(_ ref: ExerciseRef, to model: Exercise) {
+        model.name = ref.name
+        model.aliases = ref.aliases
+        model.equipmentNames = ref.equipmentNames
+        model.measurementRaw = ref.measurement.rawValue
+        model.weightModeRaw = ref.weightMode?.rawValue
+        model.sideModeRaw = ref.sideMode?.rawValue
+        model.needsConfirmation = ref.needsConfirmation
+        model.primaryMuscles = ref.primaryMuscles.map(\.rawValue)
+        model.secondaryMuscles = ref.secondaryMuscles.map(\.rawValue)
+        model.tertiaryMuscles = ref.tertiaryMuscles.map(\.rawValue)
+        model.preferenceRaw = ref.preference?.rawValue
+        model.defaultRestS = ref.defaultRestS
+        model.precautions = ref.precautions
+        model.notes = ref.notes
+        model.link = ref.link
+        var v = LibraryRework.Variants.read(model.variantsJSON)
+        if let o = ref.equipmentOptions { v.options = o.count > 1 ? o : nil }
+        if let b = ref.optionByName { v.byName = b }
+        model.variantsJSON = v.json()
+    }
+
+    /// An exercise as a library entry, options included.
+    public static func ref(_ m: Exercise) -> ExerciseRef {
+        var r = ExerciseRef(name: m.name, aliases: m.aliases,
+                            equipment: m.equipmentNames.compactMap { Equipment.named($0) }.first { !$0.availableKg.isEmpty },
+                            measurement: GymCore.Measurement(rawValue: m.measurementRaw) ?? .repsWeight,
+                            weightMode: m.weightModeRaw.flatMap(WeightMode.init), needsConfirmation: m.needsConfirmation)
+        r.equipmentNames = m.equipmentNames
+        r.sideMode = m.sideModeRaw.flatMap(SideMode.init)
+        r.primaryMuscles = m.primaryMuscles.compactMap(Muscle.init(rawValue:))
+        r.secondaryMuscles = m.secondaryMuscles.compactMap(Muscle.init(rawValue:))
+        r.tertiaryMuscles = m.tertiaryMuscles.compactMap(Muscle.init(rawValue:))
+        r.preference = m.preferenceRaw.flatMap(ExercisePreference.init)
+        r.defaultRestS = m.defaultRestS
+        r.precautions = m.precautions
+        r.notes = m.notes
+        r.link = m.link
+        let v = LibraryRework.Variants.read(m.variantsJSON)
+        r.equipmentOptions = v.options
+        r.optionByName = v.byName
+        return r
+    }
+
+    // MARK: Library rework (James, 19 Dec: equipment out of exercise names)
+
+    /// Runs LibraryRework: equipment names brought up to date, then every merge and rename it plans, then the
+    /// exercises from the machine charts. Returns the merges done. Safe to run again: a second run finds nothing.
+    @discardableResult
+    public func reworkLibrary() throws -> [LibraryRework.Merge] {
+        for m in try context.fetch(FetchDescriptor<Exercise>()) {
+            let before = Self.ref(m), after = LibraryRework.fixEquipment(before)
+            if after != before { Self.assign(after, to: m) }
+        }
+        let merges = LibraryRework.plan(try library())
+        for m in merges { try merge(m) }
+        let lib = try library()
+        for var add in LibraryRework.additions where lib.match(add.name) == nil {
+            add.aliases.removeAll { lib.match($0) != nil }
+            let n = Exercise(name: add.name); context.insert(n); Self.assign(add, to: n)
+        }
+        try context.save()
+        try relinkEquipment()
+        try context.save()
+        return merges
+    }
+
+    /// Merges exercises into one (or renames one): the most used gives its details unless one already has the
+    /// name; the others' history moves over, each logged exercise keeping the equipment and weight mode it was
+    /// done with. Undone by split(_:).
+    public func merge(_ m: LibraryRework.Merge) throws {
+        let all = try context.fetch(FetchDescriptor<Exercise>())
+        func find(_ name: String) -> Exercise? {
+            all.first { Self.key($0.name) == Self.key(name) } ?? all.first { $0.aliases.contains { Self.key($0) == Self.key(name) } }
+        }
+        var models: [Exercise] = []
+        for n in m.from { if let x = find(n), !models.contains(where: { $0 === x }) { models.append(x) } }
+        guard !models.isEmpty else { return }
+        models.sort { ($0.uses?.count ?? 0) > ($1.uses?.count ?? 0) }
+        let target = models.first { Self.key($0.name) == Self.key(m.name) } ?? models[0]
+        models.removeAll { $0 === target }
+        models.insert(target, at: 0)
+        let parts = models.map(Self.ref)
+        var merged = LibraryRework.merged(m, parts: parts)
+        // An other name that is some other exercise's own name would make it ambiguous: left off.
+        let others = all.filter { x in !models.contains { $0 === x } }
+        merged.aliases.removeAll { a in others.contains { Self.key($0.name) == Self.key(a) } }
+        let options = merged.options
+        for (i, x) in models.enumerated() {
+            let own = parts[i].options.first
+            for use in x.uses ?? [] {
+                if use.weightModeRaw == nil { use.weightModeRaw = parts[i].weightMode?.rawValue }
+                if options.count > 1, use.equipment == nil, let own { use.equipment = own.label }
+                if x !== target { use.exercise = target }
+            }
+        }
+        Self.assign(merged, to: target)
+        var v = LibraryRework.Variants.read(target.variantsJSON)
+        v.mergedFrom = parts
+        target.variantsJSON = v.json()
+        if target.symbol == nil { target.symbol = models.compactMap(\.symbol).first }
+        for x in models where x !== target { context.delete(x) }
+        try context.save()
+    }
+
+    /// Undoes an exercise's last merge or rename: it gets its old name and details back, and the exercises merged
+    /// into it come back with the history logged under their names (or with their equipment).
+    public func split(_ target: Exercise) throws {
+        let v = LibraryRework.Variants.read(target.variantsJSON)
+        guard let parts = v.mergedFrom, let mine = parts.first else { return }
+        let uses = target.uses ?? []
+        var restored: [(ref: ExerciseRef, model: Exercise)] = [(mine, target)]
+        for p in parts.dropFirst() {
+            let n = Exercise(name: p.name); context.insert(n); Self.assign(p, to: n)
+            restored.append((p, n))
+        }
+        for use in uses {
+            let k = Self.key(use.exerciseName)
+            let byName = restored.first { r in ([r.ref.name] + r.ref.aliases).contains { Self.key($0) == k } }
+            let byGear = restored.first { r in use.equipment != nil && r.ref.options.first?.label == use.equipment }
+            let home = byName ?? byGear ?? restored[0]
+            use.exercise = home.model
+            if home.ref.options.count <= 1 { use.equipment = nil }
+        }
+        Self.assign(mine, to: target)
+        var back = LibraryRework.Variants.read(target.variantsJSON)
+        back.mergedFrom = nil
+        back.options = mine.equipmentOptions
+        back.byName = mine.optionByName
+        target.variantsJSON = back.json()
+        try context.save()
+        try relinkEquipment()
+        try context.save()
+    }
+
+    /// The option a logged or planned exercise was done with: its own, the one its name or weight mode implies,
+    /// else the one done last. nil for an exercise done one way.
+    public static func pickEquipment(for use: WorkoutExercise, lastDone: Bool = true) -> String? {
+        guard let x = use.exercise else { return use.equipment }
+        let ref = Self.ref(x)
+        guard ref.options.count > 1 else { return use.equipment }
+        if let e = use.equipment { return e }
+        if let o = ref.option(named: use.exerciseName, weightMode: use.weightModeRaw.flatMap(WeightMode.init)) { return o.label }
+        guard lastDone else { return nil }
+        let last = (x.uses ?? []).filter { $0.equipment != nil && $0 !== use }
+            .max { ($0.block?.workout?.startedAt ?? .distantPast) < ($1.block?.workout?.startedAt ?? .distantPast) }
+        return last?.equipment ?? ref.options.first?.label
+    }
+
     public func library() throws -> ExerciseLibrary {
-        ExerciseLibrary(try context.fetch(FetchDescriptor<Exercise>(sortBy: [SortDescriptor(\.name)])).map { m in
-            var r = ExerciseRef(name: m.name, aliases: m.aliases,
-                                equipment: m.equipmentNames.compactMap(Equipment.named).first { !$0.availableKg.isEmpty },
-                                measurement: GymCore.Measurement(rawValue: m.measurementRaw) ?? .repsWeight,
-                                weightMode: m.weightModeRaw.flatMap(WeightMode.init), needsConfirmation: m.needsConfirmation)
-            r.equipmentNames = m.equipmentNames
-            r.sideMode = m.sideModeRaw.flatMap(SideMode.init)
-            r.primaryMuscles = m.primaryMuscles.compactMap(Muscle.init(rawValue:))
-            r.secondaryMuscles = m.secondaryMuscles.compactMap(Muscle.init(rawValue:))
-            r.tertiaryMuscles = m.tertiaryMuscles.compactMap(Muscle.init(rawValue:))
-            r.preference = m.preferenceRaw.flatMap(ExercisePreference.init)
-            r.defaultRestS = m.defaultRestS
-            r.precautions = m.precautions
-            r.notes = m.notes
-            r.link = m.link
-            return r
-        })
+        ExerciseLibrary(try context.fetch(FetchDescriptor<Exercise>(sortBy: [SortDescriptor(\.name)])).map(Self.ref))
     }
 
     // MARK: Workouts
@@ -186,6 +445,7 @@ public struct GymStore {
                     if let v = e.effortRPERight { we.effortRPERight = v; we.logsEachSide = true }
                     if !e.feedbackTags.isEmpty { we.feedbackTags = e.feedbackTags }
                     if let v = e.notes { we.notes = v }
+                    if let v = e.equipment { we.equipment = v } else if we.equipment == nil { we.equipment = Self.pickEquipment(for: we, lastDone: false) }
                     for (si, s) in e.sets.enumerated() {
                         if let existing = sets[s.id] {
                             if Self.apply(s, order: si, to: existing) { result.setsUpdated += 1 } else { result.setsUnchanged += 1 }
@@ -211,8 +471,25 @@ public struct GymStore {
     /// what changed, matched by ID; nothing already here is deleted.
     @discardableResult
     public func restore(_ backup: Backup, progress: ((Double) -> Void)? = nil) throws -> LoadResult {
+        try restoreEquipment(backup.equipment ?? [])
         try upsert(library: ExerciseLibrary(backup.library))
         return try upsert(backup.workouts, progress: progress)
+    }
+
+    /// Pieces from a backup that aren't here (matched by gym and name), with their gyms; nothing here changes.
+    func restoreEquipment(_ list: [Equipment]) throws {
+        guard !list.isEmpty else { return }
+        var gyms = try context.fetch(FetchDescriptor<Gym>())
+        let have = try context.fetch(FetchDescriptor<GymEquipment>())
+        for e in list {
+            let gymName = e.gym ?? gyms.first?.name ?? "My gym"
+            let gym = gyms.first { Self.key($0.name) == Self.key(gymName) } ?? {
+                let g = Gym(name: gymName); g.order = gyms.count; context.insert(g); gyms.append(g); return g
+            }()
+            if have.contains(where: { $0.gym === gym && Self.key($0.name) == Self.key(e.name) }) { continue }
+            insert(e, into: gym)
+        }
+        try context.save()
     }
 
     /// FitBod history into the store: library seeded from it first (existing entries keep their edits), then workouts.
@@ -278,6 +555,7 @@ public struct GymStore {
                 we.cue = e.cue
                 we.progression = e.progression
                 we.sideRestS = e.sideRestS
+                we.equipment = e.equipment ?? Self.pickEquipment(for: we)
                 for (si, var s) in e.sets.enumerated() {
                     s.id = UUID()
                     let n = WorkoutSet(uid: s.id, order: si)
@@ -321,6 +599,7 @@ public struct GymStore {
                 entry.effortRPERight = e.effortRPERight
                 entry.feedbackTags = e.feedbackTags
                 entry.notes = e.notes
+                entry.equipment = e.equipment
                 return entry
             })
         })
