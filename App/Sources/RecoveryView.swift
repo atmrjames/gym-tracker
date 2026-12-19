@@ -233,8 +233,10 @@ struct RecoveryView: View {
                     if let history { FatigueChart(history: history) }
                     // What loaded it lately, newest first (James, 19 Dec).
                     if let history, !history.entries.isEmpty { MuscleRecentList(entries: history.entries).id(m.muscle) }
-                    // Its exercises, most used first, each opening its page (James, 15 Dec).
-                    MuscleExerciseLinks(muscle: m.muscle)
+                    // Its exercises, most used first, each opening its page (James, 15 Dec), only when there's no
+                    // recent list: under the recent list's Show more they read as more of it (James, 19 Dec: hide).
+                    if history?.entries.isEmpty ?? true { MuscleExerciseLinks(muscle: m.muscle) }
+                    else { MuscleExerciseLinks(muscle: m.muscle, allOnly: true) }
                 } else {
                     legend
                 }
@@ -426,13 +428,15 @@ struct MuscleRecentList: View {
 /// The selected muscle's most used exercises, and the whole list filtered to it.
 struct MuscleExerciseLinks: View {
     let muscle: Muscle
+    /// Just the link to the whole list.
+    var allOnly = false
     @Query(sort: \Exercise.name) private var exercises: [Exercise]
     @State private var activity = ActivityLog.shared
 
     var body: some View {
         let mine = exercises.filter { $0.primaryMuscles.contains(muscle.rawValue) }
             .sorted { (activity.usage[$0.persistentModelID]?.count ?? 0) > (activity.usage[$1.persistentModelID]?.count ?? 0) }
-        ForEach(mine.prefix(5)) { e in
+        ForEach(allOnly ? [] : Array(mine.prefix(5))) { e in
             NavigationLink(value: e) {
                 HStack(spacing: 10) {
                     ExerciseIcon(exercise: e, name: e.name)
@@ -445,7 +449,7 @@ struct MuscleExerciseLinks: View {
             }
         }
         // Swims, runs, rides and other Health workouts that work it too (James, 19 Dec), with the last 4 weeks' count.
-        let kinds = Recovery.activities(for: muscle)
+        let kinds = allOnly ? [] : Recovery.activities(for: muscle)
         let since = Date.now.addingTimeInterval(-28 * 86_400)
         ForEach(kinds, id: \.self) { name in
             let recent = activity.health.filter { $0.date >= since && Recovery.load(for: $0)?[muscle] != nil && ActivityName.matches($0, name) }
@@ -459,7 +463,7 @@ struct MuscleExerciseLinks: View {
         }
         // Counted as the list it opens does, secondary muscles too.
         let all = exercises.filter { $0.primaryMuscles.contains(muscle.rawValue) || $0.secondaryMuscles.contains(muscle.rawValue) }.count
-        if all > 5 {
+        if all > 5 || (allOnly && all > 0) {
             NavigationLink { LibraryView(muscle: muscle) } label: {
                 Label("All \(all) \(muscle.displayName.lowercased()) exercises", systemImage: "list.bullet")
             }
