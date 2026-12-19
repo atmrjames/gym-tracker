@@ -232,6 +232,14 @@ final class CloudSync {
                 else { return false }
             } else if fields?["note"] == nil { return false }
         case .setting:
+            if change.targetKey == "weeklySetTargets" {
+                // {"sideDelts": [8, 10]}; null clears them (Claude, 20 Dec).
+                if let v = value, v != .null, let data = try? JSONEncoder().encode(v) {
+                    defaults.set(String(data: data, encoding: .utf8), forKey: change.targetKey)
+                } else { defaults.removeObject(forKey: change.targetKey) }
+                Exporter.shared.schedule()
+                return true
+            }
             guard change.targetKey == "stretches.auto", let b = value?.bool else { return false }
             defaults.set(b, forKey: change.targetKey)
         default: return false
@@ -264,6 +272,8 @@ final class CloudSync {
         }
         items.append(SyncLibraryItem(kind: "setting", key: "stretches.auto",
                                      doc: ["value": .bool(defaults.object(forKey: "stretches.auto") as? Bool ?? true)]))
+        let targets = defaults.string(forKey: "weeklySetTargets").flatMap { try? JSONDecoder().decode(JSONValue.self, from: Data($0.utf8)) }
+        items.append(SyncLibraryItem(kind: "setting", key: "weeklySetTargets", doc: ["value": targets ?? .null]))
         var state = loadState()
         let plan = SyncPlan(items: items, uid: \.uid, fingerprint: \.fingerprint, previous: state.library ?? [:])
         let all = plan.upload + plan.deleted.map { SyncLibraryItem(deleted: $0) }

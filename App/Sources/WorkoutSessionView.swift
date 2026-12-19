@@ -978,6 +978,11 @@ struct ExerciseHeader: View {
                     .padding(.horizontal, 8).padding(.vertical, 3)
                     .background(Color.secondary.opacity(0.1), in: .capsule)
             }
+            // Claude's must-do for this exercise and its setup, as it starts (Claude, 20 Dec).
+            if !compact, let x = entry.exercise {
+                if let n = x.nextTime, !n.isEmpty { Label(n, systemImage: "arrow.up.forward.circle").font(.footnote).foregroundStyle(.tint) }
+                if let s = x.setup, !s.isEmpty { Label(s, systemImage: "slider.horizontal.3").font(.footnote).foregroundStyle(.secondary) }
+            }
             if let summary, !summary.isEmpty {
                 Text(summary).font(.subheadline.monospacedDigit()).lineLimit(2)
             }

@@ -167,6 +167,8 @@ public extension GymStore {
                 "equipmentOptions": Self.json(LibraryRework.Variants.read(m.variantsJSON).options ?? []),
                 "mergedFrom": list((LibraryRework.Variants.read(m.variantsJSON).mergedFrom ?? []).dropFirst().map(\.name)),
                 "reviewOn": text(m.reviewOn),
+                "nextTime": text(m.nextTime), "setup": text(m.setup),
+                "progression": m.progressionJSON.flatMap { try? JSONDecoder().decode(JSONValue.self, from: Data($0.utf8)) } ?? .null,
                 // strength, mobility or cardio (Claude, 19 Dec: "Mobility" read like a piece of equipment).
                 "category": .string(Self.category(Self.ref(m))),
             ])
@@ -290,6 +292,9 @@ public extension GymStore {
                 case "precautions": x.precautions = v.string
                 case "reviewOn": x.reviewOn = v.string
                 case "category": x.categoryRaw = v.string.flatMap { ExerciseCategory(rawValue: $0)?.rawValue }
+                case "nextTime": x.nextTime = v.string
+                case "setup": x.setup = v.string
+                case "progression": x.progressionJSON = Self.progressionJSON(Self.decode(v, as: Progression.self))
                 case "notes": x.notes = v.string
                 case "link": x.link = v.string
                 case "symbol": x.symbol = v.string

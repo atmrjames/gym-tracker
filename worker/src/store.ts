@@ -204,3 +204,40 @@ export async function saveLibraryEdit(env: Env, items: LibraryItem[], change: Ch
   ]);
   return (results[0].results[0] as { seq: number }).seq;
 }
+
+// Server-only rows in the library table, never sent by the app: "meta" (when the app last synced) and "review"
+// (finished workouts Claude has reviewed). Claude, 20 Dec: show the sync time everywhere; a flag for new workouts.
+export async function touchApp(env: Env): Promise<void> {
+  await env.DB.prepare(
+    `INSERT INTO library (kind, key, doc, deleted, updated_at) VALUES ('meta', 'app', '{}', 0, ?)
+     ON CONFLICT(kind, key) DO UPDATE SET updated_at=excluded.updated_at`,
+  ).bind(now()).run();
+}
+
+export interface SyncInfo { appLastSync: string | null; contextUpdatedAt: string | null; unreviewedWorkouts: number }
+
+/** Completed app workouts ended in the last 14 days with no review: the post-workout review's queue. */
+const UNREVIEWED = `status = 'completed' AND deleted = 0 AND source = 'app' AND ended_at >= ?
+  AND uid NOT IN (SELECT key FROM library WHERE kind = 'review')`;
+const since = () => new Date(Date.now() - 14 * 86400_000).toISOString();
+
+export async function syncInfo(env: Env): Promise<SyncInfo> {
+  const row = await env.DB.prepare(
+    `SELECT (SELECT updated_at FROM library WHERE kind = 'meta' AND key = 'app') AS appLastSync,
+            (SELECT updated_at FROM context WHERE id = 1) AS contextUpdatedAt,
+            (SELECT COUNT(*) FROM workouts WHERE ${UNREVIEWED}) AS unreviewedWorkouts`,
+  ).bind(since()).first<SyncInfo>();
+  return row ?? { appLastSync: null, contextUpdatedAt: null, unreviewedWorkouts: 0 };
+}
+
+export async function unreviewedUids(env: Env): Promise<Set<string>> {
+  const { results } = await env.DB.prepare(`SELECT uid FROM workouts WHERE ${UNREVIEWED}`).bind(since()).all<{ uid: string }>();
+  return new Set(results.map((r) => r.uid));
+}
+
+export async function markReviewed(env: Env, uid: string, note?: string): Promise<void> {
+  await env.DB.prepare(
+    `INSERT INTO library (kind, key, doc, deleted, updated_at) VALUES ('review', ?, ?, 0, ?)
+     ON CONFLICT(kind, key) DO UPDATE SET doc=excluded.doc, updated_at=excluded.updated_at`,
+  ).bind(uid, JSON.stringify({ note: note ?? null }), now()).run();
+}

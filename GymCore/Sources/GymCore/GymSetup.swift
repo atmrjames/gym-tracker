@@ -204,6 +204,28 @@ public struct EquipmentOption: Equatable, Codable, Sendable, Hashable {
     public var label: String { equipment.isEmpty ? "No equipment" : equipment.joined(separator: " + ") }
 }
 
+/// An exercise's progression state (Claude, 20 Dec).
+public struct Progression: Equatable, Codable, Sendable, Hashable {
+    public var weightKg: Double?
+    public var reps: String?
+    public var next: String?
+    public var changedOn: String?
+    public var why: String?
+    public init(weightKg: Double? = nil, reps: String? = nil, next: String? = nil, changedOn: String? = nil, why: String? = nil) {
+        self.weightKg = weightKg; self.reps = reps; self.next = next; self.changedOn = changedOn; self.why = why
+    }
+    /// "15 kg x 10-12; next: 12 reps then 17.5 kg; changed 18 Dec 2026 (all sets at RIR 2)".
+    public var line: String {
+        var parts: [String] = []
+        let now = [weightKg.map { "\(PlanParser.format($0)) kg" }, reps.map { "\($0) reps" }].compactMap { $0 }
+        if !now.isEmpty { parts.append(now.joined(separator: " x ")) }
+        if let next, !next.isEmpty { parts.append("next: \(next)") }
+        if let changedOn { parts.append("changed \(changedOn)" + (why.map { " (\($0))" } ?? "")) }
+        else if let why, !why.isEmpty { parts.append(why) }
+        return parts.joined(separator: "; ")
+    }
+}
+
 public struct ExerciseRef: Equatable, Codable, Sendable {
     public var name: String
     public var aliases: [String]
@@ -223,6 +245,13 @@ public struct ExerciseRef: Equatable, Codable, Sendable {
     /// When a temporary preference (an Avoid until the physio says otherwise) is due for a look: "2026-12-23".
     public var reviewOn: String? = nil
     public var category: ExerciseCategory? = nil
+    /// What the next plan has to do with it ("go up to 9 kg", "drop the superset"), apart from free notes (Claude, 20 Dec).
+    public var nextTime: String? = nil
+    /// Where it stands: working weight and reps, the next target, the last change and why (Claude, 20 Dec), so
+    /// scheduled runs and chats plan from the same numbers.
+    public var progression: Progression? = nil
+    /// How it's set up: seat height, pin, handle, which setup (Claude, 20 Dec). Shown when it starts.
+    public var setup: String? = nil
     public var defaultRestS: Int?
     public var precautions: String?
     public var notes: String?

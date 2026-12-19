@@ -102,6 +102,12 @@ import GymCore
     public var reviewOn: String?
     /// strength, mobility or cardio when set by hand or by Claude; nil: worked out from muscles and name.
     public var categoryRaw: String?
+    /// What the next plan must do with it (Claude, 20 Dec).
+    public var nextTime: String?
+    /// GymCore.Progression as JSON (Claude, 20 Dec).
+    public var progressionJSON: String?
+    /// Seat height, pin, handle, which setup (Claude, 20 Dec).
+    public var setup: String?
     public var defaultRestS: Int?
     public var precautions: String?
     public var notes: String?

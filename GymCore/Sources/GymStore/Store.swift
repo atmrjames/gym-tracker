@@ -230,6 +230,10 @@ public struct GymStore {
         model.preferenceRaw = ref.preference?.rawValue
         model.reviewOn = ref.reviewOn
         model.categoryRaw = ref.category?.rawValue
+        // Only ever set here, never cleared: a CSV import or a seed has none of these (James, 20 Dec: never reset).
+        if let n = ref.nextTime { model.nextTime = n }
+        if let p = ref.progression { model.progressionJSON = Self.progressionJSON(p) }
+        if let s = ref.setup { model.setup = s }
         model.defaultRestS = ref.defaultRestS
         model.precautions = ref.precautions
         model.notes = ref.notes
@@ -241,6 +245,10 @@ public struct GymStore {
     }
 
     /// An exercise as a library entry, options included.
+    public static func progressionJSON(_ p: Progression?) -> String? {
+        p.flatMap { try? JSONEncoder().encode($0) }.flatMap { String(data: $0, encoding: .utf8) }
+    }
+
     public static func ref(_ m: Exercise) -> ExerciseRef {
         // The default way's equipment first (its first option), so a merged exercise's weights are checked
         // against what it's usually done with (James, 20 Dec: Chest Fly checked against the dumbbells).
@@ -257,6 +265,9 @@ public struct GymStore {
         r.preference = m.preferenceRaw.flatMap(ExercisePreference.init)
         r.reviewOn = m.reviewOn
         r.category = m.categoryRaw.flatMap(ExerciseCategory.init)
+        r.nextTime = m.nextTime
+        r.progression = m.progressionJSON.flatMap { try? JSONDecoder().decode(Progression.self, from: Data($0.utf8)) }
+        r.setup = m.setup
         r.defaultRestS = m.defaultRestS
         r.precautions = m.precautions
         r.notes = m.notes
@@ -683,6 +694,22 @@ public struct GymStore {
         let done = WorkoutStatus.completed.rawValue
         let recent = #Predicate<Workout> { $0.statusRaw == done && $0.startedAt != nil && $0.startedAt! >= date }
         return try context.fetch(FetchDescriptor(predicate: recent, sortBy: [SortDescriptor(\.startedAt)])).map(Self.record)
+    }
+
+    /// An exercise's completed sessions, newest first, one entry per workout (a ramp block and its working sets
+    /// together), for stall checks (Claude, 20 Dec).
+    public static func sessions(of x: Exercise) -> [ExerciseEntry] {
+        var byWorkout: [UUID: (date: Date, entry: ExerciseEntry)] = [:]
+        for u in x.uses ?? [] {
+            guard let w = u.block?.workout, w.statusRaw == WorkoutStatus.completed.rawValue, let d = w.startedAt else { continue }
+            let sets = u.orderedSets.map(\.record)
+            if byWorkout[w.uid] != nil { byWorkout[w.uid]!.entry.sets += sets; continue }
+            var e = ExerciseEntry(exercise: u.exerciseName, weightMode: u.weightModeRaw.flatMap(WeightMode.init),
+                                  sideMode: u.sideModeRaw.flatMap(SideMode.init), cue: nil, progression: nil, sets: sets)
+            e.equipment = u.equipment
+            byWorkout[w.uid] = (d, e)
+        }
+        return byWorkout.values.sorted { $0.date > $1.date }.map(\.entry)
     }
 
     public static func record(_ w: Workout) -> WorkoutRecord {

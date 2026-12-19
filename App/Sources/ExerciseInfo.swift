@@ -41,6 +41,7 @@ struct ExerciseInfoSheet: View {
                         }
                     }
                     ExercisePreferenceSection(exercise: e)
+                    CoachingSection(exercise: e)
                 }
                 if part == .all {
                     if let p = e?.precautions {
@@ -338,5 +339,43 @@ extension WorkoutBlock {
     var heading: String {
         let n = orderedExercises.count
         return "\(kindRaw.capitalized) • \(n) exercise\(n == 1 ? "" : "s") • \(rounds) round\(rounds == 1 ? "" : "s")"
+    }
+}
+
+
+/// Where an exercise stands and what comes next (Claude, 20 Dec): progression, the next plan's must-do, its setup,
+/// and a stall flag with options the gym allows. Claude sets the first two; he can edit next time and setup.
+struct CoachingSection: View {
+    let exercise: Exercise
+    @Environment(\.modelContext) private var context
+    @State private var stall: Stalls.Entry?
+
+    var body: some View {
+        let ref = GymStore.ref(exercise)
+        Section("Progress") {
+            if let p = ref.progression, !p.line.isEmpty {
+                Label(p.line, systemImage: "chart.line.uptrend.xyaxis")
+            }
+            if let stall {
+                VStack(alignment: .leading, spacing: 4) {
+                    Label("Stalled: \(stall.reason)", systemImage: "pause.circle").foregroundStyle(.orange)
+                    Text("Try " + stall.suggestions.joined(separator: "; ") + ".").font(.footnote).foregroundStyle(.secondary)
+                }
+            }
+            TextField("Next time (e.g. go up to 9 kg)", text: text(\.nextTime), axis: .vertical)
+            TextField("Setup (seat, pin, handle)", text: text(\.setup), axis: .vertical)
+        }
+        .task(id: exercise.uid) {
+            let store = GymStore(context)
+            stall = Stalls.check(ref, sessions: GymStore.sessions(of: exercise), equipment: (try? store.equipmentList()) ?? Equipment.gym)
+        }
+    }
+
+    private func text(_ key: ReferenceWritableKeyPath<Exercise, String?>) -> Binding<String> {
+        Binding(get: { exercise[keyPath: key] ?? "" }, set: {
+            exercise[keyPath: key] = $0.isEmpty ? nil : $0
+            try? context.save()
+            Exporter.shared.schedule()
+        })
     }
 }

@@ -104,12 +104,18 @@ export const TOOLS: Tool[] = [
   {
     name: "list_workouts",
     title: "List gym workouts",
-    description: "Gym workouts logged in the app (and imported from FitBod), newest first: uid, start, minutes, session RPE, sets done, exercises. status planned lists the workouts waiting to be done, with their PlanID and day. Use get_workout for sets.",
-    inputSchema: obj({ from: day, to: day, status: { type: "string", enum: ["planned", "active", "completed"] }, limit: { type: "integer", description: "Most to return, default 20, max 100." }, include_deleted: { type: "boolean" } }),
+    description: "Gym workouts logged in the app (and imported from FitBod), newest first: uid, start, minutes, session RPE, sets done, exercises. status planned lists the workouts waiting to be done, with their PlanID and day. unreviewed true lists finished workouts awaiting a post-workout review. Use get_workout for sets.",
+    inputSchema: obj({ from: day, to: day, status: { type: "string", enum: ["planned", "active", "completed"] }, limit: { type: "integer", description: "Most to return, default 20, max 100." }, include_deleted: { type: "boolean" },
+      unreviewed: { type: "boolean", description: "Only workouts he finished in the app in the last 14 days that haven't been reviewed yet (mark_reviewed). For a post-workout review run." } }),
     annotations: read,
     async run(env, a) {
       const where = ["1=1"];
       const binds: unknown[] = [];
+      if (a.unreviewed) {
+        const uids = [...(await store.unreviewedUids(env))];
+        if (!uids.length) return [];
+        where.push(`uid IN (${uids.map(() => "?").join(",")})`); binds.push(...uids);
+      }
       if (!a.include_deleted) where.push("deleted = 0");
       const from = str(a, "from", false), to = str(a, "to", false), status = str(a, "status", false);
       if (status) { where.push("status = ?"); binds.push(status); }
@@ -120,6 +126,18 @@ export const TOOLS: Tool[] = [
         `SELECT doc, deleted FROM workouts WHERE ${where.join(" AND ")} ORDER BY COALESCE(started_at, planned_for) DESC LIMIT ?`,
       ).bind(...binds).all<{ doc: string; deleted: number }>();
       return results.map((r) => ({ ...summary(JSON.parse(r.doc)), ...(r.deleted ? { deleted: true } : {}) }));
+    },
+  },
+  {
+    name: "mark_reviewed",
+    title: "Mark a finished workout reviewed",
+    description: "After the post-workout review of a finished workout (list_workouts with unreviewed true), mark it reviewed so it isn't picked up again. Every answer from this server says how many finished workouts await review.",
+    inputSchema: obj({ workout_uid: { type: "string" }, note: { type: "string", description: "Optional: a line on what the review found." } }, ["workout_uid"]),
+    annotations: write(false),
+    async run(env, a) {
+      const doc = await workout(env, a);
+      await store.markReviewed(env, doc.uid, str(a, "note", false));
+      return { reviewed: true, workout_uid: doc.uid, name: doc.name };
     },
   },
   {
@@ -210,7 +228,8 @@ export const TOOLS: Tool[] = [
     name: "save_plan",
     title: "Send a workout plan to the app",
     description: "Saves a workout plan for the app, as the app's plan CSV (FormatVersion 1, one row per set; the rules and an example are in get_context; an optional Gym column names the gym it's for). Checked straight away: errors come back to fix, and nothing is saved until it passes. The app offers the plan when he taps Start on its WorkoutDate (or any day if blank), with its own review first. Saving the same PlanID again replaces it, also after he has opened it in the app, as long as he hasn't started it: on its next sync the app swaps the planned workout for the new version (his own edits to it go too, so read it first: list_workouts with status planned, then get_workout). A workout already started keeps its version, and the new one shows as dismissed in list_plans. For a small change to a planned workout (a weight, reps, rest), edit_set on its target fields is quicker and can be undone. Exercises he has set to Avoid are refused.",
-    inputSchema: obj({ csv: { type: "string", description: "The plan CSV, header row first." }, note: { type: "string", description: "Optional note shown with the plan in the app." } }, ["csv"]),
+    inputSchema: obj({ csv: { type: "string", description: "The plan CSV, header row first." }, note: { type: "string", description: "Optional note shown with the plan in the app." },
+      dry_run: { type: "boolean", description: "Only check it: errors and warnings come back and nothing is saved." } }, ["csv"]),
     annotations: write(false),
     async run(env, a) {
       const context = (await store.getContext(env)) as { markdown?: string } | null;
@@ -226,6 +245,8 @@ export const TOOLS: Tool[] = [
         for (const n of names) avoided.set(n.toLowerCase(), String(i.doc.notes ?? "").split("\n")[0]);
       }
       const check = checkPlan(str(a, "csv")!, await store.knownExercises(env), avoided, ways);
+      if (a.dry_run) return { saved: false, dryRun: true, ok: !check.errors.length, errors: check.errors, planId: check.planId ?? null,
+        workoutName: check.name ?? null, workoutDate: check.date ?? null, rows: check.rows, exercises: check.exercises, warnings: check.warnings };
       if (check.errors.length) throw new InputError(`Plan not saved. Fix these and send it again:\n- ${check.errors.join("\n- ")}`);
       await store.savePlan(env, { planId: check.planId!, name: check.name, date: check.date, csv: check.csv, note: str(a, "note", false) });
       return { saved: true, planId: check.planId, workoutName: check.name, workoutDate: check.date ?? null, rows: check.rows, exercises: check.exercises, warnings: check.warnings };
@@ -415,7 +436,7 @@ export const TOOLS: Tool[] = [
     name: "edit_library",
     title: "Change the app's library",
     description: `Creates, changes or deletes an exercise, a piece of equipment or a gym, merges exercises, plans a day on the calendar, or changes a setting. keys (instead of key) sets the same fields on many at once. Recorded with before and after; the app applies it on its next sync and lists it under Edits from Claude, and undo_change reverses it (a merge's undo splits them back).
-- exercise: key is its key or name (from get_library). Fields: ${Object.keys(FIELDS.exercise).join(", ")}. preference: preferred, occasional (normal), low, avoid, or null for normal; avoided exercises are refused in plans. reviewOn: a date (2026-12-23) when a temporary preference is due for a look, e.g. an Avoid until a physio review; the context pack flags it once due. A name or other name that another exercise already has is refused: merge them instead. get_library shows clashesWith and noGymHas (equipment no gym has) where they apply, and category (strength, mobility, cardio; set it where the name misleads, e.g. a loaded Glute Bridge is strength). Equipment is only real gear: a bodyweight way lists no equipment. Muscles: chest, frontDelts, sideDelts, rearDelts, rotatorCuff, lats, upperBack, traps, lowerBack, biceps, triceps, forearms, abs, obliques, hipFlexors, glutes, quads, hamstrings, adductors, abductors, calves. notes are his own notes: read them first and keep what's there. An exercise any workout uses can't be deleted; avoid it instead.
+- exercise: key is its key or name (from get_library). Fields: ${Object.keys(FIELDS.exercise).join(", ")}. preference: preferred, occasional (normal), low, avoid, or null for normal; avoided exercises are refused in plans. reviewOn: a date (2026-12-23) when a temporary preference is due for a look, e.g. an Avoid until a physio review; the context pack flags it once due. A name or other name that another exercise already has is refused: merge them instead. get_library shows clashesWith and noGymHas (equipment no gym has) where they apply, and category (strength, mobility, cardio; set it where the name misleads, e.g. a loaded Glute Bridge is strength). Equipment is only real gear: a bodyweight way lists no equipment. nextTime: what the next plan must do with it ("go up to 9 kg", "drop the superset"); plans have to follow it, clear it (null) once done. progression: {weightKg, reps, next, changedOn, why}, its current working weight and reps, the next target and the last change, kept up to date after each review so every plan works from the same numbers. setup: seat height, pin, handle or which setup, shown to him when the exercise starts. Muscles: chest, frontDelts, sideDelts, rearDelts, rotatorCuff, lats, upperBack, traps, lowerBack, biceps, triceps, forearms, abs, obliques, hipFlexors, glutes, quads, hamstrings, adductors, abductors, calves. notes are his own notes: read them first and keep what's there. An exercise any workout uses can't be deleted; avoid it instead.
   Exercise names carry no equipment (Bench Press, not Machine Bench Press). equipmentOptions: the ways one exercise is done, e.g. [{"equipment":["Press station"],"weightMode":"stack"},{"equipment":["Dumbbell pairs","Adjustable bench"],"weightMode":"perSide","preference":"low","precautions":"Use the machine instead"}]; he picks one when logging. A way's own preference and precautions apply to it only (avoid on a way refuses plans with that WeightMode); the first is the default. action merge: key is the exercise to keep, fields {from: [other exercise names], name?: new name}; their history moves over keeping its equipment, and their names become other names.
 - equipment: key is its key or name. Fields: ${Object.keys(FIELDS.equipment).join(", ")}. kind: weightStack, freeWeights, station, cardio, accessory. loading: stack, pairs (dumbbells: weight per hand), single, plates (plateKg one entry per pair, plus barKg), none. availableKg: every weight it offers, in kg (per dumbbell for pairs). gym: the gym's name (the same piece can be in two gyms). setups: the whole list, [{name, accessories, settings, availableKg (only if not the piece's), notes}], e.g. the pulley station's High pulley, Mid pulley, Low pulley, Chest fly, Leg extension and curl, Leg press, or a bike's resistance settings. Photos are added in the app.
 - gym: key is its key or name. Fields: ${Object.keys(FIELDS.gym).join(", ")}. copyEquipmentFrom: another gym's name, to copy all its equipment in. A gym with equipment can't be deleted.

@@ -197,12 +197,15 @@ public enum ContextPack {
         public var planned: [String: DayPlan]
         /// A short note on a day ("physio 8 am"), by day key (Claude, 19 Dec).
         public var dayNotes: [String: String] = [:]
+        /// Weekly working-set targets per muscle (Claude, 20 Dec).
+        public var setTargets: [Muscle: WeeklySets.Target] = [:]
 
         public init(exportedAt: Date, equipment: [Equipment], library: ExerciseLibrary, workouts: [WorkoutRecord],
                     contextLog: (name: String, modified: Date?)? = nil, cardio: [Activity]? = nil, planned: [String: DayPlan] = [:],
-                    dayNotes: [String: String] = [:]) {
+                    dayNotes: [String: String] = [:], setTargets: [Muscle: WeeklySets.Target] = [:]) {
             self.exportedAt = exportedAt; self.equipment = equipment; self.library = library; self.workouts = workouts
             self.contextLog = contextLog; self.cardio = cardio; self.planned = planned; self.dayNotes = dayNotes
+            self.setTargets = setTargets
         }
     }
 
@@ -302,7 +305,22 @@ public enum ContextPack {
             }
             out.append("  - Recent: " + perf.joined(separator: " · "))
             if let pre = x.precautions, !pre.isEmpty { out.append("  - Precaution: \(pre)") }
+            // Claude, 20 Dec: one progression state and a "next time" every plan follows.
+            if let p = x.progression, !p.line.isEmpty { out.append("  - Progression: \(p.line)") }
+            if let n = x.nextTime, !n.isEmpty { out.append("  - Next time (the next plan must do this): \(n)") }
+            if let s = x.setup, !s.isEmpty { out.append("  - Setup: \(s.replacingOccurrences(of: "\n", with: " "))") }
         }
+
+        let stalls = recent.compactMap { x in Stalls.check(x, sessions: performances[x.name]!.map(\.entry), equipment: input.equipment) }
+        if !stalls.isEmpty {
+            out += ["", "## Stalled exercises", "",
+                    "The same top set for 3+ sessions, or at the heaviest load the gym has for that way. Only these options exist here.", ""]
+            out += Stalls.lines(stalls)
+        }
+        out += ["", "## Working sets per muscle, last 7 days", "",
+                "Completed working sets: primary muscles count 1, secondary 0.5. Targets are his, set in the app or with edit_library "
+                + "(setting weeklySetTargets).", ""]
+        out += WeeklySets.lines(WeeklySets.compute(input.workouts, library: input.library, targets: input.setTargets, now: now))
 
         // Set to Avoid in the app, with his reason when he gave one in the exercise's notes (James, 18 Dec). The
         // Worker reads this list to turn back a plan that includes one.

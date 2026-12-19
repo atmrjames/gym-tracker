@@ -206,6 +206,7 @@ struct RecoveryView: View {
     @State private var selected: Muscle?
     /// The selected muscle's last four weeks (James, 16 Dec).
     @State private var history: FatigueHistory?
+    @State private var weekly: [WeeklySets.Entry] = []
     /// List every muscle most fatigued first, instead of by body area (James, 14 Dec).
     @AppStorage("recovery.byFatigue") private var byFatigue = false
 
@@ -264,10 +265,35 @@ struct RecoveryView: View {
                     }
                 }
             }
+            // Working sets per muscle against his targets (Claude, 20 Dec).
+            if !weekly.isEmpty {
+                Section {
+                    ForEach(weekly, id: \.muscle) { e in
+                        HStack {
+                            Text(e.muscle.displayName)
+                            Spacer()
+                            Text(PlanParser.format((e.sets * 2).rounded() / 2) + (e.target.map { " of \($0.min)-\($0.max)" } ?? ""))
+                                .monospacedDigit()
+                                .foregroundStyle(e.state == "below" ? .orange : e.state == "on target" ? .green : .secondary)
+                        }
+                    }
+                } header: { Text("Working sets, last 7 days") } footer: {
+                    Text("Primary muscles count a set, secondary half. Targets come from Claude.")
+                }
+            }
             Section {
                 Text("Worked out from the last 7 days of working sets. Primary muscles count a full set, secondary half; easy sets (more than 3 reps in reserve) and cardio machines count less. Large muscles take about 2 days to recover, small ones about a day and a half.")
                     .font(.footnote).foregroundStyle(.secondary)
             }
+        }
+        .task {
+            let targets = WeeklySets.targets(json: UserDefaults.standard.string(forKey: "weeklySetTargets"))
+            weekly = (try? await Background.run(context.container) { ctx in
+                let store = GymStore(ctx)
+                return WeeklySets.compute(try store.completedRecords(since: .now.addingTimeInterval(-8 * 86_400)),
+                                          library: try store.library(), targets: targets)
+            }) ?? []
+            weekly.sort { ($0.target == nil ? 1 : 0, -$0.sets) < ($1.target == nil ? 1 : 0, -$1.sets) }
         }
         .task(id: selected) {
             history = nil

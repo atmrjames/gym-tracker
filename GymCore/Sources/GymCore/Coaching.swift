@@ -1,0 +1,109 @@
+import Foundation
+
+/// Working sets per muscle this week against his targets (Claude, 20 Dec: e.g. side delts 8-10). A completed
+/// working set counts 1 for each primary muscle and 0.5 for each secondary one, over the last 7 days.
+public enum WeeklySets {
+    public struct Target: Codable, Equatable, Sendable, Hashable {
+        public var min: Int
+        public var max: Int
+        public init(min: Int, max: Int) { self.min = min; self.max = max }
+    }
+
+    public struct Entry: Equatable, Sendable {
+        public var muscle: Muscle
+        public var sets: Double
+        public var target: Target?
+        /// below, within or above the target; nil without one.
+        public var state: String? {
+            guard let t = target else { return nil }
+            return sets < Double(t.min) ? "below" : sets > Double(t.max) ? "above" : "on target"
+        }
+    }
+
+    public static func compute(_ workouts: [WorkoutRecord], library: ExerciseLibrary, targets: [Muscle: Target] = [:],
+                               now: Date = .now, days: Int = 7) -> [Entry] {
+        let from = now.addingTimeInterval(-Double(days) * 86400)
+        var count: [Muscle: Double] = [:]
+        for w in workouts where w.status == .completed {
+            guard let d = w.startedAt, d > from, d <= now else { continue }
+            for e in w.blocks.flatMap(\.exercises) {
+                let n = Double(e.sets.filter { $0.status == .completed && $0.kind == .working }.count)
+                guard n > 0, let ref = library.match(e.exercise) else { continue }
+                for m in ref.primaryMuscles { count[m, default: 0] += n }
+                for m in ref.secondaryMuscles { count[m, default: 0] += n / 2 }
+            }
+        }
+        return Muscle.allCases.compactMap { m in
+            let s = count[m] ?? 0
+            guard s > 0 || targets[m] != nil else { return nil }
+            return Entry(muscle: m, sets: s, target: targets[m])
+        }
+    }
+
+    public static func lines(_ entries: [Entry]) -> [String] {
+        entries.sorted { ($0.target == nil ? 1 : 0, -$0.sets) < ($1.target == nil ? 1 : 0, -$1.sets) }.map { e in
+            let n = PlanParser.format((e.sets * 2).rounded() / 2)
+            guard let t = e.target, let state = e.state else { return "- \(e.muscle.displayName): \(n)" }
+            return "- \(e.muscle.displayName): \(n) of \(t.min)-\(t.max) (\(state))"
+        }
+    }
+
+    /// Targets as stored in settings: {"sideDelts": [8, 10]}.
+    public static func targets(json: String?) -> [Muscle: Target] {
+        guard let data = json?.data(using: .utf8),
+              let raw = try? JSONDecoder().decode([String: [Int]].self, from: data) else { return [:] }
+        var out: [Muscle: Target] = [:]
+        for (k, v) in raw { if let m = Muscle(rawValue: k), v.count == 2 { out[m] = Target(min: v[0], max: v[1]) } }
+        return out
+    }
+}
+
+/// Exercises that have stopped moving (Claude, 20 Dec): the same top set for 3+ sessions, or at the heaviest load
+/// his gym has for the way he does it. Suggestions stay within what the gym allows.
+public enum Stalls {
+    public struct Entry: Equatable, Sendable {
+        public var exercise: String
+        public var reason: String
+        public var suggestions: [String]
+    }
+
+    /// The top working set of a session: heaviest weight, most reps at it.
+    static func top(_ e: ExerciseEntry) -> (kg: Double, reps: Int)? {
+        let sets = e.sets.filter { $0.status == .completed && $0.kind == .working && ($0.reps ?? 0) > 0 }
+        guard let kg = sets.compactMap(\.weightKg).max() else { return nil }
+        let reps = sets.filter { $0.weightKg == kg }.compactMap(\.reps).max() ?? 0
+        return (kg, reps)
+    }
+
+    /// `sessions`: the exercise's sessions, newest first.
+    public static func check(_ ref: ExerciseRef, sessions: [ExerciseEntry], equipment: [Equipment] = Equipment.gym) -> Entry? {
+        let tops = sessions.prefix(6).compactMap(top)
+        guard let latest = tops.first, latest.kg > 0 else { return nil }
+        // The way he did it last, else the default way.
+        let label = sessions.first?.equipment
+        let way = ref.options.first { $0.label == label } ?? ref.options.first
+        let piece = way?.equipment.compactMap { Equipment.named($0, in: equipment) }.first { !$0.availableKg.isEmpty }
+        let atTop = piece.map { latest.kg >= ($0.loads.max() ?? .infinity) } ?? false
+        var same = 0
+        for t in tops { if t.kg == latest.kg && t.reps == latest.reps { same += 1 } else { break } }
+        guard atTop || same >= 3 else { return nil }
+        let kg = PlanParser.format(latest.kg)
+        let reason = atTop
+            ? "at \(kg) kg, the heaviest \(piece!.name) the gym has" + (same >= 3 ? ", \(latest.reps) reps for \(same) sessions" : "")
+            : "\(kg) kg x \(latest.reps) for \(same) sessions in a row"
+        var tips: [String] = []
+        if atTop { tips.append("more reps at \(kg) kg (toward 20) before anything else") }
+        tips += ["a slower tempo (3 s down) or a pause at the hardest point",
+                 ref.sideMode == .bilateral || ref.sideMode == nil ? "single-arm or single-leg, 1.5 reps, or a deficit" : "1.5 reps or a deficit"]
+        // Heavier elsewhere: another way he can do it whose piece goes higher.
+        for o in ref.options where o != way {
+            if let p = o.equipment.compactMap({ Equipment.named($0, in: equipment) }).first(where: { !$0.availableKg.isEmpty }),
+               (p.loads.max() ?? 0) > latest.kg { tips.append("switch to \(o.label) (up to \(PlanParser.format(p.loads.max()!)) kg)"); break }
+        }
+        return Entry(exercise: ref.name, reason: reason, suggestions: tips)
+    }
+
+    public static func lines(_ entries: [Entry]) -> [String] {
+        entries.map { "- \($0.exercise): \($0.reason). Try " + $0.suggestions.joined(separator: "; ") + "." }
+    }
+}
