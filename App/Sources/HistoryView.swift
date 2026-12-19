@@ -358,7 +358,7 @@ struct HealthActivityView: View {
                     ActivityBadge(style: style, size: 56)
                     VStack(alignment: .leading, spacing: 2) {
                         Text(style.tag.uppercased()).font(.caption.weight(.heavy)).foregroundStyle(style.colour)
-                        Text(activity.name).font(.title3.bold())
+                        Text(activity.title).font(.title3.bold())
                         Text(activity.date.formatted(date: .abbreviated, time: .shortened)).font(.subheadline).foregroundStyle(.secondary)
                     }
                 }
@@ -376,7 +376,7 @@ struct HealthActivityView: View {
                 if let c = activity.calories { stat("Active calories", "flame.fill", "\(Int(c.rounded())) kcal") }
                 if let t = activity.temperatureC {
                     stat("Weather", "thermometer.medium", WorkoutSummary.weatherText(temperatureC: t, humidity: activity.humidity, condition: activity.weatherCondition))
-                    if let h = activity.humidity { stat("Sweatiness", "humidity", Comfort.text(temperatureC: t, humidity: h)) }
+                    if let h = activity.humidity { stat("Sweatiness", "humidity", Comfort.short(temperatureC: t, humidity: h)) }
                 }
                 // Where it started, from its route (James, 16 Dec). Indoor and pool workouts have no route.
                 if let c = details?.coordinate {

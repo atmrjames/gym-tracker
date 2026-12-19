@@ -265,10 +265,11 @@ struct RecoveryView: View {
             history = nil
             guard let m = selected else { return }
             let to = Date.now, from = to.addingTimeInterval(-28 * 86_400)
+            let cardio = ActivityLog.shared.cardio ?? []
             history = try? await Background.run(context.container) { ctx in
                 let store = GymStore(ctx)
                 return Recovery.history(try store.completedRecords(since: from.addingTimeInterval(-Recovery.window)),
-                                        library: try store.library(), muscle: m, from: from, to: to)
+                                        library: try store.library(), muscle: m, from: from, to: to, cardio: cardio)
             }
         }
         .navigationTitle("Recovery")

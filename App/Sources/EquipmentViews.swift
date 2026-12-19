@@ -191,7 +191,7 @@ struct EquipmentDetailView: View {
             ForEach(MuscleGroup.allCases.filter { groups[$0] != nil }, id: \.self) { g in
                 Section {
                     ForEach(groups[g]!) { x in
-                        NavigationLink(value: x) {
+                        NavigationLink { ExerciseDetailView(exercise: x) } label: {
                             HStack(spacing: 10) {
                                 ExerciseIcon(exercise: x, name: x.name)
                                 Text(x.name)
@@ -671,7 +671,10 @@ struct GymDetailView: View {
             }
             Section("Equipment") {
                 ForEach((gym.equipment ?? []).sorted { $0.name < $1.name }) { q in
-                    NavigationLink(value: q) { Text(q.name) }
+                    // A pushed page inside a pushed page: a value link here didn't open (James, 19 Dec).
+                    NavigationLink { EquipmentDetailView(item: q) } label: {
+                        HStack(spacing: 12) { EquipmentBadge(item: q, size: 30); Text(q.name) }
+                    }
                 }
                 let others = gyms.filter { $0 !== gym && !($0.equipment ?? []).isEmpty }
                 if !others.isEmpty {

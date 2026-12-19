@@ -27,6 +27,11 @@ public enum Comfort {
     }
 
     /// "Sticky · dew point 19°C · 16 g/m³"
+    /// Just the word ("Comfortable"), for a one-line row (James, 19 Dec: two lines looked bad).
+    public static func short(temperatureC t: Double, humidity: Double) -> String {
+        sweatiness(dewPoint: dewPoint(temperatureC: t, humidity: humidity))
+    }
+
     public static func text(temperatureC t: Double, humidity: Double) -> String {
         let d = dewPoint(temperatureC: t, humidity: humidity)
         return "\(sweatiness(dewPoint: d)) · dew point \(Int(d.rounded()))°C · \(Int(absoluteHumidity(temperatureC: t, humidity: humidity).rounded())) g/m³"

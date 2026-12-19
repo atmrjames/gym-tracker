@@ -76,8 +76,10 @@ public enum Recovery {
     /// (James, 16 Dec: a fatigue chart over time per muscle). Pass workouts from a week before `from` on, so the
     /// first days carry what came before.
     public static func history(_ workouts: [WorkoutRecord], library: ExerciseLibrary, muscle m: Muscle,
-                               from: Date, to: Date, step: TimeInterval = 3 * 3600) -> FatigueHistory {
-        let hits = hits(workouts, library: library, from: from.addingTimeInterval(-window), to: to)
+                               from: Date, to: Date, step: TimeInterval = 3 * 3600, cardio: [Activity] = []) -> FatigueHistory {
+        // Rides, runs and swims from Health too, as the map counts them (James, 19 Dec: today's ride missing).
+        let hits = (hits(workouts, library: library, from: from.addingTimeInterval(-window), to: to)
+                    + cardioHits(cardio, from: from.addingTimeInterval(-window), to: to))
             .filter { $0.load[m] != nil }.sorted { $0.date < $1.date }
         var points: [FatigueHistory.Point] = []
         var t = from
@@ -156,7 +158,7 @@ public enum Recovery {
 
     /// How a Health workout loads each muscle, per 10 minutes; nil when it doesn't count.
     public static func load(for a: Activity) -> [Muscle: Double]? {
-        cardioLoad[a.kind] ?? namedLoad[a.name.lowercased()]
+        cardioLoad[a.kind] ?? namedLoad.first { a.name.lowercased().contains($0.key) }?.value
     }
 
     /// The kinds of Health workout that work a muscle, by name as Health gives it ("Running", "Swimming"), most first.

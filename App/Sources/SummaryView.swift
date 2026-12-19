@@ -81,7 +81,7 @@ struct SummarySections<Exercises: View>: View {
                         Text(WorkoutSummary.weatherText(temperatureC: t, humidity: workout.humidity, condition: workout.weatherCondition))
                     }
                 } label: { Label("Weather", systemImage: "thermometer.medium") }
-                if let h = workout.humidity { info("Sweatiness", "humidity", Comfort.text(temperatureC: t, humidity: h)) }
+                if let h = workout.humidity { info("Sweatiness", "humidity", Comfort.short(temperatureC: t, humidity: h)) }
             } else if let weatherProblem {
                 info("Weather", "thermometer.medium", weatherProblem).foregroundStyle(.secondary)
             }
