@@ -327,7 +327,7 @@ struct NextDaysPlanner: View {
                                 .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(colour.opacity(plan == nil ? 0.4 : 1),
                                                                                      style: StrokeStyle(lineWidth: 1.2, dash: [4, 3])))
                                 .runBadge(plan?.style)
-                            Text(day.formatted(.dateTime.weekday(.abbreviated)))
+                            Text(day.formatted(.dateTime.weekday(.abbreviated)) + " " + day.formatted(.dateTime.day()))
                                 .font(.caption2).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.7)
                         }
                         .frame(maxWidth: .infinity)
