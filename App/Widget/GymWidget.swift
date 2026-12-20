@@ -106,7 +106,8 @@ struct CycleWidgetView: View {
                     if s.liveName == nil, let plan = s.plan { planGlance(plan) } else { status(detailed: true) }
                     Spacer(minLength: 0)
                     // No Start button on the widgets (James, 20 Dec): tapping the widget opens the app. What's next instead.
-                    if s.liveName == nil { upNext }
+                    // Not when the plan above already names the next workout (it would say it twice).
+                    if s.liveName == nil { if s.plan == nil { upNext } else { Text(s.summary).font(.caption2).opacity(0.75).lineLimit(2) } }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
