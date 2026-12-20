@@ -97,3 +97,14 @@ import Foundation
         #expect(SupersetHistory.lines(ws, now: now) == ["- Lateral Raise + Knee Raise: 2 times, every set done 1 of 2"])
     }
 }
+
+@Suite struct ForceRatioTests {
+    @Test func feltWeightUsesTheRatio() {
+        var fly = Equipment(name: "Chest fly", kind: .weightStack, availableKg: [10, 65])
+        #expect(fly.felt(65) == nil)
+        fly.forceRatio = 0.4
+        #expect(fly.felt(65) == 26)
+        fly.forceRatio = 2
+        #expect(fly.felt(65) == 130)
+    }
+}

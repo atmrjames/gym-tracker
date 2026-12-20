@@ -11,6 +11,8 @@ enum LiveWorkout {
     /// Starts, updates or ends the activity to match the workout. Called after every change Session makes.
     static func update(_ workout: Workout?) {
         if let workout { WatchLink.shared.update(workout); HeadGestures.shared.sync(workout) }
+        // What's playing from Music, noted for the summary (James, 20 Dec).
+        if let workout, workout.status == .active, let ctx = workout.modelContext { NowPlayingLog.shared.track(workout, ctx) }
         guard let workout, ActivityAuthorizationInfo().areActivitiesEnabled || workout.status != .active else { return }
         let id = workout.uid.uuidString
         let existing = Activity<GymActivityAttributes>.activities.first { $0.attributes.workoutID == id }
@@ -60,6 +62,11 @@ enum LiveWorkout {
     static func state(_ w: Workout) -> GymActivityAttributes.ContentState {
         var s = sets(w)
         s.clockStart = w.clockStart
+        s.kind = "Gym"
+        if Countdown.shared.running(in: w) != nil, Countdown.shared.heldAt == nil {
+            s.countdownStarts = Countdown.shared.started
+            s.countdownEnds = Countdown.shared.ends
+        }
         if w.pausedAt != nil {
             s.pausedElapsed = w.elapsed()
             s.restEnds = nil   // the rest is held too, and starts again with the workout

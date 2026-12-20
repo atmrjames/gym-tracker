@@ -106,6 +106,11 @@ struct EquipmentListView: View {
 
 /// One piece: details, photos, weights, setups, then the exercises done on it by muscle group.
 struct EquipmentDetailView: View {
+    /// "0.4 kg per stack kg (about 2.5:1)" / "2 kg per stack kg (1:2)".
+    static func ratioText(_ r: Double) -> String {
+        let per = PlanParser.format((r * 100).rounded() / 100) + " kg per stack kg"
+        return r < 1 ? per + " (about \(PlanParser.format((1 / r * 10).rounded() / 10)):1)" : per + " (1:\(PlanParser.format((r * 10).rounded() / 10)))"
+    }
     let item: GymEquipment
     @State private var activity = ActivityLog.shared
     @Environment(\.modelContext) private var context
@@ -140,6 +145,7 @@ struct EquipmentDetailView: View {
                 if let b = item.brand, !b.isEmpty { LabeledContent("Brand", value: b) }
                 if let m = item.model, !m.isEmpty { LabeledContent("Model", value: m) }
                 if let c = item.connectivity, !c.isEmpty { LabeledContent("Connects", value: c) }
+                if let r = item.forceRatio, abs(r - 1) > 0.01 { LabeledContent("At the handle", value: Self.ratioText(r)) }
                 if !item.aliases.isEmpty { LabeledContent("Also known as", value: item.aliases.joined(separator: ", ")) }
             }
             photos
@@ -393,6 +399,7 @@ struct EquipmentEditor: View {
     @State private var brand = ""
     @State private var model = ""
     @State private var connectivity = ""
+    @State private var ratio = ""
     @State private var aliases = ""
     @State private var notes = ""
     @State private var gymID: PersistentIdentifier?
@@ -440,6 +447,12 @@ struct EquipmentEditor: View {
                         }
                     }
                     TextField("Also known as (comma between)", text: $aliases)
+                    if loading != .none {
+                        // Measured at the gym (James, 20 Dec): stack travel against handle or plate travel.
+                        LabeledContent("kg at the handle per stack kg") {
+                            TextField("1", text: $ratio).keyboardType(.decimalPad).multilineTextAlignment(.trailing).frame(width: 70)
+                        }
+                    }
                 }
                 Section("Notes") { TextField("Notes", text: $notes, axis: .vertical) }
             }
@@ -476,6 +489,7 @@ struct EquipmentEditor: View {
         brand = item.brand ?? ""
         model = item.model ?? ""
         connectivity = item.connectivity ?? "None"
+        ratio = item.forceRatio.map { PlanParser.format($0) } ?? ""
         aliases = item.aliases.joined(separator: ", ")
         notes = item.notes ?? ""
     }
@@ -498,6 +512,7 @@ struct EquipmentEditor: View {
         q.brand = clean(brand)
         q.model = clean(model)
         q.connectivity = connectivity == "None" ? nil : clean(connectivity)
+        q.forceRatio = Double(ratio.replacingOccurrences(of: ",", with: ".")).flatMap { $0 > 0 && abs($0 - 1) > 0.001 ? $0 : nil }
         q.aliases = aliases.split(separator: ",").compactMap { clean(String($0)) }
         q.notes = clean(notes)
         if let target { q.gym = target }

@@ -117,8 +117,21 @@ struct WorkoutSessionView: View {
             }
         }
         // Logging from the floating bar (or AirPods, Watch) keeps the list on the set that's up next.
+        // During the rest after an exercise's last set, the list stays on that exercise so its RIR and quick notes
+        // can be filled in; it moves on when the rest ends (James, 20 Dec).
         .onChange(of: next?.uid) { _, uid in
             guard let uid else { return }
+            let last = workout.executionOrder.filter { $0.status == .completed }.max { ($0.loggedAt ?? .distantPast) < ($1.loggedAt ?? .distantPast) }
+            if let last, last.workoutExercise !== next?.workoutExercise, (workout.restEndsAt ?? .distantPast) > .now {
+                withAnimation { proxy.scrollTo(last.uid, anchor: .center) }
+            } else {
+                withAnimation { proxy.scrollTo(uid, anchor: .center) }
+            }
+        }
+        .task(id: workout.restEndsAt) {
+            // Skipped (or no rest): straight on to what's next.
+            if let ends = workout.restEndsAt, ends > .now { try? await Task.sleep(for: .seconds(ends.timeIntervalSinceNow)) }
+            guard !Task.isCancelled, let uid = workout.nextSet?.uid else { return }
             withAnimation { proxy.scrollTo(uid, anchor: .center) }
         }
         // Tapping the bar's empty space comes back to what's next (James, 15 Dec).
@@ -877,6 +890,15 @@ struct ExerciseRows: View {
 }
 
 struct ExerciseHeader: View {
+    /// "65 kg on the stack ≈ 26 kg at the handles", for a piece whose ratio isn't 1 and the next weight planned.
+    static func feltLine(_ entry: WorkoutExercise) -> String? {
+        let way = entry.equipment ?? GymStore.pickEquipment(for: entry) ?? ""
+        guard let piece = (entry.exercise?.equipment ?? []).first(where: { $0.forceRatio != nil && (way.isEmpty || way.contains($0.name)) }),
+              let kg = (entry.orderedSets.first { $0.status == .planned } ?? entry.orderedSets.last).flatMap({ $0.weightKg ?? $0.targetWeightKg }),
+              let felt = piece.core.felt(kg) else { return nil }
+        return "\(Fmt.kg(kg)) on the stack ≈ \(Fmt.kg(felt)) at the \((piece.forceRatio ?? 1) > 1 ? "plate" : "handles")"
+    }
+
     let entry: WorkoutExercise
     let workout: Workout
     /// In the compact view: the sets summed up, under the name.
@@ -985,6 +1007,8 @@ struct ExerciseHeader: View {
             if !compact, let x = entry.exercise {
                 if let n = x.nextTime, !n.isEmpty { Label(n, systemImage: "arrow.up.forward.circle").font(.footnote).foregroundStyle(.tint) }
                 if let s = x.setup, !s.isEmpty { Label(s, systemImage: "slider.horizontal.3").font(.footnote).foregroundStyle(.secondary) }
+                // What the stack number feels like at the handle or plate (James, 20 Dec: chest fly, leg press).
+                if let felt = Self.feltLine(entry) { Label(felt, systemImage: "scalemass").font(.footnote).foregroundStyle(.secondary) }
             }
             if let summary, !summary.isEmpty {
                 Text(summary).font(.subheadline.monospacedDigit()).lineLimit(2)
@@ -1160,7 +1184,10 @@ struct SetRow: View {
                 case .planned:
                     // A planned workout is edited right here before it starts (James, 15 Dec).
                     if active || workout.status == .planned {
-                        if timed {
+                        if timed && self.set.isStretch {
+                            // No timer on a stretch at all (James, 20 Dec): just how long to hold, then tick it off.
+                            Text(Self.target(self.set, rir: false)).font(.body).foregroundStyle(.secondary)
+                        } else if timed {
                             // A proper time picker rather than typed seconds (James, 14 Dec).
                             Button { pickingTime = true } label: {
                                 // Counts down here too while it runs (James, 15 Dec).
@@ -1377,7 +1404,8 @@ struct SetRow: View {
         var parts: [String] = []
         if let lo = s.targetRepsMin { parts.append(lo == (s.targetRepsMax ?? lo) ? "\(lo) reps" : "\(lo)-\(s.targetRepsMax!) reps") }
         if let kg = s.targetWeightKg { parts.append(Fmt.kg(kg) + (s.perHand && hand ? " per hand" : "")) }
-        if let d = s.targetDurationS { parts.append(Fmt.duration(d)) }
+        // A stretch is a hold, not a timer (James, 20 Dec): "Hold 30 s", not a clock.
+        if let d = s.targetDurationS { parts.append(s.isStretch ? "Hold \(Int(d.rounded())) s" : Fmt.duration(d)) }
         if rir, let r = s.targetRIR { parts.append("RIR \(r)") }
         return parts.isEmpty ? s.summary : parts.joined(separator: " · ")
     }

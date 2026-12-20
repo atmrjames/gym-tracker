@@ -313,3 +313,61 @@ struct LiveHeartSheet: View {
         .presentationDetents([.medium, .large])
     }
 }
+
+/// Heart rate for the 3 minutes after a workout, as Fitness shows it (James, 20 Dec): the readings, and how far
+/// it fell in the first and second minute. Shown only when Health has readings then: the Workout app keeps
+/// measuring after a run or swim; after a gym workout only if the Watch did.
+struct PostWorkoutHeartRate: View {
+    let end: Date
+    @State private var readings: [HeartRate.Reading]?
+
+    var body: some View {
+        Group {
+            if let readings, readings.count >= 2 {
+                Section("Post-workout heart rate") {
+                    Chart(readings, id: \.date) { r in
+                        PointMark(x: .value("Time", r.date), y: .value("bpm", r.bpm)).foregroundStyle(.red).symbolSize(18)
+                    }
+                    .chartXAxis {
+                        AxisMarks(values: [end, end.addingTimeInterval(60), end.addingTimeInterval(120), end.addingTimeInterval(180)]) { v in
+                            AxisGridLine()
+                            AxisValueLabel {
+                                if let d = v.as(Date.self) {
+                                    let m = Int((d.timeIntervalSince(end) / 60).rounded())
+                                    Text(m == 0 ? end.formatted(date: .omitted, time: .shortened) : "\(m) min")
+                                }
+                            }
+                        }
+                    }
+                    .chartXScale(domain: end...end.addingTimeInterval(180))
+                    .frame(height: 120)
+                    HStack {
+                        ForEach([0, 1, 2], id: \.self) { m in
+                            if let bpm = Self.at(readings, end.addingTimeInterval(Double(m) * 60)) {
+                                VStack(alignment: .leading, spacing: 0) {
+                                    Text(m == 0 ? "At the end" : "\(m) min").font(.caption).foregroundStyle(.secondary)
+                                    Text("\(Int(bpm.rounded())) bpm").font(.subheadline.bold().monospacedDigit()).foregroundStyle(.red)
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                        }
+                    }
+                    if let a = Self.at(readings, end), let b = Self.at(readings, end.addingTimeInterval(120)) {
+                        Text("Down \(Int((a - b).rounded())) bpm in 2 minutes").font(.footnote).foregroundStyle(.secondary)
+                    }
+                }
+            }
+        }
+        .task(id: end) {
+            // Health may still be writing the last readings just after the end.
+            if Date.now < end.addingTimeInterval(200) { try? await Task.sleep(for: .seconds(max(0, end.addingTimeInterval(200).timeIntervalSinceNow))) }
+            readings = await HealthWorkout.heartRates(from: end.addingTimeInterval(-5), to: end.addingTimeInterval(185)).sorted { $0.date < $1.date }
+        }
+    }
+
+    /// The reading nearest a moment, within 20 s.
+    static func at(_ readings: [HeartRate.Reading], _ t: Date) -> Double? {
+        readings.min { abs($0.date.timeIntervalSince(t)) < abs($1.date.timeIntervalSince(t)) }
+            .flatMap { abs($0.date.timeIntervalSince(t)) <= 20 ? $0.bpm : nil }
+    }
+}

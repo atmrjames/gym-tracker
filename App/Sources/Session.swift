@@ -170,9 +170,16 @@ enum Session {
         return (entry.sideModeRaw ?? entry.exercise?.sideModeRaw) == SideMode.eachSide.rawValue
     }
 
-    /// "Side 1" or "Side 2" on the Log button when the sides have a rest between them.
+    /// "Side 1" or "Side 2" on the Log button when the sides have a rest between them, or a timed hold is done
+    /// one side at a time.
     static func sideLabel(_ set: WorkoutSet) -> String? {
-        restsBetweenSides(set) ? (set.firstSideAt == nil ? "Side 1" : "Side 2") : nil
+        restsBetweenSides(set) || timedEachSide(set) ? (set.firstSideAt == nil ? "Side 1" : "Side 2") : nil
+    }
+
+    /// A timed hold done one side at a time (single-leg wall sit): one countdown per side in each set (James, 20 Dec).
+    static func timedEachSide(_ set: WorkoutSet) -> Bool {
+        guard set.hasCountdown, let entry = set.workoutExercise else { return false }
+        return (entry.sideModeRaw ?? entry.exercise?.sideModeRaw) == SideMode.eachSide.rawValue
     }
 
     /// Marks the first side done and starts the rest between sides, if this set has one still to come.
@@ -337,6 +344,7 @@ enum Session {
     static func end(_ workout: Workout, _ context: ModelContext) {
         if workout.pausedAt != nil { resume(workout, context) }
         Countdown.shared.cancel()
+        NowPlayingLog.shared.stop()
         for set in workout.executionOrder where set.status == .planned { set.statusRaw = SetStatus.skipped.rawValue }
         workout.statusRaw = WorkoutStatus.completed.rawValue
         workout.endedAt = .now
@@ -456,7 +464,9 @@ final class Countdown {
         if leadIn > 0 {
             // Cancelled by startNow, so tapping the 3, 2, 1 doesn't leave its haptics ticking on.
             leadInTask = Task {
-                for _ in 0..<Int(leadIn) {
+                // A longer lead-in (the rest between sides) taps only for its last 3 s.
+                if leadIn > 3 { try? await Task.sleep(for: .seconds(leadIn - 3)); if Task.isCancelled { return } }
+                for _ in 0..<min(3, Int(leadIn)) {
                     UIImpactFeedbackGenerator(style: .medium).impactOccurred()
                     try? await Task.sleep(for: .seconds(1))
                     if Task.isCancelled { return }
@@ -486,6 +496,17 @@ final class Countdown {
         // Log during the 3, 2, 1 logs it as planned, at its full time; it used to log nothing (James, 18 Dec).
         let inLeadIn = started > (heldAt ?? .now)
         let seconds = inLeadIn ? self.seconds.rounded() : max(0, min(heldAt ?? .now, ends).timeIntervalSince(started)).rounded()
+        // One side done of a hold done side by side: the other side's countdown follows, after the side rest (or a
+        // 3, 2, 1). The set is logged after the second side (James, 20 Dec: the wall sit had one timer per set).
+        if Session.timedEachSide(pending.set), pending.set.firstSideAt == nil, pending.set.status == .planned {
+            pending.set.firstSideAt = .now
+            try? pending.context.save()
+            UINotificationFeedbackGenerator().notificationOccurred(.success)
+            let gap = Double(max(3, pending.set.workoutExercise?.sideRestS ?? 0))
+            start(pending.set, seconds: self.seconds, leadIn: gap, in: pending.workout, pending.context)
+            LiveWorkout.update(pending.workout)
+            return
+        }
         cancel()
         UINotificationFeedbackGenerator().notificationOccurred(.success)
         guard pending.set.status == .planned, seconds > 0 else { return }
@@ -501,12 +522,15 @@ final class Countdown {
     }
 
     func cancel() {
+        let workout = pending?.workout
         stopClock()
         heldAt = nil
         setID = nil
         started = nil
         ends = nil
         pending = nil
+        // The Lock Screen shows the countdown too (James, 20 Dec): take it off there.
+        if let workout { LiveWorkout.update(workout) }
     }
 
     private func stopClock() {

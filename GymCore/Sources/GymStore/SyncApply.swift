@@ -186,6 +186,7 @@ public extension GymStore {
                 "aliases": list(q.aliases), "loading": .string(e.effectiveLoading.rawValue), "brand": text(q.brand), "model": text(q.model),
                 "connectivity": text(q.connectivity), "plateKg": .array(q.plateKg.map(JSONValue.number)),
                 "barKg": q.barKg.map(JSONValue.number) ?? .null, "gym": text(q.gym?.name),
+                "forceRatio": q.forceRatio.map(JSONValue.number) ?? .null,
                 "setups": Self.json(e.setups ?? []), "photos": .number(Double(q.photos?.count ?? 0)),
                 // Only where it isn't availableKg already: plate totals (Claude, 19 Dec: the same list twice).
                 "loads": e.loads == q.availableKg.sorted() ? .null : .array(e.loads.map(JSONValue.number)),
@@ -332,6 +333,7 @@ public extension GymStore {
                 case "connectivity": x.connectivity = v.string
                 case "plateKg": if case .array(let a) = v { x.plateKg = a.compactMap(\.double).sorted() }
                 case "barKg": x.barKg = v.double
+                case "forceRatio": x.forceRatio = v.double.flatMap { $0 > 0 ? $0 : nil }
                 case "gym":
                     let gyms = try context.fetch(FetchDescriptor<Gym>())
                     if let n = v.string, let g = gyms.first(where: { Self.key($0.name) == Self.key(n) }) { x.gym = g }

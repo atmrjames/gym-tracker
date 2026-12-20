@@ -43,6 +43,8 @@ import GymCore
     /// Plates, one entry per pair, and the bar's weight, for plate-loaded pieces.
     public var plateKg: [Double] = []
     public var barKg: Double?
+    /// kg felt at the handle or plate per kg on the stack (Equipment.forceRatio); nil: 1 to 1.
+    public var forceRatio: Double?
     @Relationship(deleteRule: .cascade, inverse: \GymEquipmentSetup.equipment) public var setups: [GymEquipmentSetup]? = []
     @Relationship(deleteRule: .cascade, inverse: \GymEquipmentPhoto.equipment) public var photos: [GymEquipmentPhoto]? = []
     /// Exercises done on this piece (many to many: a cable station serves many exercises, and an exercise
@@ -134,6 +136,8 @@ import GymCore
     public var estimatedMinutes: Int?
     public var sessionRPE: Double?
     public var notes: String?
+    /// What played from the Music app during it (James, 20 Dec), one "18:41 Title · Artist" a track, in order.
+    public var nowPlaying: [String] = []
     /// FitBod's session timestamp exactly as written (identity and legacy export).
     public var legacyDate: String?
     public var healthKitWorkoutID: UUID?

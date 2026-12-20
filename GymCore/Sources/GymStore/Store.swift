@@ -75,6 +75,7 @@ public struct GymStore {
         item.connectivity = e.connectivity
         item.plateKg = e.plateKg ?? []
         item.barKg = e.barKg
+        if let r = e.forceRatio { item.forceRatio = r }   // never cleared by a seed (James's rule, 20 Dec)
         item.notes = e.notes
     }
 
@@ -85,6 +86,7 @@ public struct GymStore {
         e.brand = q.brand; e.model = q.model; e.connectivity = q.connectivity
         e.plateKg = q.plateKg.isEmpty ? nil : q.plateKg
         e.barKg = q.barKg
+        e.forceRatio = q.forceRatio
         e.notes = q.notes
         e.gym = q.gym?.name
         let setups = (q.setups ?? []).sorted { $0.order < $1.order }

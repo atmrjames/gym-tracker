@@ -16,6 +16,8 @@ struct ExerciseInfoSheet: View {
     let entry: WorkoutExercise
     let part: Part
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.modelContext) private var context
+    @Query(sort: \GymEquipment.name) private var gear: [GymEquipment]
 
     var body: some View {
         let e = entry.exercise
@@ -79,7 +81,25 @@ struct ExerciseInfoSheet: View {
                             Text("None needed.").foregroundStyle(.secondary)
                         } else if let e, !e.equipmentNames.isEmpty {
                             EquipmentPhotos(exercise: e)
-                            ForEach(e.equipmentNames, id: \.self) { Text($0) }
+                            // Change it here mid-workout (James, 20 Dec): which way for this workout, and each piece
+                            // opens its own page to edit.
+                            if e.options.count > 1, entry.block?.workout?.status != .completed {
+                                Picker("This workout", selection: Binding(
+                                    get: { entry.equipment ?? GymStore.pickEquipment(for: entry) ?? "" },
+                                    set: { label in
+                                        if let o = e.options.first(where: { $0.label == label }) {
+                                            Session.setEquipment(o, entry: entry, context)
+                                            if let w = entry.block?.workout { LiveWorkout.update(w) }
+                                        }
+                                    })) {
+                                    ForEach(e.options, id: \.label) { Text($0.label).tag($0.label) }
+                                }
+                            }
+                            ForEach(e.equipmentNames, id: \.self) { name in
+                                if let piece = gear.first(where: { $0.name == name }) {
+                                    NavigationLink { EquipmentDetailView(item: piece) } label: { Text(name) }
+                                } else { Text(name) }
+                            }
                         } else { Text("No equipment set for this one.").foregroundStyle(.secondary) }
                     }
                 }

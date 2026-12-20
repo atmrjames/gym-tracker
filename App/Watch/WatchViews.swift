@@ -49,8 +49,14 @@ struct ControlsPage: View {
     var body: some View {
         List {
             Section {
-                WorkoutClock(snapshot: snapshot).font(.title2.monospacedDigit().bold())
+                // Heart rate above the time, and the time with when it should finish (James, 20 Dec).
                 if let hr = workout.heartRate { Label("\(Int(hr))", systemImage: "heart.fill").foregroundStyle(.red).font(.title3) }
+                VStack(alignment: .leading, spacing: 0) {
+                    WorkoutClock(snapshot: snapshot).font(.title2.monospacedDigit().bold())
+                    if let f = snapshot.finishAt {
+                        Text("done ~" + f.formatted(date: .omitted, time: .shortened)).font(.caption).foregroundStyle(.secondary)
+                    }
+                }
                 // Pause and resume beside End, as in the Workout app (James, 14 Dec).
                 if snapshot.paused == true {
                     Button { workout.resume() } label: { Label("Resume", systemImage: "play.fill") }.tint(.green)
@@ -136,17 +142,17 @@ struct RestView: View {
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { context in
             VStack(spacing: 4) {
-                HStack(spacing: 4) {
-                    Image("Logo").resizable().frame(width: 18, height: 18).clipShape(.rect(cornerRadius: 4))
-                    Text("Rest").font(.caption).foregroundStyle(.secondary)
-                    if let s = workout.snapshot { WorkoutClock(snapshot: s).font(.caption.monospacedDigit()) }
+                // Plainly the rest (James, 20 Dec: the workout time beside "Rest" read as the rest): REST and its
+                // timer in indigo, the heart rate with the workout time under it on the right.
+                HStack(alignment: .top, spacing: 4) {
+                    Label("REST", systemImage: "timer").font(.caption.bold()).foregroundStyle(.indigo)
                     Spacer()
-                    if let hr = workout.heartRate { Label("\(Int(hr))", systemImage: "heart.fill").font(.caption).foregroundStyle(.red) }
+                    HRAndClock(workout: workout)
                 }
                 if context.date < ends {
                     Text(timerInterval: context.date...ends, countsDown: true, showsHours: false)
                         .font(.system(size: 40, weight: .semibold, design: .rounded).monospacedDigit())
-                        .foregroundStyle(.tint)
+                        .foregroundStyle(.indigo)
                 }
                 if let next {
                     VStack(spacing: 0) {
@@ -200,7 +206,7 @@ struct LogSetView: View {
                     if let symbol = set.symbol { Image(systemName: symbol).foregroundStyle(.tint) }
                     Text(set.exercise).font(.headline).lineLimit(2)
                     Spacer(minLength: 2)
-                    if let s = workout.snapshot { WorkoutClock(snapshot: s).font(.caption2.monospacedDigit()).foregroundStyle(.secondary) }
+                    HRAndClock(workout: workout)
                 }
                 Text(set.label + " · " + set.target).font(.caption2).foregroundStyle(.secondary).lineLimit(2)
                 HStack {
@@ -292,6 +298,22 @@ struct WorkoutClock: View {
     }
 }
 
+/// Heart rate with the workout time under it, for the right of a page (James, 20 Dec).
+struct HRAndClock: View {
+    let workout: WatchWorkout
+    var body: some View {
+        VStack(alignment: .trailing, spacing: 0) {
+            if let hr = workout.heartRate {
+                Label("\(Int(hr))", systemImage: "heart.fill").font(.caption.monospacedDigit()).foregroundStyle(.red)
+            }
+            if let s = workout.snapshot {
+                WorkoutClock(snapshot: s).font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
+            }
+        }
+        .fixedSize()
+    }
+}
+
 /// A timed set counting down (started on either device): 3, 2, 1, then the time left, with Log and Discard.
 struct CountdownPage: View {
     let workout: WatchWorkout
@@ -302,14 +324,25 @@ struct CountdownPage: View {
         TimelineView(.periodic(from: .now, by: 0.25)) { context in
             let now = context.date
             VStack(spacing: 6) {
-                Text(name).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                if now < countdown.starts {
-                    Text("\(Int(countdown.starts.timeIntervalSince(now).rounded(.up)))")
-                        .font(.system(size: 50, weight: .heavy, design: .rounded).monospacedDigit()).foregroundStyle(.orange)
-                } else {
-                    Text(timerInterval: now...max(now, countdown.ends), countsDown: true, showsHours: false)
-                        .font(.system(size: 40, weight: .semibold, design: .rounded).monospacedDigit()).foregroundStyle(.orange)
+                HStack(alignment: .top) {
+                    Text(name).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                    Spacer(minLength: 2)
+                    HRAndClock(workout: workout)   // heart rate during the hold too (James, 20 Dec)
                 }
+                Group {
+                    if now < countdown.starts {
+                        Text("\(Int(countdown.starts.timeIntervalSince(now).rounded(.up)))")
+                            .font(.system(size: 50, weight: .heavy, design: .rounded).monospacedDigit())
+                    } else {
+                        // A fixed range and a fixed frame: counting from `now` made it jump about when the screen
+                        // dimmed near the end (James, 20 Dec).
+                        Text(timerInterval: countdown.starts...countdown.ends, countsDown: true, showsHours: false)
+                            .font(.system(size: 40, weight: .semibold, design: .rounded).monospacedDigit())
+                    }
+                }
+                .foregroundStyle(.orange)
+                .frame(maxWidth: .infinity, minHeight: 56)
+                .contentTransition(.identity)
                 HStack {
                     Button("Discard") { workout.stopCountdown(log: false) }
                     Button("Log") { workout.stopCountdown(log: true) }.tint(.green).handGestureShortcut(.primaryAction)

@@ -155,7 +155,24 @@ final class WatchWorkout: NSObject {
         pending.append(message)
         persist()
         send(message)
+        retryUntilConfirmed()
     }
+
+    /// Sends what's unconfirmed again every few seconds until the iPhone's snapshot shows it (James, 20 Dec: sets
+    /// logged on the Watch didn't reach the phone; a lost message used to wait for the next snapshot, which might
+    /// never come).
+    private func retryUntilConfirmed() {
+        guard retry == nil else { return }
+        retry = Task { [weak self] in
+            for _ in 0..<40 {
+                try? await Task.sleep(for: .seconds(3))
+                guard let self, !Task.isCancelled, !self.pending.isEmpty else { break }
+                self.flush()
+            }
+            self?.retry = nil
+        }
+    }
+    @ObservationIgnored private var retry: Task<Void, Never>?
 
     /// Sends everything not yet confirmed, in order. The iPhone ignores what it already has.
     private func flush() { for m in pending { send(m) } }

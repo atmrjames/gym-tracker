@@ -278,7 +278,7 @@ struct GymLiveActivity: Widget {
                         Text(s.setLabel + (s.target.isEmpty ? "" : " · " + s.target)).font(.caption).lineLimit(1)
                     }
                 }
-                DynamicIslandExpandedRegion(.trailing) { RestTimer(ends: s.restEnds).font(.title2) }
+                DynamicIslandExpandedRegion(.trailing) { SetTimer(state: s).font(.title2) }
                 DynamicIslandExpandedRegion(.bottom) {
                     HStack {
                         if let then = s.then { Text(then).font(.caption).foregroundStyle(.secondary).lineLimit(1) }
@@ -289,7 +289,11 @@ struct GymLiveActivity: Widget {
             } compactLeading: {
                 BarbellLogo(height: 12).foregroundStyle(.tint)
             } compactTrailing: {
-                if let end = s.restEnds, end > .now {
+                if s.countdownRunning, let end = s.countdownEnds {
+                    Text(timerInterval: (s.countdownStarts ?? .now)...end, countsDown: true, showsHours: false)
+                        .font(.system(size: 15, weight: .semibold, design: .rounded).monospacedDigit()).foregroundStyle(.orange)
+                        .multilineTextAlignment(.trailing).lineLimit(1).minimumScaleFactor(0.8).frame(width: 50)
+                } else if let end = s.restEnds, end > .now {
                     // A fixed width the longest rest fits in, so "1:59" isn't cut to "1:5…" (James, 18 Dec).
                     Text(timerInterval: Date.now...end, countsDown: true, showsHours: false)
                         .font(.system(size: 15, weight: .semibold, design: .rounded).monospacedDigit())
@@ -317,7 +321,9 @@ struct LockScreenView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
-                Text(attributes.workoutName).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                // Its type first, then the name as far as it fits (James, 20 Dec).
+                (Text((state.kind ?? "Gym") + " · ").bold() + Text(attributes.workoutName))
+                    .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 Spacer()
                 WorkoutClock(start: state.clockStart ?? attributes.startedAt, pausedElapsed: state.pausedElapsed)
                     .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
@@ -331,7 +337,7 @@ struct LockScreenView: View {
                 }
                 Spacer()
                 VStack(alignment: .trailing, spacing: 6) {
-                    RestTimer(ends: state.restEnds).font(.title2)
+                    SetTimer(state: state).font(.title2)
                     LogButton(setID: state.setID)
                 }
             }
@@ -352,6 +358,20 @@ struct WorkoutClock: View {
                 .accessibilityElement(children: .ignore).accessibilityLabel("Paused at \(clock)")
         } else {
             Text(start, style: .timer)
+        }
+    }
+}
+
+/// A timed set's countdown in orange while it runs (James, 20 Dec), else the rest.
+struct SetTimer: View {
+    let state: GymActivityAttributes.ContentState
+    var body: some View {
+        if state.countdownRunning, let ends = state.countdownEnds {
+            let starts = min(state.countdownStarts ?? .now, ends)
+            Text(timerInterval: starts...ends, countsDown: true, showsHours: false)
+                .monospacedDigit().multilineTextAlignment(.trailing).frame(width: 80).foregroundStyle(.orange)
+        } else {
+            RestTimer(ends: state.restEnds)
         }
     }
 }

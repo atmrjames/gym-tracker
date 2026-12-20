@@ -405,6 +405,7 @@ struct HealthActivityView: View {
                 }
             }
             Section("Heart rate") { HeartRateChart(start: activity.date, end: activity.end) }
+            PostWorkoutHeartRate(end: activity.end)
             // The same effort row as a gym workout's, in the same place: below the heart rate (James, 16 and 18 Dec).
             if let e = activity.effort {
                 let n = Int(e.rounded())

@@ -66,6 +66,15 @@ public struct Equipment: Equatable, Codable, Sendable {
     public var notes: String? = nil
     /// The gym it's at, by name (nil: the only gym).
     public var gym: String? = nil
+    /// kg felt at the handle or footplate for each kg on the stack (James, 20 Dec): a chest fly's arms turn about
+    /// 2.5 times as far as the stack rises (0.4); a leg press's stack moves twice as far as the plate (2). Nil: 1.
+    public var forceRatio: Double? = nil
+
+    /// "≈ 26 kg at the handles" for a stack weight, where the ratio isn't 1.
+    public func felt(_ kg: Double) -> Double? {
+        guard let r = forceRatio, r > 0, abs(r - 1) > 0.01 else { return nil }
+        return (kg * r * 2).rounded() / 2
+    }
 
     public init(name: String, kind: EquipmentKind = .accessory, availableKg: [Double] = [], perSide: Bool = false,
                 loading: EquipmentLoading? = nil, aliases: [String]? = nil, setups: [EquipmentSetup]? = nil, notes: String? = nil) {

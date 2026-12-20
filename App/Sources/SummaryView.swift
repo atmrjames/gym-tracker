@@ -118,11 +118,19 @@ struct SummarySections<Exercises: View>: View {
             }
         }
         Section("Heart rate") { HeartRateChart(workout: workout) }
+        if let end = workout.endedAt { PostWorkoutHeartRate(end: end) }
         // Straight under the chart (James, 17 Dec). The whole row in a light shade of the chosen effort's colour (James, 15 Dec).
         Section("Effort") {
             effort.listRowBackground(workout.sessionRPE.map { EffortScale.colour(Int($0)).opacity(0.15) })
         }
         WatchRestSection(workout: workout)
+        if !workout.nowPlaying.isEmpty {
+            Section {
+                ForEach(Array(workout.nowPlaying.enumerated()), id: \.offset) { _, line in
+                    Label(line, systemImage: "music.note").font(.subheadline)
+                }
+            } header: { Text("Played") } footer: { Text("From the Music app. Other apps, such as Spotify and Podcasts, don't share what they play.") }
+        }
         Section("Notes") {
             // Bound straight to the workout: a List drops and rebuilds rows as they scroll, and a copy in @State
             // was reset from the saved value when the top section came back, losing what was typed (14 Dec).

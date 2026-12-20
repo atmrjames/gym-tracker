@@ -223,6 +223,9 @@ public enum ContextPack {
                 let about = [e.brand, e.model].compactMap { $0 }.joined(separator: " ")
                 if !about.isEmpty { line += ". \(about)" }
                 if let c = e.connectivity, !c.isEmpty { line += ". Connects: \(c)" }
+                if let r = e.forceRatio, abs(r - 1) > 0.01 {
+                    line += ". About \(PlanParser.format((r * 100).rounded() / 100)) kg at the handle or plate per stack kg (loads above are stack numbers)"
+                }
                 if let setups = e.setups, !setups.isEmpty {
                     line += ". Setups: " + setups.map { s in
                         var t = s.name
