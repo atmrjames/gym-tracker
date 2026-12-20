@@ -545,7 +545,7 @@ struct PainTrend: View {
                 .chartYScale(domain: 0...10)
                 // Days only: with a day or two of data the default labels showed hours ("19 Dec at 10").
                 .chartXAxis {
-                    AxisMarks(values: .stride(by: .day, count: max(1, (points.count + 5) / 6))) {
+                    AxisMarks(values: .stride(by: .day, count: max(1, Int((points.last?.date ?? .now).timeIntervalSince(points.first?.date ?? .now) / 86400) / 5))) {
                         AxisGridLine(); AxisValueLabel(format: .dateTime.day().month(.abbreviated))
                     }
                 }
