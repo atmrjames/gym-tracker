@@ -126,6 +126,8 @@ struct SummarySections<Exercises: View>: View {
         WatchRestSection(workout: workout)
         if !workout.nowPlaying.isEmpty {
             Section {
+                // A line on top: how many tracks and who mostly (James, 20 Dec).
+                Text(NowPlayingLog.summary(workout.nowPlaying)).font(.subheadline.weight(.semibold))
                 ForEach(Array(workout.nowPlaying.enumerated()), id: \.offset) { _, line in
                     Label(line, systemImage: "music.note").font(.subheadline)
                 }

@@ -52,8 +52,10 @@ final class WatchLink: NSObject {
         send(.snapshot(Self.snapshot(workout)))
         if workout.status == .completed {
             Task {
-                try? await Task.sleep(for: .seconds(2))   // let the last snapshot arrive first
-                session.end()
+                // The Watch keeps measuring heart rate for 3 minutes after the end and then ends the session itself
+                // (James, 20 Dec); this only ends it if the Watch never does.
+                try? await Task.sleep(for: .seconds(200))
+                if session.state != .ended { session.end() }
             }
         }
     }

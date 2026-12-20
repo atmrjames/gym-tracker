@@ -9,7 +9,9 @@ struct WatchRootView: View {
     }
 
     var body: some View {
-        if let snapshot = workout.snapshot, !snapshot.ended {
+        if let until = workout.cooldownUntil {
+            CooldownView(workout: workout, until: until)
+        } else if let snapshot = workout.snapshot, !snapshot.ended {
             TabView(selection: $page) {
                 // Left: End and the overview; middle: the set; right: Now Playing, as in the Workout app (James, 14 Dec).
                 ControlsPage(workout: workout, snapshot: snapshot).tag(0)
@@ -391,6 +393,24 @@ struct RIRPage: View {
                     .tint(on ? .green : .gray)
                 }
             }
+        }
+    }
+}
+
+/// The 3 minutes after a workout: still measuring heart rate for the post-workout heart rate (James, 20 Dec).
+struct CooldownView: View {
+    let workout: WatchWorkout
+    let until: Date
+    var body: some View {
+        VStack(spacing: 6) {
+            Text("Workout saved").font(.footnote).foregroundStyle(.secondary)
+            Text("Recording heart rate").font(.headline)
+            if let hr = workout.heartRate {
+                Label("\(Int(hr))", systemImage: "heart.fill").font(.title2.monospacedDigit()).foregroundStyle(.red)
+            }
+            Text(timerInterval: Date.now...max(.now, until), countsDown: true, showsHours: false)
+                .font(.title3.monospacedDigit()).foregroundStyle(.secondary)
+            Button("Done") { workout.finishCooldown() }.handGestureShortcut(.primaryAction)
         }
     }
 }

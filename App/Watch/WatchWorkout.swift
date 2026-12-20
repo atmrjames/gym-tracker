@@ -14,6 +14,10 @@ final class WatchWorkout: NSObject {
     private(set) var running = false
     private(set) var problem: String?
     private(set) var pending: [WatchMessage] = []
+    /// After the workout ends the session keeps measuring heart rate until then, for the post-workout heart rate
+    /// (James, 20 Dec); the Health workout itself still ends when he finished.
+    private(set) var cooldownUntil: Date?
+    @ObservationIgnored private var workoutEnd: Date?
 
     let store = HKHealthStore()
     private var session: HKWorkoutSession?
@@ -136,10 +140,28 @@ final class WatchWorkout: NSObject {
     /// Tells the iPhone (with the session effort), then ends the session, which saves the Health workout.
     func end(rpe: Double?) {
         queue(.end(rpe: rpe))
+        beginCooldown(endedAt: .now)
+    }
+
+    /// Keeps the session (and its heart rate) going for 3 minutes after the end, then ends it.
+    func beginCooldown(endedAt: Date) {
+        guard workoutEnd == nil, let session else { return }
+        workoutEnd = endedAt
+        guard !isTest else { session.end(); return }
+        let until = endedAt.addingTimeInterval(180)
+        cooldownUntil = until
         Task {
-            try? await Task.sleep(for: .seconds(2))
-            session?.end()
+            try? await Task.sleep(for: .seconds(max(0, until.timeIntervalSinceNow)))
+            finishCooldown()
         }
+    }
+
+    /// Done early, or the 3 minutes are up.
+    func finishCooldown() {
+        guard cooldownUntil != nil else { return }
+        cooldownUntil = nil
+        WKInterfaceDevice.current().play(.stop)
+        session?.end()
     }
 
     // MARK: Plumbing
@@ -202,7 +224,7 @@ final class WatchWorkout: NSObject {
             if s.paused == true, session.state == .running { session.pause() }
             else if s.paused != true, session.state == .paused { session.resume() }
         }
-        if s.ended { pending = [] }
+        if s.ended { pending = []; beginCooldown(endedAt: .now) }
         persist()
         if hadPending && !pending.isEmpty { flush() }
         if !s.ended, builder?.metadata[HKMetadataKeyExternalUUID] == nil {
@@ -228,8 +250,11 @@ final class WatchWorkout: NSObject {
 
     private func finish(at date: Date) async {
         if isTest { MotionRecorder.shared.discard() } else { MotionRecorder.shared.end(workoutID: snapshot?.workoutID) }
+        // The workout ends when he finished, not after the heart-rate cool-down.
+        let end = workoutEnd ?? date
+        workoutEnd = nil; cooldownUntil = nil
         if let builder {
-            try? await builder.endCollection(at: date)
+            do { try await builder.endCollection(at: end) } catch { try? await builder.endCollection(at: date) }
             if isTest { builder.discardWorkout() } else { _ = try? await builder.finishWorkout() }
         }
         isTest = false
