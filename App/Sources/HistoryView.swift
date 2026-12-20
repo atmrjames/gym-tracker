@@ -723,10 +723,14 @@ struct WorkoutDetailView: View {
         // Ramps done inside a superset show in its card, under their exercise (James, 14 Dec), as in the workout.
         let ramps = workout.carriedRamps
         let records = finished ? (summary?.records ?? []) : []
-        ForEach(Array(blocks.enumerated()).filter { !ramps.hidden.contains($0.element.persistentModelID) },
-                id: \.element.persistentModelID) { i, block in
-            let grouped = block.orderedExercises.count > 1
+        // A finished workout's warm-ups (cards with no working sets, in a row) share one card, as a superset does
+        // (James, 20 Dec).
+        let cards = Self.cards(blocks.filter { !ramps.hidden.contains($0.persistentModelID) }, warmUpsTogether: finished)
+        ForEach(Array(cards.enumerated()), id: \.element[0].persistentModelID) { i, card in
+            let warmUps = card.count > 1
+            let grouped = warmUps || card[0].orderedExercises.count > 1
             Section {
+              ForEach(card) { block in
                 // A superset's time sits in its heading (James, 15 Dec); a single exercise's on its own line.
                 let firstID = grouped ? nil : block.orderedExercises.first?.persistentModelID
                 ForEach(block.orderedExercises) { entry in
@@ -780,16 +784,38 @@ struct WorkoutDetailView: View {
                         }
                     }
                 }
+              }
             } header: {
                 if grouped {
+                    let t = card.compactMap { times[$0.persistentModelID] }
                     HStack {
-                        Text(block.heading)
+                        Text(warmUps ? "Warm-up • \(card.count) exercises" : card[0].heading)
                         Spacer()
-                        if let t = times[block.persistentModelID] { Text(Fmt.minutes(t)).monospacedDigit() }
+                        // The same style as a single exercise's time (James, 20 Dec).
+                        if !t.isEmpty {
+                            Text(Fmt.minutes(t.reduce(0, +))).font(.subheadline.monospacedDigit()).fontWeight(.regular)
+                                .foregroundStyle(.secondary)
+                        }
                     }
                 } else if i == 0 && finished { Text("Exercises") }
             }
         }
+    }
+
+    /// The summary's cards: one per block, except that warm-up blocks in a row (one exercise, no working sets)
+    /// share a card when the workout is finished.
+    static func cards(_ blocks: [WorkoutBlock], warmUpsTogether: Bool) -> [[WorkoutBlock]] {
+        func isWarmUp(_ b: WorkoutBlock) -> Bool {
+            let entries = b.orderedExercises
+            let sets = entries.flatMap(\.orderedSets)
+            return entries.count == 1 && !sets.isEmpty && !sets.contains { $0.kind == .working }
+        }
+        var out: [[WorkoutBlock]] = []
+        for b in blocks {
+            if warmUpsTogether, isWarmUp(b), let last = out.last?.last, isWarmUp(last) { out[out.count - 1].append(b) }
+            else { out.append([b]) }
+        }
+        return out
     }
 
     /// The summary's left column (icon, set letters) and the gap to the text column.
