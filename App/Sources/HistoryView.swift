@@ -670,6 +670,12 @@ struct WorkoutDetailView: View {
     @State private var summary: WorkoutSummary?
     @Environment(\.modelContext) private var context
 
+    /// The Apple Health session this workout was made from with "Add to the gym log as a workout", if any.
+    private var healthSession: Activity? {
+        guard let id = workout.healthSessionID else { return nil }
+        return ActivityLog.shared.health.first { $0.healthID == id }
+    }
+
     var body: some View {
         Group {
             if editing { WorkoutEditForm(workout: workout) } else { details }
@@ -736,6 +742,8 @@ struct WorkoutDetailView: View {
                 ForEach(block.orderedExercises) { entry in
                     // Two columns (James, 16 Dec): icon and set letters centred in a narrow gutter; the name, sets,
                     // RIR and notes all start on one line beside it.
+                    // A workout made from a Health session: tap the exercise for the session's own stats (James, 20 Dec).
+                    HealthSessionLink(session: healthSession) {
                     VStack(alignment: .leading, spacing: 4) {
                         HStack(spacing: Self.gap) {
                             ExerciseIcon(exercise: entry.exercise, name: entry.exerciseName, box: Self.gutter)
@@ -782,6 +790,7 @@ struct WorkoutDetailView: View {
                         if !finished, let e = lines[entry.persistentModelID], let vs = WorkoutSummary.versusLast(e) {
                             Text(vs).font(.caption).foregroundStyle(.secondary).padding(.leading, Self.gutter + Self.gap)
                         }
+                    }
                     }
                 }
               }
@@ -914,7 +923,7 @@ private struct DeleteWorkout: ViewModifier {
     func body(content: Content) -> some View {
         content.confirmationDialog("Delete this workout?", isPresented: Binding(get: { workout != nil }, set: { if !$0 { workout = nil } }),
                                    titleVisibility: .visible, presenting: workout) { w in
-            Button("Delete workout", role: .destructive) {
+            Button(w.healthSessionID != nil ? "Remove from the gym log" : "Delete workout", role: .destructive) {
                 workout = nil
                 if fromList {
                     // Gone from the list at once, even if the delete waits for a sync to finish (James, 15 Dec).
@@ -941,7 +950,12 @@ private struct DeleteWorkout: ViewModifier {
                 }
             }
         } message: { w in
-            Text("\(w.title), \(w.completedSets.count) sets. This can't be undone, and the exports will drop it too.")
+            if w.healthSessionID != nil {
+                // Made from a Health session (James, 20 Dec): say plainly what goes and what stays.
+                Text("Only the gym log's copy of \(w.title) is removed. The session itself stays in Apple Health and shows in History on its own again.")
+            } else {
+                Text("\(w.title), \(w.completedSets.count) sets. This can't be undone, and the exports will drop it too.")
+            }
         }
     }
 }
@@ -953,6 +967,28 @@ private struct DeleteWorkout: ViewModifier {
 }
 
 /// Turns an Apple Health session into an app workout (Claude, 20 Dec).
+extension Workout {
+    /// The Health session's ID when this workout was made from it in the app (its ID is derived from the session's).
+    var healthSessionID: UUID? {
+        guard let id = healthKitWorkoutID, uid == StableID.make("health|\(id.uuidString)") else { return nil }
+        return id
+    }
+}
+
+/// Wraps an exercise row in a link to its Health session's own page, when there is one.
+struct HealthSessionLink<Content: View>: View {
+    let session: Activity?
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        if let session {
+            NavigationLink { HealthActivityView(activity: session) } label: { content }
+        } else {
+            content
+        }
+    }
+}
+
 @MainActor enum HealthToWorkout {
     static func add(_ a: Activity, _ context: ModelContext) -> Bool {
         let store = GymStore(context)
