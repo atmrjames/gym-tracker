@@ -306,6 +306,8 @@ struct CycleSection: View {
 /// tiles in the plan's colour, as today's plan is above; a plus when nothing is planned.
 struct NextDaysPlanner: View {
     @State private var store = PlanStore.shared
+    /// Planned workouts fill their day too, as on the widget (20 Dec).
+    @Query(filter: #Predicate<Workout> { $0.statusRaw == "planned" }) private var planned: [Workout]
 
     var body: some View {
         let cal = Calendar.current
@@ -315,7 +317,8 @@ struct NextDaysPlanner: View {
             HStack(spacing: 8) {
                 ForEach(1...4, id: \.self) { i in
                     let day = cal.date(byAdding: .day, value: i, to: today)!
-                    let plan = store.plan(for: day)
+                    let workout = planned.first { $0.plannedFor == DayPlan.key(day) }
+                    let plan = store.plan(for: day) ?? (workout == nil ? nil : DayPlan.gym)
                     Menu {
                         DayPlanMenuItems(day: day)
                     } label: {
@@ -332,7 +335,7 @@ struct NextDaysPlanner: View {
                         }
                         .frame(maxWidth: .infinity)
                     }
-                    .accessibilityLabel("\(day.formatted(.dateTime.weekday(.wide))): \(plan?.label ?? "nothing planned")")
+                    .accessibilityLabel("\(day.formatted(.dateTime.weekday(.wide))): \(workout?.name ?? plan?.label ?? "nothing planned")")
                 }
             }
         }
