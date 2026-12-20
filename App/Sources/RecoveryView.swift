@@ -370,11 +370,21 @@ struct MuscleRecoveryRow: View {
 /// top) and climbs back towards 100% (James, 16 Dec).
 struct FatigueChart: View {
     let history: FatigueHistory
+    /// Where a finger is on the chart (James, 20 Dec: scrub to see the details).
+    @State private var scrub: Date?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text("Last 4 weeks").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
             Chart {
+                if let scrub, let p = nearestPoint(scrub) {
+                    RuleMark(x: .value("Selected", p.date)).foregroundStyle(.primary.opacity(0.35))
+                        .annotation(position: .top, spacing: 0, overflowResolution: .init(x: .fit(to: .chart), y: .disabled)) {
+                            details(p.date, freshness: p.freshness)
+                        }
+                    PointMark(x: .value("Selected", p.date), y: .value("Recovery", p.freshness * 100))
+                        .foregroundStyle(.orange).symbolSize(50)
+                }
                 RuleMark(y: .value("Ready", Recovery.readyLevel * 100))
                     .foregroundStyle(.green.opacity(0.5)).lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 3]))
                 ForEach(history.workouts, id: \.date) { w in
@@ -397,13 +407,33 @@ struct FatigueChart: View {
                 }
             }
             .chartYScale(domain: 0...108)
+            .chartXSelection(value: $scrub)
             .chartYAxis { AxisMarks(values: [0, 50, 100]) { v in AxisGridLine(); AxisValueLabel { Text("\(v.as(Int.self) ?? 0)%") } } }
             .chartXAxis { AxisMarks(values: .stride(by: .day, count: 7)) { _ in AxisGridLine(); AxisValueLabel(format: .dateTime.day().month()) } }
             .frame(height: 150)
             .padding(.top, 10)
-            Text("Dots mark workouts that worked it; bigger means more sets.").font(.caption2).foregroundStyle(.secondary)
+            Text("Dots mark workouts that worked it; bigger means more sets. Touch and drag for details.").font(.caption2).foregroundStyle(.secondary)
         }
         .padding(.vertical, 4)
+    }
+
+    private func nearestPoint(_ d: Date) -> FatigueHistory.Point? {
+        history.points.min { abs($0.date.timeIntervalSince(d)) < abs($1.date.timeIntervalSince(d)) }
+    }
+
+    /// The day, recovery then, and any workout within 12 hours of the finger.
+    private func details(_ d: Date, freshness: Double) -> some View {
+        let near = history.workouts.filter { abs($0.date.timeIntervalSince(d)) < 12 * 3600 }
+        return VStack(alignment: .leading, spacing: 1) {
+            Text(d.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated).hour().minute()))
+                .font(.caption2).foregroundStyle(.secondary)
+            Text("\(Int((freshness * 100).rounded()))% recovered").font(.caption.weight(.semibold))
+            ForEach(near, id: \.date) { w in
+                Text((w.name.isEmpty ? "Workout" : w.name) + " · " + MuscleRecentList.sets(w.sets)).font(.caption2)
+            }
+        }
+        .padding(6)
+        .background(.regularMaterial, in: .rect(cornerRadius: 8))
     }
 }
 

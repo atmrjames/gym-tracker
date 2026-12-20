@@ -105,11 +105,8 @@ struct CycleWidgetView: View {
                     // The next workout at a glance when there's one to do (James, 18 Dec), else the latest.
                     if s.liveName == nil, let plan = s.plan { planGlance(plan) } else { status(detailed: true) }
                     Spacer(minLength: 0)
-                    // Nothing to tap mid-workout: the whole widget opens it (James, 14 Dec).
-                    if s.liveName == nil {
-                        if s.hideStart != true { startButton }
-                        else { upNext }   // no Start today: what's next instead (James, 14 Dec)
-                    }
+                    // No Start button on the widgets (James, 20 Dec): tapping the widget opens the app. What's next instead.
+                    if s.liveName == nil { upNext }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -121,10 +118,7 @@ struct CycleWidgetView: View {
                 // The next four days straight under the last four (James, 14 Dec).
                 if let next = s.nextDays { NextDayIcons(days: next, size: 9) }
                 Spacer(minLength: 0)
-                // With Start showing, the day goes on the activity's line to save a row (James, 15 Dec).
-                status(detailed: false, compact: s.hideStart != true && s.liveName == nil)
-                // No Start on a rest day or once today's done (James, 14 Dec).
-                if s.hideStart != true && s.liveName == nil { startButton }
+                status(detailed: false, compact: false)   // no Start button on the widgets (James, 20 Dec)
             }
             .foregroundStyle(.white)
         }
@@ -265,18 +259,6 @@ struct CycleWidgetView: View {
         Calendar.current.isDateInToday(last.date) ? "Today" : "Yesterday"
     }
 
-    private var startButton: some View {
-        Button(intent: StartWorkoutIntent()) {
-            Label("Start workout", systemImage: "play.fill")
-                .font(.caption.bold())
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
-                .frame(maxWidth: .infinity)
-                .foregroundStyle(renderingMode == .fullColor ? AnyShapeStyle(GymBrand.teal) : AnyShapeStyle(.primary))
-        }
-        .buttonStyle(.borderedProminent)
-        .tint(.white)
-    }
 }
 
 struct GymLiveActivity: Widget {
