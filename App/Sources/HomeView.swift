@@ -289,8 +289,10 @@ struct CycleSection: View {
                         }
                     }
                     .font(.title2)
-                    Text(isToday ? "Today" : date.formatted(.dateTime.weekday(.abbreviated)))
+                    // Day of the month too, "Tue 24" (James, 20 Dec).
+                    Text(isToday ? "Today" : date.formatted(.dateTime.weekday(.abbreviated)) + " " + date.formatted(.dateTime.day()))
                         .font(.caption.weight(isToday ? .semibold : .regular)).foregroundStyle(isToday ? .primary : .secondary)
+                        .lineLimit(1).minimumScaleFactor(0.7)
                 }
                 .frame(maxWidth: .infinity)
             }
