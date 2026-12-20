@@ -1215,11 +1215,6 @@ struct SetRow: View {
                                     keep()
                                 }
                             }
-                            // Level and cadence on a bike or rower (Claude, 20 Dec), prefilled from the plan's targets.
-                            if isCardio {
-                                NumberEntry(unit: "level", text: $level, decimals: true, editing: $editing)
-                                NumberEntry(unit: "rpm", text: $rpm, decimals: false, editing: $editing)
-                            }
                             // A loaded hold (isometric leg extension) shows its weight, as the Watch does.
                             if showsWeight { NumberEntry(unit: "kg", text: $weight, decimals: true, editing: $editing, label: self.set.perHand ? "kg\nper hand" : nil) }
                         } else if bySide {
@@ -1257,6 +1252,15 @@ struct SetRow: View {
                         Text(Self.target(self.set))
                     }
                 }
+            }
+            // Level and cadence on a bike or rower (Claude, 20 Dec), prefilled from the plan's targets: on a line of
+            // their own under the time, so the row fits the card beside the timer, Skip and Log (James, 20 Dec).
+            if self.set.status == .planned, active || workout.status == .planned, timed, !self.set.isStretch, isCardio {
+                HStack(spacing: 8) {
+                    NumberEntry(unit: "level", text: $level, decimals: true, editing: $editing)
+                    NumberEntry(unit: "rpm", text: $rpm, decimals: false, editing: $editing)
+                }
+                .padding(.leading, 22)
             }
             // Only what the boxes don't already show: a rep range, the RIR, or a target you've moved away from.
             if self.set.status == .planned && workout.status != .completed, let extra = extraTarget {
