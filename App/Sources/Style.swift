@@ -371,12 +371,16 @@ struct InfoRow: View {
     let icon: String
     let value: String
     var detail: String? = nil
+    @ScaledMetric(relativeTo: .body) private var iconWidth = 28.0
 
     var body: some View {
         // Value always to the right of the title, wrapping there (James, 20 Dec: LabeledContent dropped a long
         // muscles list under the title).
+        // Icon and title are laid out by hand: in a list, a Label with fixedSize shrinks to its icon and loses the title.
         HStack(alignment: .firstTextBaseline, spacing: 12) {
-            Label(title, systemImage: icon).lineLimit(1).fixedSize(horizontal: true, vertical: false)
+            Image(systemName: icon).foregroundStyle(.tint).frame(width: iconWidth).accessibilityHidden(true)
+            Text(title).lineLimit(1).fixedSize(horizontal: true, vertical: false)
+                .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
             VStack(alignment: .trailing, spacing: 2) {
                 Text(value).multilineTextAlignment(.trailing).foregroundStyle(.secondary)
                 if let detail { Text(detail).font(.caption).multilineTextAlignment(.trailing).foregroundStyle(.secondary) }

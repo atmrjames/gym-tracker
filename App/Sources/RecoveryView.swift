@@ -375,13 +375,10 @@ struct FatigueChart: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("Last 4 weeks").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            heading
             Chart {
                 if let scrub, let p = nearestPoint(scrub) {
                     RuleMark(x: .value("Selected", p.date)).foregroundStyle(.primary.opacity(0.35))
-                        .annotation(position: .top, spacing: 0, overflowResolution: .init(x: .fit(to: .chart), y: .disabled)) {
-                            details(p.date, freshness: p.freshness)
-                        }
                     PointMark(x: .value("Selected", p.date), y: .value("Recovery", p.freshness * 100))
                         .foregroundStyle(.orange).symbolSize(50)
                 }
@@ -412,7 +409,7 @@ struct FatigueChart: View {
             .chartXAxis { AxisMarks(values: .stride(by: .day, count: 7)) { _ in AxisGridLine(); AxisValueLabel(format: .dateTime.day().month()) } }
             .frame(height: 150)
             .padding(.top, 10)
-            Text("Dots mark workouts that worked it; bigger means more sets. Touch and drag for details.").font(.caption2).foregroundStyle(.secondary)
+            Text("Dots mark workouts that worked it; bigger means more sets.").font(.caption2).foregroundStyle(.secondary)
         }
         .padding(.vertical, 4)
     }
@@ -421,19 +418,25 @@ struct FatigueChart: View {
         history.points.min { abs($0.date.timeIntervalSince(d)) < abs($1.date.timeIntervalSince(d)) }
     }
 
-    /// The day, recovery then, and any workout within 12 hours of the finger.
-    private func details(_ d: Date, freshness: Double) -> some View {
-        let near = history.workouts.filter { abs($0.date.timeIntervalSince(d)) < 12 * 3600 }
-        return VStack(alignment: .leading, spacing: 1) {
-            Text(d.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated).hour().minute()))
-                .font(.caption2).foregroundStyle(.secondary)
-            Text("\(Int((freshness * 100).rounded()))% recovered").font(.caption.weight(.semibold))
-            ForEach(near, id: \.date) { w in
-                Text((w.name.isEmpty ? "Workout" : w.name) + " · " + MuscleRecentList.sets(w.sets)).font(.caption2)
+    /// The title, or while a finger is on the chart the day, the recovery then and any workout within 12 hours.
+    /// Always two lines, so the chart doesn't move. (A callout on the chart drew as a black box and was cut off.)
+    private var heading: some View {
+        let point = scrub.flatMap(nearestPoint)
+        let near = point.map { p in history.workouts.filter { abs($0.date.timeIntervalSince(p.date)) < 12 * 3600 } } ?? []
+        return VStack(alignment: .leading, spacing: 2) {
+            if let p = point {
+                Text(p.date.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated).hour().minute())
+                     + " · \(Int((p.freshness * 100).rounded()))% recovered")
+                    .font(.caption.weight(.semibold).monospacedDigit())
+                Text(near.isEmpty ? "No workout" : near.map { ($0.name.isEmpty ? "Workout" : $0.name) + " · " + MuscleRecentList.sets($0.sets) }
+                        .joined(separator: ", "))
+                    .font(.caption2).foregroundStyle(.secondary)
+            } else {
+                Text("Last 4 weeks").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                Text("Touch and drag for details").font(.caption2).foregroundStyle(.secondary)
             }
         }
-        .padding(6)
-        .background(.regularMaterial, in: .rect(cornerRadius: 8))
+        .lineLimit(1).minimumScaleFactor(0.8)
     }
 }
 
