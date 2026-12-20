@@ -36,7 +36,7 @@ struct GymCycleWidget: Widget {
                 .widgetURL(URL(string: "gymtracker://"))
         }
         .configurationDisplayName("Cycle")
-        .description("Your 3-on/1-off cycle and streak, your latest workout, and a button to start the next one.")
+        .description("Your 3-on/1-off cycle and streak, your latest workout, and what's next.")
         .supportedFamilies([.systemSmall, .systemMedium, .accessoryRectangular, .accessoryCircular, .accessoryInline])
     }
 }
