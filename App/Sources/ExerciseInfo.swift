@@ -86,7 +86,10 @@ struct ExerciseInfoSheet: View {
             }
             .navigationTitle(entry.exerciseName)
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) { LookUpButton(name: entry.exerciseName, category: entry.exercise?.categoryRaw.flatMap(ExerciseCategory.init)) }
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+            }
             .navigationDestination(for: Workout.self) { WorkoutDetailView(workout: $0) }
         }
         .presentationDetents(part == .instructions || part == .equipment ? [.medium, .large] : [.large])

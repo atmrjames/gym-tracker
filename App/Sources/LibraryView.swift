@@ -319,6 +319,7 @@ struct ExerciseDetailView: View {
         }
         .navigationTitle(exercise.name)
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar { ToolbarItem(placement: .primaryAction) { LookUpButton(name: exercise.name, category: exercise.categoryRaw.flatMap(ExerciseCategory.init)) } }
         .confirmationDialog("Split \(exercise.name) back?", isPresented: $confirmSplit, titleVisibility: .visible) {
             Button("Split back") {
                 try? GymStore(context).split(exercise)
@@ -556,5 +557,25 @@ struct PainTrend: View {
                 }
             }
         }
+    }
+}
+
+/// Opens a Google search for the exercise in the browser (James, 20 Dec).
+struct LookUpButton: View {
+    let name: String
+    var category: ExerciseCategory? = nil
+
+    var body: some View {
+        if let url = Self.url(name, category: category) {
+            Link(destination: url) { Label("Look up", systemImage: "safari") }
+                .accessibilityLabel("Look up \(name) on Google")
+        }
+    }
+
+    /// "Cat Cow stretch", "Lat Pulldown exercise": the word keeps short names like "Superman" on topic.
+    static func url(_ name: String, category: ExerciseCategory?) -> URL? {
+        var c = URLComponents(string: "https://www.google.com/search")
+        c?.queryItems = [URLQueryItem(name: "q", value: name + (category == .mobility ? " stretch" : " exercise"))]
+        return c?.url
     }
 }
