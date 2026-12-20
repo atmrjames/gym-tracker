@@ -770,6 +770,11 @@ struct WorkoutDetailView: View {
                                     .padding(.leading, Self.gutter + Self.gap)
                             }
                         }
+                        // The exercise's own notes under it (James, 20 Dec), rather than in a section of their own.
+                        if finished, let note = entry.notes, !note.isEmpty {
+                            Text(note).font(.subheadline).foregroundStyle(.secondary)
+                                .padding(.leading, Self.gutter + Self.gap)
+                        }
                         if !finished, let e = lines[entry.persistentModelID], let vs = WorkoutSummary.versusLast(e) {
                             Text(vs).font(.caption).foregroundStyle(.secondary).padding(.leading, Self.gutter + Self.gap)
                         }

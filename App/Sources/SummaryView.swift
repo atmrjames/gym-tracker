@@ -133,6 +133,8 @@ struct SummarySections<Exercises: View>: View {
                 }
             } header: { Text("Played") } footer: { Text("From the Music app. Other apps, such as Spotify and Podcasts, don't share what they play.") }
         }
+        exercises
+        // Overall notes below the exercise list; each exercise's notes sit under it in the list (James, 20 Dec).
         Section("Notes") {
             // Bound straight to the workout: a List drops and rebuilds rows as they scroll, and a copy in @State
             // was reset from the saved value when the top section came back, losing what was typed (14 Dec).
@@ -148,19 +150,6 @@ struct SummarySections<Exercises: View>: View {
                     }
                 }
         }
-        // Each exercise's own notes, under its name (James, 15 Dec).
-        let noted = workout.orderedBlocks.flatMap(\.orderedExercises).filter { $0.notes != nil }
-        if !noted.isEmpty {
-            Section("Exercise notes") {
-                ForEach(noted) { e in
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(e.exerciseName).font(.subheadline.bold())
-                        Text(e.notes ?? "").font(.subheadline).foregroundStyle(.secondary)
-                    }
-                }
-            }
-        }
-        exercises
         Section {
             Button {
                 saveNotes()
