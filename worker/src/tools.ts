@@ -196,7 +196,12 @@ export const TOOLS: Tool[] = [
       // Each session's effort, notes, quick notes and pain, as get_workout has them (Claude, 20 Dec).
       for (const s of sessions.values()) {
         const doc = await store.getWorkout(env, s.workoutUid);
-        const e = doc?.blocks.flatMap((b) => b.exercises).find((x) => String(x.name).toLowerCase() === String(s.exercise).toLowerCase());
+        // An exercise can sit in two blocks (its ramps in a single block, then the superset): take each field from
+        // whichever has it, so effort on the working block isn't lost to the ramp block (20 Dec Lateral Raise).
+        const matches = (doc?.blocks.flatMap((b) => b.exercises) ?? []).filter((x) => String(x.name).toLowerCase() === String(s.exercise).toLowerCase());
+        const pick = (k: string) => matches.map((x) => (x as Record<string, unknown>)[k]).find((v) => v !== null && v !== undefined && v !== "" && !(Array.isArray(v) && !v.length));
+        const e = matches.length ? { effortRPE: pick("effortRPE"), effortRPERight: pick("effortRPERight"), notes: pick("notes"), feedbackTags: pick("feedbackTags"),
+          painScore: pick("painScore"), painNextDay: pick("painNextDay"), equipment: pick("equipment") } as Record<string, unknown> : undefined;
         Object.assign(s, Object.fromEntries(Object.entries({
           sessionRPE: doc?.sessionRPE, workoutNotes: doc?.notes, effortRPE: e?.effortRPE, effortRPERight: e?.effortRPERight,
           notes: e?.notes, feedbackTags: (e?.feedbackTags as string[] | undefined)?.length ? e?.feedbackTags : undefined,
