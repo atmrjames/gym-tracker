@@ -366,6 +366,7 @@ extension View {
 
 /// A summary row whose value can run to several lines: the title stays on one line at the top, and the value
 /// (and any detail under it) wraps on the right, as a long muscle list or the sweatiness detail does (James, 19 Dec).
+/// When the value runs to two or more lines, the icon and title sit centred in the row's height (James, 20 Dec).
 struct InfoRow: View {
     let title: String
     let icon: String
@@ -377,7 +378,7 @@ struct InfoRow: View {
         // Value always to the right of the title, wrapping there (James, 20 Dec: LabeledContent dropped a long
         // muscles list under the title).
         // Icon and title are laid out by hand: in a list, a Label with fixedSize shrinks to its icon and loses the title.
-        HStack(alignment: .firstTextBaseline, spacing: 12) {
+        HStack(alignment: .center, spacing: 12) {
             Image(systemName: icon).foregroundStyle(.tint).frame(width: iconWidth).accessibilityHidden(true)
             Text(title).lineLimit(1).fixedSize(horizontal: true, vertical: false)
                 .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
