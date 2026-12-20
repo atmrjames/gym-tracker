@@ -110,6 +110,10 @@ import GymCore
     public var progressionJSON: String?
     /// Seat height, pin, handle, which setup (Claude, 20 Dec).
     public var setup: String?
+    /// Pain-tracked (Claude, 20 Dec): 0-10 asked during it and the morning after.
+    public var painTracked: Bool?
+    /// The equipment setup it's done on, by name, for its photos.
+    public var setupName: String?
     public var defaultRestS: Int?
     public var precautions: String?
     public var notes: String?
@@ -268,6 +272,9 @@ import GymCore
     /// A cardio machine's resistance level and cadence (rpm), by hand or from a connected machine (Claude, 20 Dec).
     public var resistanceLevel: Double?
     public var cadenceRpm: Double?
+    /// The plan's level and cadence to aim for (Claude, 20 Dec).
+    public var targetLevel: Double?
+    public var targetCadenceRpm: Double?
     /// When the Watch's motion says the set was actually being done (RestDetector), filled after the workout.
     public var motionStart: Date?
     public var motionEnd: Date?
@@ -312,6 +319,8 @@ public extension WorkoutSet {
         r.maxHR = maxHR
         r.resistanceLevel = resistanceLevel
         r.cadenceRpm = cadenceRpm
+        r.targetLevel = targetLevel
+        r.targetCadenceRpm = targetCadenceRpm
         r.repsRight = repsRight
         r.weightKgRight = weightKgRight
         r.motionStart = motionStart

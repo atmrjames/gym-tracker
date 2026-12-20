@@ -42,7 +42,10 @@ export function syncLine(i: store.SyncInfo, at = Date.now()): string {
     return `${when} (${min < 60 ? `${min} min` : min < 2880 ? `${Math.round(min / 60)} h` : `${Math.round(min / 1440)} days`} ago)`;
   };
   let line = `App last synced ${ago(i.appLastSync ?? i.contextUpdatedAt)}.`;
-  if (i.unreviewedWorkouts > 0) line += ` ${i.unreviewedWorkouts} finished workout${i.unreviewedWorkouts === 1 ? "" : "s"} not yet reviewed: list_workouts with unreviewed true, then mark_reviewed.`;
+  // Always said, 0 too (Claude, 20 Dec: the promised count never appeared when there was none).
+  line += i.unreviewedWorkouts > 0
+    ? ` ${i.unreviewedWorkouts} finished workout${i.unreviewedWorkouts === 1 ? "" : "s"} awaiting review: list_workouts with unreviewed true, then mark_reviewed.`
+    : " 0 finished workouts awaiting review.";
   return line;
 }
 

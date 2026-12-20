@@ -87,6 +87,8 @@ public extension GymStore {
                 case "distanceM": set.distanceM = v.double
                 case "resistanceLevel": set.resistanceLevel = v.double
                 case "cadenceRpm": set.cadenceRpm = v.double
+                case "targetLevel": set.targetLevel = v.double
+                case "targetCadenceRpm": set.targetCadenceRpm = v.double
                 case "note": set.note = v.string
                 case "status": if let s = v.string, SetStatus(rawValue: s) != nil { set.statusRaw = s }
                 case "kind": if let s = v.string, SetType(rawValue: s) != nil { set.kindRaw = s }
@@ -173,6 +175,7 @@ public extension GymStore {
                 "mergedFrom": list((LibraryRework.Variants.read(m.variantsJSON).mergedFrom ?? []).dropFirst().map(\.name)),
                 "reviewOn": text(m.reviewOn),
                 "nextTime": text(m.nextTime), "setup": text(m.setup),
+                "painTracked": .bool(m.painTracked == true), "setupName": text(m.setupName),
                 "progression": m.progressionJSON.flatMap { try? JSONDecoder().decode(JSONValue.self, from: Data($0.utf8)) } ?? .null,
                 // strength, mobility or cardio (Claude, 19 Dec: "Mobility" read like a piece of equipment).
                 "category": .string(Self.category(Self.ref(m))),
@@ -300,6 +303,8 @@ public extension GymStore {
                 case "category": x.categoryRaw = v.string.flatMap { ExerciseCategory(rawValue: $0)?.rawValue }
                 case "nextTime": x.nextTime = v.string
                 case "setup": x.setup = v.string
+                case "painTracked": x.painTracked = v.bool == true ? true : nil
+                case "setupName": x.setupName = v.string
                 case "progression": x.progressionJSON = Self.progressionJSON(Self.decode(v, as: Progression.self))
                 case "notes": x.notes = v.string
                 case "link": x.link = v.string

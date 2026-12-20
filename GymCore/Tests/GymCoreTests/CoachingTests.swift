@@ -46,7 +46,7 @@ import Foundation
         #expect(top?.reason.hasPrefix("at 15 kg, the heaviest Dumbbell pairs") == true)
         #expect(top?.suggestions.contains { $0.hasPrefix("switch to Low pulley") } == true)
         let ranked = Stalls.ranked([same!, top!, same!], limit: 2)
-        #expect(ranked.shown.first == top && ranked.more == 1)
+        #expect(ranked.shown.first == top && ranked.rest.count == 1)
         var single = curl; single.name = "Single Arm Curl"
         #expect(Stalls.check(single, sessions: [s(2, 12, 10), s(5, 12, 10), s(9, 12, 10)], now: now)?.suggestions.contains("one arm or leg at a time") == false)
     }

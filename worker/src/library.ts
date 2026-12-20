@@ -49,6 +49,10 @@ export const FIELDS: Record<LibraryKind, Record<string, Spec>> = {
     nextTime: { kind: "text", nullable: true },
     progression: { kind: "progression", nullable: true },
     setup: { kind: "text", nullable: true },
+    // Pain-tracked (Claude, 20 Dec): the app asks 0-10 during it and the morning after, without a Pain tag.
+    painTracked: { kind: "bool" },
+    // The equipment setup it's done on ("High pulley"), so its photos show with the exercise.
+    setupName: { kind: "text", nullable: true },
     defaultRestS: { kind: "int", nullable: true },
     precautions: { kind: "text", nullable: true },
     notes: { kind: "text", nullable: true },
@@ -69,6 +73,7 @@ export const FIELDS: Record<LibraryKind, Record<string, Spec>> = {
     connectivity: { kind: "text", nullable: true },
     plateKg: { kind: "nums" },
     barKg: { kind: "num", nullable: true },
+    forceRatio: { kind: "num", nullable: true },
     gym: { kind: "string" },
     setups: { kind: "setups" },
   },

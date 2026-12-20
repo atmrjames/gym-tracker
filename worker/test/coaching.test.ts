@@ -8,7 +8,7 @@ describe("coaching", () => {
   it("says when the app last synced and what awaits review", () => {
     const at = Date.parse("2026-12-20T09:00:00Z");
     expect(syncLine({ appLastSync: "2026-12-20T08:48:00Z", contextUpdatedAt: null, unreviewedWorkouts: 0 }, at))
-      .toBe("App last synced 2026-12-20 08:48 UTC (12 min ago).");
+      .toBe("App last synced 2026-12-20 08:48 UTC (12 min ago). 0 finished workouts awaiting review.");
     expect(syncLine({ appLastSync: null, contextUpdatedAt: null, unreviewedWorkouts: 2 }, at)).toMatch(/never.*2 finished workouts/);
   });
 
@@ -55,5 +55,19 @@ describe("coaching", () => {
     ] } });
     const r = (await tool("get_recovery", { days: 1 })).data;
     expect(r).toEqual([{ day: "2026-12-20", hrvMs: 52, restingHR: 54, sleepH: 6.4 }]);
+  });
+});
+
+describe("plan weights the gym has (20 Dec)", () => {
+  it("refuses a dumbbell weight that doesn't exist", async () => {
+    const { loadErrors } = await import("../src/plan");
+    const gear = {
+      ways: new Map([["lateral raise", [{ equipment: ["Dumbbell pairs"], weightMode: "perSide" }]]]),
+      pieceOf: new Map<string, string>(),
+      loads: new Map([["dumbbell pairs", [3, 4, 5, 6, 7, 8, 9, 10, 12.5, 15]]]),
+    };
+    const rows = [{ Exercise: "Lateral Raise", WeightMode: "perSide", TargetWeightKg: "11" }, { Exercise: "Lateral Raise", WeightMode: "perSide", TargetWeightKg: "10" }];
+    const errors = loadErrors(rows, gear);
+    expect(errors).toEqual(["Row 1: Lateral Raise at 11 kg isn't a weight the gym has on Dumbbell pairs (nearest 10 or 12.5 kg)."]);
   });
 });

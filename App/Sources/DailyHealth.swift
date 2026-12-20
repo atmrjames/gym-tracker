@@ -76,6 +76,17 @@ import GymCore
             days[day, default: [:]]["sleepH"] = .number((h * 10).rounded() / 10)
             if let d = deep[day] { days[day]!["deepSleepH"] = .number((d * 10).rounded() / 10) }
         }
+        // When he fell asleep and woke (Claude, 20 Dec: bedtime is a training priority): the night's first and last
+        // asleep moments, counted to the day he woke, as local times ("22:47").
+        let clock = DateFormatter(); clock.dateFormat = "HH:mm"; clock.locale = Locale(identifier: "en_AU_POSIX")
+        for (day, group) in Dictionary(grouping: asleepSamples, by: { key($0.endDate) }) {
+            guard let first = group.map(\.startDate).min(), let last = group.map(\.endDate).max() else { continue }
+            days[day, default: [:]]["sleepStart"] = .string(clock.string(from: first))
+            days[day]!["sleepEnd"] = .string(clock.string(from: last))
+        }
+        // Today's figures are still coming in: marked partial, and the flag goes once the day is over.
+        let today = key(.now)
+        if days[today] != nil { days[today]!["partial"] = .bool(true) }
         return days.keys.sorted().map { SyncLibraryItem(kind: "health", key: $0, doc: days[$0]!) }
     }
 }

@@ -131,13 +131,14 @@ export const TOOLS: Tool[] = [
   {
     name: "get_recovery",
     title: "Body weight, HRV, resting HR and sleep",
-    description: "Daily recovery figures from Apple Health, as the app last sent them, newest first: weightKg (last weigh-in), hrvMs (HRV SDNN, day's mean), restingHR, sleepH (time asleep, counted to the day he woke) and deepSleepH. Up to 30 days.",
+    description: "Daily recovery figures from Apple Health, as the app last sent them, newest first: weightKg (last weigh-in), hrvMs (HRV SDNN, day's mean), restingHR, sleepH (time asleep, counted to the day he woke), deepSleepH, and sleepStart / sleepEnd (local times he fell asleep and woke). The newest day is marked partial: it's still being recorded. Up to 30 days.",
     inputSchema: obj({ days: { type: "integer", description: "How many days, default 14, max 30." } }),
     annotations: read,
     async run(env, a) {
       const n = int(a, "days", 14, 30);
       const rows = (await store.getLibrary(env, "health")).filter((i) => !i.deleted).sort((x, y) => (x.key < y.key ? 1 : -1)).slice(0, n);
       if (!rows.length) return "No recovery data yet: the app sends it once Apple Health is connected and he has allowed weight, HRV, resting heart rate and sleep.";
+      // The app marks today's row partial (still being recorded) and leaves the flag off once the day is over.
       return rows.map((r) => ({ day: r.key, ...r.doc }));
     },
   },
@@ -168,7 +169,7 @@ export const TOOLS: Tool[] = [
   {
     name: "exercise_history",
     title: "Exercise history",
-    description: "Every logged set of one exercise, grouped by session, newest first. Matches the exact name first, then any name containing it.",
+    description: "Every logged set of one exercise, grouped by session, newest first, with the session's effort (sessionRPE, the exercise's effortRPE), his notes, quick notes (feedbackTags), pain (painScore during, painNextDay the morning after, 0-10) and the equipment used. Matches the exact name first, then any name containing it.",
     inputSchema: obj({ exercise: { type: "string" }, from: day, limit: { type: "integer", description: "Sessions to return, default 10, max 60." } }, ["exercise"]),
     annotations: read,
     async run(env, a) {
@@ -192,6 +193,16 @@ export const TOOLS: Tool[] = [
           repsRight: r.reps_right, kgRight: r.weight_kg_right, seconds: r.duration_s, metres: r.distance_m,
         }).filter(([, v]) => v !== null && v !== undefined)));
       }
+      // Each session's effort, notes, quick notes and pain, as get_workout has them (Claude, 20 Dec).
+      for (const s of sessions.values()) {
+        const doc = await store.getWorkout(env, s.workoutUid);
+        const e = doc?.blocks.flatMap((b) => b.exercises).find((x) => String(x.name).toLowerCase() === String(s.exercise).toLowerCase());
+        Object.assign(s, Object.fromEntries(Object.entries({
+          sessionRPE: doc?.sessionRPE, workoutNotes: doc?.notes, effortRPE: e?.effortRPE, effortRPERight: e?.effortRPERight,
+          notes: e?.notes, feedbackTags: (e?.feedbackTags as string[] | undefined)?.length ? e?.feedbackTags : undefined,
+          painScore: e?.painScore, painNextDay: e?.painNextDay, equipment: e?.equipment,
+        }).filter(([, v]) => v !== null && v !== undefined && v !== "")));
+      }
       return sessions.size ? [...sessions.values()] : `No sets logged for "${name}". list_exercises shows the names in the log.`;
     },
   },
@@ -211,8 +222,8 @@ export const TOOLS: Tool[] = [
   {
     name: "list_activities",
     title: "List runs, walks and other activities",
-    description: "Activities from Apple Health that the app reads (run, walk, swim, football, other, plus Watch gym sessions): date, minutes, km, effort and more.",
-    inputSchema: obj({ from: day, to: day, kind: { type: "string", description: "run, walk, swim, football, gym or other" }, limit: { type: "integer", description: "Default 30, max 200." } }),
+    description: "Activities from Apple Health that the app reads (run, walk, swim, cycling, football, golf, other, plus Watch gym sessions): date, minutes, km, effort and more.",
+    inputSchema: obj({ from: day, to: day, kind: { type: "string", description: "run, walk, swim, cycling, football, golf, gym or other" }, limit: { type: "integer", description: "Default 30, max 200." } }),
     annotations: read,
     async run(env, a) {
       const where = ["deleted = 0"];
@@ -248,10 +259,19 @@ export const TOOLS: Tool[] = [
       const context = (await store.getContext(env)) as { markdown?: string } | null;
       const avoided = avoidedExercises(context?.markdown);
       const ways: AvoidedWays = new Map();
-      const gear: Gear = { ways: new Map(), pieceOf: new Map() };
+      const gear: Gear = { ways: new Map(), pieceOf: new Map(), loads: new Map() };
       for (const e of await store.getLibrary(env, "equipment")) {
         if (e.deleted) continue;
-        for (const s of (e.doc?.setups as { name?: string }[] | undefined) ?? []) if (s.name) gear.pieceOf.set(s.name.toLowerCase(), String(e.doc?.name));
+        // Its weights: plate totals ("loads") where it has them, else availableKg. Setups with their own weights.
+        const own = ((e.doc?.loads as number[] | null | undefined) ?? (e.doc?.availableKg as number[] | undefined) ?? []).slice().sort((x, y) => x - y);
+        const names = [e.doc?.name as string, ...((e.doc?.aliases as string[] | undefined) ?? [])].filter(Boolean);
+        for (const n of names) if (own.length) gear.loads!.set(n.toLowerCase(), own);
+        for (const s of (e.doc?.setups as { name?: string; availableKg?: number[] }[] | undefined) ?? []) {
+          if (!s.name) continue;
+          gear.pieceOf.set(s.name.toLowerCase(), String(e.doc?.name));
+          const l = s.availableKg?.length ? s.availableKg.slice().sort((x, y) => x - y) : own;
+          if (l.length) gear.loads!.set(s.name.toLowerCase(), l);
+        }
       }
       for (const i of await store.getLibrary(env, "exercise")) {
         if (i.deleted) continue;
@@ -457,7 +477,7 @@ export const TOOLS: Tool[] = [
     name: "edit_library",
     title: "Change the app's library",
     description: `Creates, changes or deletes an exercise, a piece of equipment or a gym, merges exercises, plans a day on the calendar, or changes a setting. keys (instead of key) sets the same fields on many at once. Recorded with before and after; the app applies it on its next sync and lists it under Edits from Claude, and undo_change reverses it (a merge's undo splits them back).
-- exercise: key is its key or name (from get_library). Fields: ${Object.keys(FIELDS.exercise).join(", ")}. preference: preferred, occasional (normal), low, avoid, or null for normal; avoided exercises are refused in plans. reviewOn: a date (2026-12-23) when a temporary preference is due for a look, e.g. an Avoid until a physio review; the context pack flags it once due. A name or other name that another exercise already has is refused: merge them instead. get_library shows clashesWith and noGymHas (equipment no gym has) where they apply, and category (strength, mobility, cardio; set it where the name misleads, e.g. a loaded Glute Bridge is strength). Equipment is only real gear: a bodyweight way lists no equipment. nextTime: what the next plan must do with it ("go up to 9 kg", "drop the superset"); plans have to follow it, clear it (null) once done. progression: {weightKg, reps, next, changedOn, why}, its current working weight and reps, the next target and the last change, kept up to date after each review so every plan works from the same numbers. setup: seat height, pin, handle or which setup, shown to him when the exercise starts. Muscles: chest, frontDelts, sideDelts, rearDelts, rotatorCuff, lats, upperBack, traps, lowerBack, biceps, triceps, forearms, abs, obliques, hipFlexors, glutes, quads, hamstrings, adductors, abductors, calves. notes are his own notes: read them first and keep what's there. An exercise any workout uses can't be deleted; avoid it instead.
+- exercise: key is its key or name (from get_library). Fields: ${Object.keys(FIELDS.exercise).join(", ")}. preference: preferred, occasional (normal), low, avoid, or null for normal; avoided exercises are refused in plans. reviewOn: a date (2026-12-23) when a temporary preference is due for a look, e.g. an Avoid until a physio review; the context pack flags it once due. A name or other name that another exercise already has is refused: merge them instead. get_library shows clashesWith and noGymHas (equipment no gym has) where they apply, and category (strength, mobility, cardio; set it where the name misleads, e.g. a loaded Glute Bridge is strength). Equipment is only real gear: a bodyweight way lists no equipment. nextTime: what the next plan must do with it ("go up to 9 kg", "drop the superset"); plans have to follow it, clear it (null) once done. progression: {weightKg, reps, next, changedOn, why}, its current working weight and reps, the next target and the last change, kept up to date after each review so every plan works from the same numbers. setup: seat height, pin, handle or which setup, shown to him when the exercise starts. setupName: the equipment setup it's done on (a setup name from get_library kind equipment, e.g. "High pulley"); that setup's photos then show with the exercise. painTracked: true to ask him for pain 0-10 during it and the next morning (bulk: keys); scores show in get_workout, exercise_history, the History CSV and the context pack's Pain watch. Muscles: chest, frontDelts, sideDelts, rearDelts, rotatorCuff, lats, upperBack, traps, lowerBack, biceps, triceps, forearms, abs, obliques, hipFlexors, glutes, quads, hamstrings, adductors, abductors, calves. notes are his own notes: read them first and keep what's there. An exercise any workout uses can't be deleted; avoid it instead.
   Exercise names carry no equipment (Bench Press, not Machine Bench Press). equipmentOptions: the ways one exercise is done, e.g. [{"equipment":["Press station"],"weightMode":"stack"},{"equipment":["Dumbbell pairs","Adjustable bench"],"weightMode":"perSide","preference":"low","precautions":"Use the machine instead"}]; he picks one when logging. A way's own preference and precautions apply to it only (avoid on a way refuses plans with that WeightMode); the first is the default. action merge: key is the exercise to keep, fields {from: [other exercise names], name?: new name}; their history moves over keeping its equipment, and their names become other names.
 - equipment: key is its key or name. Fields: ${Object.keys(FIELDS.equipment).join(", ")}. kind: weightStack, freeWeights, station, cardio, accessory. loading: stack, pairs (dumbbells: weight per hand), single, plates (plateKg one entry per pair, plus barKg), none. availableKg: every weight it offers, in kg (per dumbbell for pairs). gym: the gym's name (the same piece can be in two gyms). setups: the whole list, [{name, accessories, settings, availableKg (only if not the piece's), notes}], e.g. the pulley station's High pulley, Mid pulley, Low pulley, Chest fly, Leg extension and curl, Leg press, or a bike's resistance settings. Photos are added in the app.
 - gym: key is its key or name. Fields: ${Object.keys(FIELDS.gym).join(", ")}. copyEquipmentFrom: another gym's name, to copy all its equipment in. A gym with equipment can't be deleted.

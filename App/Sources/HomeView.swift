@@ -531,7 +531,7 @@ struct PainCheckIn: View {
         let yesterday = cal.date(byAdding: .day, value: -1, to: cal.startOfDay(for: .now))!
         let due = done.prefix(10).filter { w in w.startedAt.map { cal.isDate($0, inSameDayAs: yesterday) } ?? false }
             .flatMap { $0.orderedBlocks.flatMap(\.orderedExercises) }
-            .filter { $0.feedbackTags.contains("Pain") || $0.painScore != nil }
+            .filter { $0.feedbackTags.contains("Pain") || $0.painScore != nil || $0.exercise?.painTracked == true }
         if !due.isEmpty {
             Section {
                 ForEach(due, id: \.persistentModelID) { e in

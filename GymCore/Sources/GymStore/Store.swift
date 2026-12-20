@@ -236,6 +236,8 @@ public struct GymStore {
         if let n = ref.nextTime { model.nextTime = n }
         if let p = ref.progression { model.progressionJSON = Self.progressionJSON(p) }
         if let s = ref.setup { model.setup = s }
+        if let p = ref.painTracked { model.painTracked = p }
+        if let s = ref.setupName { model.setupName = s }
         model.defaultRestS = ref.defaultRestS
         model.precautions = ref.precautions
         model.notes = ref.notes
@@ -270,6 +272,8 @@ public struct GymStore {
         r.nextTime = m.nextTime
         r.progression = m.progressionJSON.flatMap { try? JSONDecoder().decode(Progression.self, from: Data($0.utf8)) }
         r.setup = m.setup
+        r.painTracked = m.painTracked
+        r.setupName = m.setupName
         r.defaultRestS = m.defaultRestS
         r.precautions = m.precautions
         r.notes = m.notes
@@ -787,6 +791,8 @@ public struct GymStore {
         if let v = s.weightKgRight { update(\.weightKgRight, v) }
         if let v = s.resistanceLevel { update(\.resistanceLevel, v) }
         if let v = s.cadenceRpm { update(\.cadenceRpm, v) }
+        update(\.targetLevel, s.targetLevel)
+        update(\.targetCadenceRpm, s.targetCadenceRpm)
         return changed
     }
 

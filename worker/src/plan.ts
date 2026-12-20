@@ -5,6 +5,8 @@ export const COLUMNS = [
   "FormatVersion", "PlanID", "WorkoutName", "WorkoutDate", "EstMinutes", "Block", "BlockType", "RoundNo", "Order",
   "Exercise", "ExerciseID", "WeightMode", "SideMode", "SetType", "SetNo", "TargetReps", "TargetWeightKg",
   "TargetDurationS", "TargetRIR", "RestS", "Cue", "Progression", "PlanNote", "SideRestS", "Gym",
+  // Cardio machine sets (Claude, 20 Dec): resistance level and cadence to aim for.
+  "TargetLevel", "TargetCadenceRpm",
 ];
 const REQUIRED = ["FormatVersion", "PlanID", "WorkoutName", "Block", "BlockType", "RoundNo", "Order", "Exercise", "SetType", "SetNo"];
 const ENUMS: Record<string, string[]> = {
@@ -70,7 +72,33 @@ export function avoidedExercises(contextMarkdown: string | null | undefined): Ma
 export type AvoidedWays = Map<string, Set<string>>;
 
 /** What a superset check needs: each exercise's ways (equipment and weight mode), and which piece each setup is on. */
-export interface Gear { ways: Map<string, { equipment: string[]; weightMode?: string }[]>; pieceOf: Map<string, string> }
+export interface Gear {
+  ways: Map<string, { equipment: string[]; weightMode?: string }[]>;
+  pieceOf: Map<string, string>;
+  /** The weights each piece (and each setup, by name, lower case) has; missing: any weight. */
+  loads?: Map<string, number[]>;
+}
+
+const fmt = (n: number) => String(Math.round(n * 100) / 100);
+
+/** Target weights the gym doesn't have (Claude, 20 Dec: Lateral Raise 11 kg passed; dumbbells go 10, 12.5). */
+export function loadErrors(rows: Record<string, string>[], gear: Gear): string[] {
+  const out: string[] = [];
+  if (!gear.loads?.size) return out;
+  rows.forEach((r, i) => {
+    const kg = Number(r.TargetWeightKg);
+    if (!r.TargetWeightKg || !(kg > 0)) return;
+    const ways = gear.ways.get((r.Exercise ?? "").toLowerCase()) ?? [];
+    const way = ways.find((w) => r.WeightMode && w.weightMode === r.WeightMode) ?? ways[0];
+    if (!way) return;
+    const piece = way.equipment.map((e) => ({ e, l: gear.loads!.get(e.toLowerCase()) })).find((x) => x.l?.length);
+    if (!piece || piece.l!.some((l) => Math.abs(l - kg) < 0.01)) return;
+    const below = piece.l!.filter((l) => l < kg).pop(), above = piece.l!.find((l) => l > kg);
+    const near = [below, above].filter((x) => x !== undefined).map((x) => fmt(x!)).join(" or ");
+    out.push(`Row ${i + 1}: ${r.Exercise} at ${fmt(kg)} kg isn't a weight the gym has on ${piece.e}${near ? ` (nearest ${near} kg)` : ""}.`);
+  });
+  return out;
+}
 
 /** Supersets that will be awkward (Claude, 20 Dec): two exercises on the dumbbells at different weights, or on one
  * stack (the pulley station) with different setups, so every round means a changeover. */
@@ -142,7 +170,7 @@ export function checkPlan(input: string, knownExercises: Set<string> = new Set()
     }
     const reps = r.TargetReps ?? "";
     if (reps && !/^\d+(\s*-\s*\d+)?$/.test(reps)) errors.push(`${line}: TargetReps must be a number or range like 10-12, not "${reps}".`);
-    for (const c of ["TargetWeightKg", "TargetDurationS", "RestS", "SideRestS"]) {
+    for (const c of ["TargetWeightKg", "TargetDurationS", "RestS", "SideRestS", "TargetLevel", "TargetCadenceRpm"]) {
       const v = r[c] ?? "";
       if (v && !(Number(v) >= 0)) errors.push(`${line}: ${c} must be a number of 0 or more, not "${v}".`);
     }
@@ -169,7 +197,7 @@ export function checkPlan(input: string, knownExercises: Set<string> = new Set()
     if (ways && r.WeightMode && ways.has(r.WeightMode) && !errors.some((e) => e.startsWith(`${r.Exercise} with WeightMode`)))
       errors.push(`${r.Exercise} with WeightMode ${r.WeightMode} is set to Avoid in the app. Use another of its equipment options.`);
   }
-  if (gear) warnings.push(...supersetWarnings(rows, gear));
+  if (gear) { errors.push(...loadErrors(rows, gear)); warnings.push(...supersetWarnings(rows, gear)); }
   if (errors.length > 20) errors.splice(20, errors.length - 20, `…and ${errors.length - 20} more.`);
   return result;
 }

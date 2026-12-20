@@ -644,7 +644,7 @@ struct RIRPanel: View {
             }
         }
         // Tagged pain: how much, 0-10 (Claude, 20 Dec).
-        if entry.feedbackTags.contains("Pain") { PainScale(entry: entry, onPanel: true) }
+        if entry.feedbackTags.contains("Pain") || entry.exercise?.painTracked == true { PainScale(entry: entry, onPanel: true) }
         if let note = entry.notes {
             Button { NotePrompt.ask(entry, context) } label: {
                 Label(note, systemImage: "note.text").font(.subheadline).lineLimit(2).opacity(0.9).multilineTextAlignment(.leading)
@@ -1007,6 +1007,8 @@ struct ExerciseHeader: View {
             if !compact, let x = entry.exercise {
                 if let n = x.nextTime, !n.isEmpty { Label(n, systemImage: "arrow.up.forward.circle").font(.footnote).foregroundStyle(.tint) }
                 if let s = x.setup, !s.isEmpty { Label(s, systemImage: "slider.horizontal.3").font(.footnote).foregroundStyle(.secondary) }
+                // Its setup's photo while it's the exercise up next (Claude, 20 Dec).
+                if x.setupName != nil, workout.nextSet?.workoutExercise === entry { EquipmentPhotos(exercise: x, setupOnly: true, height: 70) }
                 // What the stack number feels like at the handle or plate (James, 20 Dec: chest fly, leg press).
                 if let felt = Self.feltLine(entry) { Label(felt, systemImage: "scalemass").font(.footnote).foregroundStyle(.secondary) }
             }
@@ -1094,7 +1096,7 @@ struct ExerciseFeedback: View {
                     }
                 }
             }
-            if entry.feedbackTags.contains("Pain") { PainScale(entry: entry, onPanel: false) }
+            if entry.feedbackTags.contains("Pain") || entry.exercise?.painTracked == true { PainScale(entry: entry, onPanel: false) }
         }
         .buttonStyle(.borderless)
     }
@@ -1143,6 +1145,9 @@ struct SetRow: View {
     @State private var seconds = ""
     @State private var repsRight = ""
     @State private var weightRight = ""
+    /// A cardio machine's level and cadence (Claude, 20 Dec).
+    @State private var level = ""
+    @State private var rpm = ""
     @State private var pickingRest = false
     @State private var pickingTime = false
     @State private var editingLogged = false
@@ -1154,6 +1159,8 @@ struct SetRow: View {
     /// The later sets that follow a change here, picked when the typing starts: half-typed numbers must not
     /// pick up others on the way (the 10 in 105).
     @State private var following: Set<UUID> = []
+
+    private var isCardio: Bool { self.set.workoutExercise?.exercise?.exerciseClass.region == .cardio }
 
     /// Each-side exercise the person chose to log side by side.
     private var bySide: Bool { self.set.workoutExercise?.logsEachSide == true && !timed }
@@ -1207,6 +1214,11 @@ struct SetRow: View {
                                     seconds = String($0)
                                     keep()
                                 }
+                            }
+                            // Level and cadence on a bike or rower (Claude, 20 Dec), prefilled from the plan's targets.
+                            if isCardio {
+                                NumberEntry(unit: "level", text: $level, decimals: true, editing: $editing)
+                                NumberEntry(unit: "rpm", text: $rpm, decimals: false, editing: $editing)
                             }
                             // A loaded hold (isometric leg extension) shows its weight, as the Watch does.
                             if showsWeight { NumberEntry(unit: "kg", text: $weight, decimals: true, editing: $editing, label: self.set.perHand ? "kg\nper hand" : nil) }
@@ -1321,6 +1333,10 @@ struct SetRow: View {
             for t in later where (t.weightKg ?? t.targetWeightKg) == (s.weightKg ?? s.targetWeightKg) { t.weightKg = kg }
             s.weightKg = kg
         }
+        if isCardio {
+            if let l = number(level), l != s.resistanceLevel { s.resistanceLevel = l }
+            if let r = number(rpm), r != s.cadenceRpm { s.cadenceRpm = r }
+        }
         if let sec = number(seconds), sec != (s.durationS ?? s.targetDurationS) {
             for t in later where (t.durationS ?? t.targetDurationS) == (s.durationS ?? s.targetDurationS) { t.durationS = sec }
             s.durationS = sec
@@ -1360,6 +1376,8 @@ struct SetRow: View {
         weight = (self.set.weightKg ?? self.set.targetWeightKg).map { $0 == $0.rounded() ? String(Int($0)) : String($0) } ?? ""
         seconds = (self.set.durationS ?? self.set.targetDurationS).map { String(Int($0)) } ?? ""
         repsRight = (self.set.repsRight ?? self.set.reps ?? self.set.targetRepsTop).map(String.init) ?? ""
+        level = (self.set.resistanceLevel ?? self.set.targetLevel).map { PlanParser.format($0) } ?? ""
+        rpm = (self.set.cadenceRpm ?? self.set.targetCadenceRpm).map { String(Int($0.rounded())) } ?? ""
         weightRight = (self.set.weightKgRight ?? self.set.weightKg ?? self.set.targetWeightKg)
             .map { $0 == $0.rounded() ? String(Int($0)) : String($0) } ?? ""
     }
@@ -1373,8 +1391,8 @@ struct SetRow: View {
         let rRight = bySide ? Int(repsRight) ?? self.set.repsRight ?? r : nil
         let kgRight = bySide && showsWeight ? number(weightRight) ?? self.set.weightKgRight ?? kg : nil
         hideKeyboard()
+        keep()   // level and rpm typed in go with it
         if workout.nextSet === self.set {
-            keep()
             if Session.firstSide(self.set, in: workout, context) { return }
         }
         Session.log(self.set, reps: timed ? nil : r, weightKg: !showsWeight ? nil : kg,
@@ -1406,6 +1424,8 @@ struct SetRow: View {
         if let kg = s.targetWeightKg { parts.append(Fmt.kg(kg) + (s.perHand && hand ? " per hand" : "")) }
         // A stretch is a hold, not a timer (James, 20 Dec): "Hold 30 s", not a clock.
         if let d = s.targetDurationS { parts.append(s.isStretch ? "Hold \(Int(d.rounded())) s" : Fmt.duration(d)) }
+        if let l = s.targetLevel { parts.append("level " + PlanParser.format(l)) }
+        if let c = s.targetCadenceRpm { parts.append("\(Int(c.rounded())) rpm") }
         if rir, let r = s.targetRIR { parts.append("RIR \(r)") }
         return parts.isEmpty ? s.summary : parts.joined(separator: " · ")
     }

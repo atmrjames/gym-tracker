@@ -558,7 +558,7 @@ final class PauseNudge {
 enum Limits {
     static let reps = 100
     static let weightKg = 500.0
-    static let durationS = 30 * 60
+    static let durationS = 120 * 60   // long cardio sets, 60-90 min (Claude, 20 Dec)
     static let restS = 10 * 60
 }
 

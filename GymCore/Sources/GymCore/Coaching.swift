@@ -123,9 +123,9 @@ public enum Stalls {
     }
 
     /// Longest stuck first, at most `limit` (RC review, 20 Dec: 12 at once is too many to act on).
-    public static func ranked(_ entries: [Entry], limit: Int = 6) -> (shown: [Entry], more: Int) {
+    public static func ranked(_ entries: [Entry], limit: Int = 6) -> (shown: [Entry], rest: [Entry]) {
         let sorted = entries.enumerated().sorted { ($0.element.weight, -$0.offset) > ($1.element.weight, -$1.offset) }.map(\.element)
-        return (Array(sorted.prefix(limit)), max(0, sorted.count - limit))
+        return (Array(sorted.prefix(limit)), Array(sorted.dropFirst(limit)))
     }
 
     public static func lines(_ entries: [Entry]) -> [String] {
@@ -154,6 +154,35 @@ public enum PainLog {
                 w.blocks.flatMap(\.exercises).filter { $0.painScore != nil || $0.painNextDay != nil || $0.feedbackTags.contains("Pain") }
                     .map { Entry(date: w.startedAt!, exercise: $0.exercise, during: $0.painScore, nextDay: $0.painNextDay) }
             }
+    }
+
+    /// The Pain watch (Claude, 20 Dec): each exercise tagged, scored or pain-tracked in the last 14 days, its scores
+    /// oldest to newest, flagged when any is over the limit or they're rising session to session.
+    public static func watch(_ workouts: [WorkoutRecord], library: [ExerciseRef], now: Date = .now, calendar: Calendar = .current) -> [String] {
+        let since = now.addingTimeInterval(-14 * 86400)
+        let tracked = Set(library.filter { $0.painTracked == true }.map { $0.name.lowercased() })
+        var byExercise: [String: [(date: Date, during: Int?, next: Int?)]] = [:]
+        var order: [String] = []
+        for w in workouts.filter({ $0.status == .completed && ($0.startedAt ?? .distantPast) >= since }).sorted(by: { $0.startedAt! < $1.startedAt! }) {
+            for e in w.blocks.flatMap(\.exercises) where e.painScore != nil || e.painNextDay != nil || e.feedbackTags.contains("Pain")
+                || tracked.contains(e.exercise.lowercased()) {
+                if byExercise[e.exercise] == nil { order.append(e.exercise) }
+                byExercise[e.exercise, default: []].append((w.startedAt!, e.painScore, e.painNextDay))
+            }
+        }
+        let f = DateFormatter(); f.calendar = calendar; f.timeZone = calendar.timeZone; f.dateFormat = "d MMM"
+        return order.map { name in
+            let s = byExercise[name]!
+            let parts = s.map { x in
+                f.string(from: x.date) + " " + ([x.during.map { "\($0)" } ?? "–", x.next.map { "\($0) next day" }].compactMap { $0 }.joined(separator: ", "))
+            }
+            let scores = s.compactMap { $0.during }
+            var flags: [String] = []
+            if s.contains(where: { max($0.during ?? 0, $0.next ?? 0) > limit }) { flags.append("OVER the physio's 2-3/10 limit") }
+            if scores.count >= 2, zip(scores, scores.dropFirst()).allSatisfy({ $0 <= $1 }), scores.last! > scores.first! { flags.append("RISING") }
+            if scores.isEmpty && s.allSatisfy({ $0.next == nil }) { flags.append("no scores logged") }
+            return "- \(name): " + parts.joined(separator: "; ") + (flags.isEmpty ? "" : " (" + flags.joined(separator: ", ") + ")")
+        }
     }
 
     public static func lines(_ entries: [Entry], calendar: Calendar) -> [String] {

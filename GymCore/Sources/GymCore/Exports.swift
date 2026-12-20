@@ -96,6 +96,8 @@ public enum HistoryCSV {
         "TargetDurationS", "TargetRIR", "RestS", "Cue", "Progression", "SetStatus", "Reps", "WeightKg", "DurationS",
         "DistanceM", "Level", "LoggedAt", "AvgHR", "MaxHR", "EffortValue", "EffortScale", "FeedbackTags", "ExerciseNote", "Note",
         "RepsRight", "WeightKgRight", "EffortValueRight", "TemperatureC", "HumidityPct", "WeatherCondition",
+        // Added 20 Dec (Claude): cadence and the plan's machine targets per set; pain per exercise (on its last row).
+        "CadenceRpm", "TargetLevel", "TargetCadenceRpm", "PainScore", "PainNextDay",
     ]
 
     /// App tags as written in exports (spec section 6).
@@ -161,13 +163,16 @@ public enum HistoryCSV {
                         num(s.targetDurationS), s.targetRIR.map(String.init) ?? "", s.restS.map(String.init) ?? "",
                         firstOfExercise ? (e.cue ?? "") : "", firstOfExercise ? (e.progression ?? "") : "",
                         s.status.rawValue, s.reps.map(String.init) ?? "", num(s.weightKg), num(s.durationS), num(s.distanceM),
-                        "", timestamp(s.loggedAt), num(s.avgHR), num(s.maxHR), effort ?? "", effort == nil ? "" : "RIR",
+                        num(s.resistanceLevel), timestamp(s.loggedAt), num(s.avgHR), num(s.maxHR), effort ?? "", effort == nil ? "" : "RIR",
                         lastOfExercise ? e.feedbackTags.map { tagCodes[$0] ?? $0 }.joined(separator: ";") : "",
                         lastOfExercise ? (e.notes ?? "") : "", s.note ?? "",
                         s.repsRight.map(String.init) ?? "", num(s.weightKgRight), effortRight ?? "",
                         firstRow(w, bi, ei, s) ? num(w.temperatureC.map { ($0 * 10).rounded() / 10 }) : "",
                         firstRow(w, bi, ei, s) ? num(w.humidity.map { ($0 * 100).rounded() }) : "",
                         firstRow(w, bi, ei, s) ? (w.weatherCondition ?? "") : "",
+                        num(s.cadenceRpm), num(s.targetLevel), num(s.targetCadenceRpm),
+                        lastOfExercise ? (e.painScore.map(String.init) ?? "") : "",
+                        lastOfExercise ? (e.painNextDay.map(String.init) ?? "") : "",
                     ])
                 }
             }
@@ -319,9 +324,13 @@ public enum ContextPack {
         if !stalls.isEmpty {
             out += ["", "## Stalled exercises", "",
                     "The same top set for 3+ sessions, or at the heaviest load the gym has for that way. Only these options exist here.", ""]
-            let (shown, more) = Stalls.ranked(stalls)
+            let (shown, rest) = Stalls.ranked(stalls)
             out += Stalls.lines(shown)
-            if more > 0 { out.append("- And \(more) more holding steady; deal with these first.") }
+            // Named, not just counted (Claude, 20 Dec: "6 more holding steady" read as not stalled).
+            if !rest.isEmpty {
+                out.append("- Also stalled, for fewer sessions: " + rest.map(\.exercise).joined(separator: ", ")
+                           + ". Deal with the stalled exercises above first.")
+            }
         }
         // How long things take him (Claude, 20 Dec: estimates from his real time per set and changeover).
         let pace = DurationModel.learn(input.workouts.filter { ($0.startedAt ?? .distantPast) >= now.addingTimeInterval(-183 * 86400) })
@@ -348,7 +357,8 @@ public enum ContextPack {
             }
         }
         if !machine.isEmpty {
-            out += ["", "## Cardio machine sets", "", "Timed sets on bikes and rowers logged in the app, newest first.", ""]
+            out += ["", "## Cardio machine sets", "", "Timed sets on bikes and rowers logged in the app, newest first, with the level and "
+                    + "cadence he logged (plan them with TargetLevel and TargetCadenceRpm).", ""]
             out += machine.prefix(15)
         }
         let pairs = SupersetHistory.lines(input.workouts, now: now)
@@ -358,12 +368,14 @@ public enum ContextPack {
                     + "about shared dumbbells or one stack with two setups when a plan is saved (save_plan warnings).", ""]
             out += pairs
         }
-        let pain = PainLog.entries(input.workouts, since: now.addingTimeInterval(-28 * 86400))
+        // Pain watch (Claude, 20 Dec): the last 14 days per exercise, during (0-10) and the next morning.
+        let pain = PainLog.watch(input.workouts, library: input.library.exercises, now: now, calendar: c)
         if !pain.isEmpty {
-            out += ["", "## Pain, last 4 weeks", "",
-                    "Exercises he tagged with pain, scored 0-10 during and at the next morning's check-in, newest first. The "
-                    + "physio's limit is 2-3/10: back off anything over it.", ""]
-            out += PainLog.lines(pain, calendar: c)
+            out += ["", "## Pain watch", "",
+                    "Exercises tagged Pain, scored, or pain-tracked (library painTracked) in the last 14 days, oldest to newest: "
+                    + "score during, then the next morning. The physio's limit is 2-3/10: back off anything flagged OVER or RISING "
+                    + "(scores going up session to session).", ""]
+            out += pain
         }
         out += ["", "## Working sets per muscle, last 7 days", "",
                 "Completed working sets: primary muscles count 1, secondary 0.5. Targets are his, set in the app or with edit_library "

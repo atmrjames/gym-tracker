@@ -121,7 +121,7 @@ public enum PlanParser {
                                 weightMode: weightMode, sideMode: sideMode, setType: setType, setNo: setNo,
                                 targetReps: reps, targetWeightKg: weight, targetDurationS: duration, targetRIR: rir,
                                 restS: rest, cue: text("Cue"), progression: text("Progression"), planNote: text("PlanNote"),
-                                sideRestS: sideRest))
+                                sideRestS: sideRest, targetLevel: double("TargetLevel"), targetCadenceRpm: double("TargetCadenceRpm")))
         }
         guard rows.count == table.rows.count else { return PlanImport(plan: nil, issues: issues) }
 

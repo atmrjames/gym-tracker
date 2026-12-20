@@ -261,6 +261,10 @@ public struct ExerciseRef: Equatable, Codable, Sendable {
     public var progression: Progression? = nil
     /// How it's set up: seat height, pin, handle, which setup (Claude, 20 Dec). Shown when it starts.
     public var setup: String? = nil
+    /// Asked for pain 0-10 during it and the next morning (Claude, 20 Dec), without needing the Pain tag.
+    public var painTracked: Bool? = nil
+    /// The equipment setup it's done on, by name ("High pulley"), so that setup's photos show with it.
+    public var setupName: String? = nil
     public var defaultRestS: Int?
     public var precautions: String?
     public var notes: String?

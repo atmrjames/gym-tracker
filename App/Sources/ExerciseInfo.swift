@@ -143,18 +143,26 @@ struct MuscleRows: View {
 /// The machine's photos, from Settings › Gym equipment (James, 15 Dec).
 struct EquipmentPhotos: View {
     let exercise: Exercise
+    /// Only the photos of the setup it's done on (exercise.setupName), smaller: on the exercise card as it starts.
+    var setupOnly = false
+    var height: CGFloat = 120
 
     var body: some View {
-        // Every photo of every piece it uses; a setup's own photos first when it was done on that setup.
+        // Every photo of every piece it uses; the photos of its own setup (Claude, 20 Dec: setupName) first.
+        let mine = exercise.setupName?.lowercased()
         let photos = (exercise.equipment ?? []).flatMap { e in
-            e.orderedPhotos.filter { p in p.setupName == nil || exercise.equipmentNames.contains(p.setupName!) }
-                .compactMap { p in p.data.flatMap(UIImage.init(data:)).map { (p.setupName ?? e.name, $0, p.uid) } }
+            e.orderedPhotos.filter { p in
+                setupOnly ? (mine != nil && p.setupName?.lowercased() == mine)
+                    : p.setupName == nil || exercise.equipmentNames.contains(p.setupName!) || p.setupName?.lowercased() == mine
+            }
+            .sorted { ($0.setupName?.lowercased() == mine ? 0 : 1) < ($1.setupName?.lowercased() == mine ? 0 : 1) }
+            .compactMap { p in p.data.flatMap(UIImage.init(data:)).map { (p.setupName ?? e.name, $0, p.uid) } }
         }
         if !photos.isEmpty {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack {
                     ForEach(photos, id: \.2) { name, image, _ in
-                        Image(uiImage: image).resizable().scaledToFill().frame(width: 160, height: 120)
+                        Image(uiImage: image).resizable().scaledToFill().frame(width: height * 4 / 3, height: height)
                             .clipShape(.rect(cornerRadius: 10)).accessibilityLabel(name)
                     }
                 }
@@ -387,6 +395,12 @@ struct CoachingSection: View {
             }
             TextField("Next time (e.g. go up to 9 kg)", text: text(\.nextTime), axis: .vertical)
             TextField("Setup (seat, pin, handle)", text: text(\.setup), axis: .vertical)
+            // Pain 0-10 asked during it and the next morning, without tagging it each time (Claude, 20 Dec).
+            Toggle("Track pain", isOn: Binding(get: { exercise.painTracked == true }, set: {
+                exercise.painTracked = $0 ? true : nil
+                try? context.save()
+                Exporter.shared.schedule()
+            }))
         }
         .task(id: exercise.uid) {
             let store = GymStore(context)
