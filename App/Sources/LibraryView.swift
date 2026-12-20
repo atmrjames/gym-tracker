@@ -543,6 +543,12 @@ struct PainTrend: View {
                     }
                 }
                 .chartYScale(domain: 0...10)
+                // Days only: with a day or two of data the default labels showed hours ("19 Dec at 10").
+                .chartXAxis {
+                    AxisMarks(values: .stride(by: .day, count: max(1, (points.count + 5) / 6))) {
+                        AxisGridLine(); AxisValueLabel(format: .dateTime.day().month(.abbreviated))
+                    }
+                }
                 .frame(height: 160)
                 if let last = points.last, last.score > PainLog.limit {
                     Label("Last score \(last.score)/10 is over the physio's 2-3/10 limit", systemImage: "exclamationmark.triangle.fill")
