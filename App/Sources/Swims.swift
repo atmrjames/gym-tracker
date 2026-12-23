@@ -432,7 +432,7 @@ struct SwimLogSections: View {
             }
             .disabled(store.book.plans.isEmpty)
             if log.edited {
-                Button("Undo my corrections", systemImage: "arrow.uturn.backward", role: .destructive) { store.edit(log.id) { $0.match($0.plan) } }
+                Button("Undo my corrections", systemImage: "arrow.uturn.backward", role: .destructive) { store.edit(log.id) { $0.undoCorrections() } }
             }
             if log.plan != nil {
                 Button("Remove the plan", systemImage: "xmark") { store.edit(log.id) { $0.match(nil); $0.edited = true } }
@@ -566,7 +566,9 @@ struct SwimSectionEditor: View {
             if !r.isEmpty {
                 Section {
                     ForEach(Array(r), id: \.self) { n in length(log, n, number: n - r.lowerBound + 1, last: n == r.upperBound - 1) }
-                } header: { Text("Lengths") } footer: { if r.count > 1 { Text("Hold a length to start a new section after it.") } }
+                } header: { Text("Lengths") } footer: {
+                    Text("If the Watch missed a turn, hold the length to split it in two. Its time and strokes are shared evenly." + (r.count > 1 ? " Hold a length to start a new section after it, too." : ""))
+                }
             }
             if i + 1 < log.sections.count {
                 Section { Button("Join with the next section", systemImage: "arrow.triangle.merge") { saveNote(); edit { log, i in log.mergeNext(i) }; loadNote() } }
@@ -580,14 +582,34 @@ struct SwimSectionEditor: View {
     }
 
     private func length(_ log: SwimLog, _ n: Int, number: Int, last: Bool) -> some View {
-        let l = log.lengths[n]
-        return HStack(spacing: 10) {
+        let l = log.lengths[n], parts = log.parts(n)
+        return VStack(alignment: .leading, spacing: 6) {
+            lengthFigures(l, number: number, split: parts != nil)
+            if log.looksMerged(n) {
+                Button("Looks like two lengths. Split it?", systemImage: "square.split.2x1") { withAnimation { edit { log, _ in log.splitLength(n) } } }
+                    .font(.caption.weight(.semibold)).buttonStyle(.borderless)
+            }
+        }
+        .contentShape(.rect)
+        .contextMenu {
+            if let parts {
+                Button("Join back into one length", systemImage: "arrow.triangle.merge") { edit { log, _ in log.joinLength(n) } }
+                if parts < SwimSplit.maxParts { Button("Split into \(parts + 1) lengths", systemImage: "square.split.2x1") { edit { log, _ in log.splitLength(n) } } }
+            } else {
+                Button("Split into two lengths", systemImage: "square.split.2x1") { edit { log, _ in log.splitLength(n) } }
+            }
+            if !last { Button("New section after this length", systemImage: "scissors") { edit { log, i in log.split(i, after: number) } } }
+        }
+    }
+
+    private func lengthFigures(_ l: SwimLength, number: Int, split: Bool) -> some View {
+        HStack(spacing: 10) {
             Text("\(number)").font(.caption.bold()).foregroundStyle(.secondary).frame(width: 24)
             Text(SwimText.clock(l.seconds)).font(.subheadline.weight(.semibold))
-            Text(l.stroke?.label ?? "").font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            Text([l.stroke?.label, split ? "split" : nil].compactMap { $0 }.joined(separator: ", ")).font(.caption).foregroundStyle(.secondary).lineLimit(1)
             Spacer(minLength: 0)
             Group {
-                if let c = l.strokes { Text("\(Int(c)) strokes").foregroundStyle(.secondary) }
+                if let c = l.strokes { Text("\(Int(c.rounded())) strokes").foregroundStyle(.secondary) }
                 if let w = l.swolf { Text("SWOLF \(Int(w.rounded()))").foregroundStyle(.secondary) }
                 // Not a Label: a list gives its icon a wide column, which wrapped the heart rate onto two lines.
                 if let hr = l.avgHR {
@@ -599,9 +621,6 @@ struct SwimSectionEditor: View {
             .font(.caption).fixedSize()
         }
         .monospacedDigit()
-        .contextMenu {
-            if !last { Button("New section after this length", systemImage: "scissors") { edit { log, i in log.split(i, after: number) } } }
-        }
     }
 
     private func edit(_ change: (inout SwimLog, Int) -> Void) {

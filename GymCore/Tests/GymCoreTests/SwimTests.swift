@@ -214,4 +214,66 @@ import Testing
         let p = plan((0..<30).map { _ in (.normal, 10, 20) })
         #expect(SwimMatch.sections(swim(sets), plan: p).map(\.lengths) == Array(repeating: 10, count: 30))
     }
+
+    /// His swim of 23 Dec: the first two lengths recorded as one, of 76 s and 26 strokes.
+    private var merged: [SwimLength] {
+        var l = swim([(1, 0), (2, 40), (8, 0)])
+        l[0] = SwimLength(start: l[0].start.addingTimeInterval(-46), end: l[0].end, stroke: .freestyle, strokes: 26, swolf: 101, avgHR: 85, maxHR: 90)
+        return l
+    }
+
+    @Test func aMergedLengthSplitsInTwoAndJoinsBack() {
+        var l = log(merged, nil)
+        let before = l
+        #expect(l.sections.map(\.lengths) == [3, 8])
+        #expect(l.looksMerged(0) && !l.looksMerged(1))
+        l.splitLength(0)
+        #expect(l.lengths.count == 12 && l.sections.map(\.lengths) == [4, 8])
+        #expect(l.lengths[0].seconds == 38 && l.lengths[0].strokes == 13 && l.lengths[0].swolf == 51 && l.lengths[0].avgHR == 85)
+        #expect(l.lengths[1].end == before.lengths[0].end && l.lengths[2] == before.lengths[1])
+        #expect(l.total.distanceM == 300 && l.total.swimS == before.total.swimS && l.total.strokes == before.total.strokes)
+        #expect(l.parts(0) == 2 && l.parts(1) == 2 && l.parts(2) == nil && !l.looksMerged(0) && l.edited)
+        l.splitLength(1)
+        #expect(l.parts(0) == 3 && l.lengths.count == 13 && l.sections.map(\.lengths) == [5, 8])
+        l.joinLength(2)
+        #expect(l.lengths == before.lengths && l.sections == before.sections && l.splits == nil)
+    }
+
+    @Test func joiningAcrossSectionsKeepsTheCount() {
+        var l = log(merged, nil)
+        l.splitLength(0)
+        l.split(0, after: 1)          // a new section starts between the two halves
+        l.split(1, after: 1)
+        #expect(l.sections.map(\.lengths) == [1, 1, 2, 8])
+        l.joinLength(1)
+        #expect(l.sections.map(\.lengths) == [1, 2, 8] && l.lengths == merged)
+    }
+
+    @Test func aSplitOutlastsReadingTheSwimAgain() throws {
+        var l = log(merged, plan([(.warmUp, 4, 40), (.normal, 8, 0)]))
+        l.splitLength(0)
+        l.sections[0].type = .push
+        var again = merged
+        again[0].avgHR = 88
+        l.update(lengths: again, readAt: t0)
+        #expect(l.lengths.count == 12 && l.lengths[1].avgHR == 88 && l.sections[0].type == .push && l.parts(0) == 2)
+        #expect(try JSONDecoder().decode(SwimLog.self, from: JSONEncoder().encode(l)) == l)
+        l.match(l.plan)
+        #expect(l.sections.map(\.lengths) == [4, 8])
+        // Recorded differently now: the split no longer fits, so it goes.
+        l.update(lengths: swim([(3, 40), (8, 0)]), readAt: t0)
+        #expect(l.splits == nil && l.lengths.count == 11 && l.sections.map(\.lengths).reduce(0, +) == 11)
+
+        l = log(merged, nil)
+        l.splitLength(0)
+        l.undoCorrections()
+        #expect(l.lengths == merged && l.splits == nil && !l.edited && l.sections.map(\.lengths) == [3, 8])
+    }
+
+    @Test func aSwimSavedBeforeSplitsStillOpens() throws {
+        let l = log(merged, nil)
+        let json = try JSONEncoder().encode(l)
+        #expect(!String(decoding: json, as: UTF8.self).contains("splits"))
+        #expect(try JSONDecoder().decode(SwimLog.self, from: json) == l)
+    }
 }
