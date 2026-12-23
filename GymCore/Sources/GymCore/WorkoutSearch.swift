@@ -38,16 +38,30 @@ public enum WorkoutSearch {
         }
     }
 
-    public static func matches(_ q: Query, title: String, exercises: [String], date: Date?, calendar: Calendar) -> Bool {
-        if q.day != nil || q.month != nil || q.year != nil || q.weekday != nil {
-            guard let date else { return false }
-            let c = calendar.dateComponents([.year, .month, .day, .weekday], from: date)
-            if let d = q.day, d != c.day { return false }
-            if let m = q.month, m != c.month { return false }
-            if let y = q.year, y != c.year { return false }
-            if let w = q.weekday, w != c.weekday { return false }
+    static func onDate(_ q: Query, _ date: Date?, calendar: Calendar) -> Bool {
+        guard q.day != nil || q.month != nil || q.year != nil || q.weekday != nil else { return true }
+        guard let date else { return false }
+        let c = calendar.dateComponents([.year, .month, .day, .weekday], from: date)
+        return (q.day ?? c.day) == c.day && (q.month ?? c.month) == c.month && (q.year ?? c.year) == c.year
+            && (q.weekday ?? c.weekday) == c.weekday
+    }
+
+    /// The items that match, in the order given. Each distinct name is looked at once: years of workouts share a
+    /// few hundred exercises.
+    public static func find<T>(_ raw: String, in items: [T], calendar: Calendar, name: (T) -> String,
+                               exercises: (T) -> [String], date: (T) -> Date?) -> [T] {
+        let q = Query(raw)
+        var known: [String: Bool] = [:]
+        func hit(_ candidate: String) -> Bool {
+            if let k = known[candidate] { return k }
+            let m = ExerciseSearch.matches(q.text, name: candidate)
+            known[candidate] = m
+            return m
         }
-        return q.text.isEmpty || ExerciseSearch.matches(q.text, name: title, aliases: exercises)
+        return items.filter { item in
+            onDate(q, date(item), calendar: calendar)
+                && (q.text.isEmpty || hit(name(item)) || exercises(item).contains(where: hit))
+        }
     }
 }
 

@@ -62,10 +62,11 @@ struct SpokenTests {
 
 struct WorkoutSearchTests {
     private var calendar: Calendar { var c = Calendar(identifier: .gregorian); c.timeZone = TimeZone(identifier: "Australia/Melbourne")!; return c }
-    private func hit(_ query: String) -> Bool {
+    private func hit(_ query: String, dated: Bool = true) -> Bool {
         // Monday 14 December 2026
-        WorkoutSearch.matches(.init(query), title: "Push day", exercises: ["Machine Bench Press", "Lat Pulldown"],
-                              date: calendar.date(from: DateComponents(year: 2026, month: 12, day: 14, hour: 18)), calendar: calendar)
+        let date = dated ? calendar.date(from: DateComponents(year: 2026, month: 12, day: 14, hour: 18)) : nil
+        return !WorkoutSearch.find(query, in: ["Push day"], calendar: calendar, name: { $0 },
+                                   exercises: { _ in ["Machine Bench Press", "Lat Pulldown"] }, date: { _ in date }).isEmpty
     }
 
     @Test(arguments: ["push", "chest press", "lat pull", "december", "14 dec", "Dec 14th 2026", "monday", "lat pulldown december",
@@ -76,8 +77,8 @@ struct WorkoutSearchTests {
     func leavesOut(_ query: String) { #expect(!hit(query)) }
 
     @Test func noDate() {
-        #expect(!WorkoutSearch.matches(.init("december"), title: "Push", exercises: [], date: nil, calendar: calendar))
-        #expect(WorkoutSearch.matches(.init("push"), title: "Push", exercises: [], date: nil, calendar: calendar))
+        #expect(!hit("december", dated: false))
+        #expect(hit("push", dated: false))
     }
 
     @Test func closestExerciseFirst() {
