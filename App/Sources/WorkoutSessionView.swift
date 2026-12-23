@@ -799,7 +799,7 @@ struct ExerciseRows: View {
             sets
             if compact {
                 Button("Show less", systemImage: "chevron.up") { withAnimation(.smooth(duration: 0.25)) { opened = false } }
-                    .font(.footnote).foregroundStyle(.secondary)
+                    .font(.footnote).foregroundStyle(.secondary).quietCell(WorkoutEdit.isWarmUp(entry))
             }
         }
         if let note = entry.notes {
@@ -809,6 +809,7 @@ struct ExerciseRows: View {
             }
             .buttonStyle(.borderless)
             .accessibilityHint("Edits the note")
+            .quietCell(WorkoutEdit.isWarmUp(entry))
         }
     }
 
@@ -884,7 +885,7 @@ struct ExerciseRows: View {
         }
         if active && entry.orderedSets.allSatisfy({ $0.status != .planned })
             && entry.orderedSets.contains(where: { $0.status == .completed }) {
-            ExerciseFeedback(entry: entry)
+            ExerciseFeedback(entry: entry).quietCell(WorkoutEdit.isWarmUp(entry))
         }
     }
 }
@@ -918,11 +919,12 @@ struct ExerciseHeader: View {
         let precaution = entry.exercise?.precautions
         let eachSide = (entry.sideModeRaw ?? entry.exercise?.sideModeRaw) == SideMode.eachSide.rawValue
         let grouped = entry.block.map { $0.kindRaw != BlockType.single.rawValue } ?? false
+        let warmUp = WorkoutEdit.isWarmUp(entry)
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 10) {
                 ExerciseIcon(exercise: entry.exercise, name: entry.exerciseName)
-                // One size for every header: it shrank where the row was tight, so some looked bigger than others (James, 17 Dec).
-                Text(entry.exerciseName).font(.title3.bold()).foregroundStyle(.tint).lineLimit(2)
+                // One size for every header (a warm-up's a step down, James, 24 Dec): it shrank where the row was tight, so some looked bigger than others (James, 17 Dec).
+                Text(entry.exerciseName).font(warmUp ? .headline : .title3.bold()).foregroundStyle(.tint).lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
                 // Low or Avoid by the name; Preferred isn't worth the room here.
                 if entry.exercise?.preferenceRaw != ExercisePreference.preferred.rawValue { PriorityTag(exercise: entry.exercise, iconOnly: true) }
@@ -1022,7 +1024,7 @@ struct ExerciseHeader: View {
                     .font(.footnote).foregroundStyle(.secondary)
             }
         }
-        .padding(.vertical, 8).padding(.horizontal, 10)
+        .padding(.vertical, warmUp ? 4 : 8).padding(.horizontal, 10)
         // No grey band any more, in either view (James, 18 Dec: the headers stand out enough).
         // Press and hold, then drag: it can go anywhere, in or out of a superset (James, 14, 15 and 17 Dec).
         .gesture(HoldAndDrag(entry: entry, whole: false, workout: workout, reorder: reorder, context: context))
@@ -1047,6 +1049,7 @@ struct ExerciseHeader: View {
                 Session.setSideRest($0, entry: entry, context); LiveWorkout.update(workout)
             }
         }
+        .quietCell(warmUp)
     }
 }
 
@@ -1170,9 +1173,9 @@ struct SetRow: View {
         (measurement == .repsWeight && self.set.kind != .mobility) || self.set.targetWeightKg != nil || self.set.weightKg != nil
     }
     private var timed: Bool { self.set.isTimed }
-    /// Ramp sets sit back from the working sets (James, 24 Dec): smaller, greyer numbers on a shorter, greyer cell.
+    /// Ramps, warm-ups and stretches sit back from the working sets (James, 24 Dec): smaller, greyer numbers on a shorter, greyer cell.
     /// What you tap reaches past what's drawn, so it stays easy to hit.
-    private var quiet: Bool { self.set.kind == .ramp }
+    private var quiet: Bool { self.set.kind != .working }
     private var highlighted: Bool { isNext && active }
 
     var body: some View {
@@ -1191,7 +1194,7 @@ struct SetRow: View {
                     Spacer()
                     toggle("checkmark.circle.fill", .green, label: "Logged, tap to undo") { Session.undo(self.set, in: workout, context) }
                 case .skipped:
-                    Text(Self.target(self.set)).strikethrough().foregroundStyle(.secondary)
+                    Text(Self.target(self.set)).font(quiet ? .subheadline : .body).strikethrough().foregroundStyle(.secondary)
                     Spacer()
                     toggle("forward.end.circle.fill", .orange, label: "Skipped, tap to undo") { Session.skip(self.set, false, context) }
                 case .planned:
@@ -1199,7 +1202,7 @@ struct SetRow: View {
                     if active || workout.status == .planned {
                         if timed && self.set.isStretch {
                             // No timer on a stretch at all (James, 20 Dec): just how long to hold, then tick it off.
-                            Text(Self.target(self.set, rir: false)).font(.body).foregroundStyle(.secondary)
+                            Text(Self.target(self.set, rir: false)).font(quiet ? .subheadline : .body).foregroundStyle(.secondary)
                         } else if timed {
                             // A proper time picker rather than typed seconds (James, 14 Dec).
                             Button { pickingTime = true } label: {
@@ -1326,8 +1329,7 @@ struct SetRow: View {
             prefill()
         }
         // Outermost: further in, the list drew the plain cell instead.
-        .listRowBackground(quiet ? RampCell() : nil)
-        .listRowInsets(.vertical, quiet ? 4 : nil)
+        .quietCell(quiet)
     }
 
     /// What's typed is kept on the planned set, so the floating bar's Log (and the Watch, and the Live
@@ -1449,20 +1451,27 @@ struct SetRow: View {
     }
 }
 
-/// How a row's number boxes look: a ramp set's are smaller, and grey until it's the set up next.
+/// How a row's number boxes look: a ramp or warm-up set's are smaller, and grey until it's the set up next.
 enum QuietNumbers { case normal, small, smallAndGrey }
 
 extension EnvironmentValues {
     @Entry var quietNumbers = QuietNumbers.normal
 }
 
-/// A ramp set's cell: the card's own colour, part way to the page behind it, so it recedes in light and dark mode.
-struct RampCell: View {
+/// A ramp or warm-up's cell: the card's own colour, part way to the page behind it, so it recedes in light and dark mode.
+struct QuietCell: View {
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         // Less in dark mode: the page is black there, and nearer to it the cell looked like a gap in the card.
         Color(.secondarySystemGroupedBackground).overlay(Color(.systemGroupedBackground).opacity(scheme == .dark ? 0.35 : 0.7))
+    }
+}
+
+extension View {
+    /// A shorter, greyer list cell, for ramps and warm-ups. Put it last on a row: further in, the list ignores it.
+    func quietCell(_ on: Bool = true) -> some View {
+        listRowBackground(on ? QuietCell() : nil).listRowInsets(.vertical, on ? 4 : nil)
     }
 }
 
@@ -1770,6 +1779,7 @@ struct WarmUpLine: View {
         }
         .padding(.horizontal, 10)
         .accessibilityElement(children: .combine)
+        .quietCell()
     }
 }
 
@@ -1807,11 +1817,11 @@ private struct TimelineChunk: View {
             // RIR and quick notes, as in the plan's order.
             if chunk.last, active, chunk.entry.orderedSets.allSatisfy({ $0.status != .planned }),
                chunk.entry.orderedSets.contains(where: { $0.status == .completed }) {
-                ExerciseFeedback(entry: chunk.entry)
+                ExerciseFeedback(entry: chunk.entry).quietCell(WorkoutEdit.isWarmUp(chunk.entry))
             }
             if compact && opened {
                 Button("Show less", systemImage: "chevron.up") { withAnimation(.smooth(duration: 0.25)) { opened = false } }
-                    .font(.footnote).foregroundStyle(.secondary)
+                    .font(.footnote).foregroundStyle(.secondary).quietCell(WorkoutEdit.isWarmUp(chunk.entry))
             }
         }
     }

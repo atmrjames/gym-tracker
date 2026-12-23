@@ -826,8 +826,8 @@ struct WorkoutDetailView: View {
                                 }
                             }
                             // Ramps and warm-ups in a lower contrast, so the working sets stand out (James, 14 Dec);
-                            // ramps a size smaller too (James, 24 Dec).
-                            .font(set.kind == .ramp ? .subheadline : .body)
+                            // a size smaller too (James, 24 Dec).
+                            .font(set.kind == .working ? .body : .subheadline)
                             .foregroundStyle(set.statusRaw == SetStatus.skipped.rawValue ? AnyShapeStyle(.tertiary)
                                              : set.kind == .working ? AnyShapeStyle(.primary) : AnyShapeStyle(.secondary))
                         }

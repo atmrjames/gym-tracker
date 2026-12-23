@@ -690,10 +690,10 @@ struct WorkoutEditForm: View {
                         Image(systemName: "pencil").foregroundStyle(.secondary)
                     }
                 }
-                // Ramps sit back here as in the workout (James, 24 Dec).
-                .font(set.kind == .ramp ? .subheadline : .body)
-                .foregroundStyle(set.kind == .ramp ? .secondary : .primary)
-                .listRowBackground(set.kind == .ramp ? RampCell() : nil)
+                // Ramps and warm-ups sit back here as in the workout (James, 24 Dec).
+                .font(set.kind != .working ? .subheadline : .body)
+                .foregroundStyle(set.kind != .working ? .secondary : .primary)
+                .quietCell(set.kind != .working)
             }
             .onDelete { offsets in
                 let sets = extra + entry.orderedSets
