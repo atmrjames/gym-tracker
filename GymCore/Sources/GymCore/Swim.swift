@@ -558,6 +558,10 @@ public struct SwimBook: Codable, Equatable, Sendable {
                 + (log.plan == nil ? ", no plan" : ""))
             for i in log.sections.indices { out.append("  - " + log.line(i)) }
         }
+        let types = typeLines(calendar: calendar)
+        if !types.isEmpty {
+            out += ["", "Like with like, newest first (only swims whose sections have types; judge a push against pushes, not the whole swim):"] + types
+        }
         return out
     }
 

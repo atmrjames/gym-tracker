@@ -161,6 +161,7 @@ enum GymActions {
         let status = ActivityLog.shared.status
         let live = active(context)
         var s = WidgetSnapshot()
+        s.day = Calendar.current.startOfDay(for: .now)
         s.active = status.active
         s.days = status.recent + [status.today]
         s.restDue = status.restDue
@@ -189,16 +190,18 @@ enum GymActions {
         // A planned workout counts for its day too, not only a day marked on the calendar (20 Dec: a plan for
         // Monday left Monday blank).
         let planned = ((try? context.fetch(FetchDescriptor<Workout>(predicate: #Predicate { $0.statusRaw == "planned" }))) ?? [])
-        s.nextDays = (1...4).map { i in
+        let ahead = (1...7).map { i in
             let day = cal.date(byAdding: .day, value: i, to: today)!
             if let plan = PlanStore.shared.plan(for: day) {
-                return WidgetSnapshot.NextDay(symbol: plan.style.symbol, rgb: GymActions.rgb(plan.style), date: day, label: plan.label)
+                return WidgetSnapshot.NextDay(symbol: plan.style.symbol, rgb: GymActions.rgb(plan.style), date: day, label: plan.label, rest: plan.isRestLike)
             }
             if let w = planned.first(where: { $0.plannedFor == DayPlan.key(day) }) {
                 return WidgetSnapshot.NextDay(symbol: ActivityStyle.gym.symbol, rgb: GymActions.rgb(.gym), date: day, label: w.name)
             }
             return WidgetSnapshot.NextDay(symbol: nil, rgb: nil, date: day, label: nil)
         }
+        s.nextDays = Array(ahead.prefix(4))
+        s.laterDays = Array(ahead.dropFirst(4))   // for when the days move on without the app
         let todayPlan = PlanStore.shared.plan(for: .now)
         let resting = status.restDue && todayPlan == nil || todayPlan?.isRestLike == true
         s.hideStart = live == nil && (status.today || resting)

@@ -17,6 +17,8 @@ struct HeartRateChart: View {
     @State private var points: [HeartRate.Reading]?
     @State private var spans: [BlockTimes.Span] = []
     @State private var selected: Date?
+    /// What's switched on beside a swim's heart rate, kept for the next swim.
+    @AppStorage("swim.chart.measures") private var measuresOn = ""
 
     private let zones = HeartZones.mine
 
@@ -162,6 +164,8 @@ struct HeartRateChart: View {
             span?.marks.filter { abs($0.time.timeIntervalSince(t)) < 90 }.min { abs($0.time.timeIntervalSince(t)) < abs($1.time.timeIntervalSince(t)) }
         }
 
+        let traces = swimTraces
+
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .firstTextBaseline) {
                 if let current {
@@ -178,6 +182,7 @@ struct HeartRateChart: View {
                              + current.date.formatted(date: .omitted, time: .shortened)))
                             .font(.caption).foregroundStyle(.secondary).lineLimit(3)
                             .fixedSize(horizontal: false, vertical: true)   // wraps, not "…" (James, 15 Dec)
+                        if let t = selected, let text = traceText(t, traces) { Text(text).font(.caption.weight(.semibold).monospacedDigit()) }
                     }
                 } else {
                     stat("Average", avg)
@@ -188,6 +193,8 @@ struct HeartRateChart: View {
             .frame(minHeight: 56, alignment: .topLeading)
             // Time in each zone just under the average and peak, above the line (James, 15 Dec).
             zoneBar(counted.count > 2 ? counted : points)
+
+            if swim != nil { measurePicker }
 
             Chart {
                 ForEach(spans) { s in
@@ -211,12 +218,13 @@ struct HeartRateChart: View {
                 }
                 ForEach(segments(points)) { seg in
                     ForEach(seg.points, id: \.date) { p in
-                        LineMark(x: .value("Time", p.date), y: .value("bpm", p.bpm), series: .value("Segment", seg.id))
+                        LineMark(x: .value("Time", p.date), y: .value("bpm", p.bpm), series: .value("Segment", "\(seg.id)"))
                             .foregroundStyle(HeartZones.colour(seg.zone))
                             .lineStyle(StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round))
                             .interpolationMethod(.monotone)   // never overshoots a zone edge
                     }
                 }
+                ForEach(traces) { traceLines($0, lo: lo, hi: hi) }
                 // Each set where it was logged, along the foot of the chart: ramps hollow, working sets filled.
                 ForEach(spans) { s in
                     ForEach(s.marks) { m in
@@ -251,6 +259,16 @@ struct HeartRateChart: View {
             }
             .chartYScale(domain: lo...hi)
             .chartXSelection(value: $selected)
+            .chartYAxis {
+                AxisMarks()
+                // One measure alone gets its own scale on the left; two would only confuse, so their values are read
+                // by dragging.
+                if traces.count == 1, let t = traces.first {
+                    AxisMarks(position: .leading, values: [0, 0.5, 1].map { Self.height($0, lo, hi) }) { v in
+                        AxisValueLabel { Text(t.measure.text(t.trace.value(at: Double(v.index) / 2), unit: false)).foregroundStyle(t.measure.colour) }
+                    }
+                }
+            }
             .chartXAxis { AxisMarks(values: .stride(by: .minute, count: axisStep)) { _ in AxisGridLine(); AxisValueLabel(format: .dateTime.hour().minute()) } }
             .frame(height: 180)
             .sensoryFeedback(.selection, trigger: span?.id)
@@ -258,6 +276,74 @@ struct HeartRateChart: View {
             if !bands.isEmpty { swimKey(bands) }
         }
         .padding(.vertical, 4)
+    }
+
+    // MARK: Speed, SWOLF and strokes with a swim's heart rate (James, 24 Dec)
+
+    private struct Trace: Identifiable {
+        var measure: SwimMeasure
+        var trace: SwimTrace
+        var id: SwimMeasure { measure }
+    }
+
+    private var shown: Set<SwimMeasure> { Set(measuresOn.split(separator: ",").compactMap { SwimMeasure(rawValue: String($0)) }) }
+
+    private var swimTraces: [Trace] {
+        guard let swim else { return [] }
+        let on = shown
+        return SwimMeasure.allCases.filter(on.contains).compactMap { m in SwimTrace(m, of: swim).map { Trace(measure: m, trace: $0) } }
+    }
+
+    /// A measure's 0 to 1 on the bpm scale, clear of the section numbers along the top.
+    private static func height(_ place: Double, _ lo: Double, _ hi: Double) -> Double { lo + (0.06 + 0.72 * place) * (hi - lo) }
+
+    /// Flat across each length, as a length has one value, and broken at the rests.
+    @ChartContentBuilder
+    private func traceLines(_ t: Trace, lo: Double, hi: Double) -> some ChartContent {
+        ForEach(Array(t.trace.runs.enumerated()), id: \.offset) { n, run in
+            ForEach(Array(run.enumerated()), id: \.offset) { _, step in
+                let y = Self.height(t.trace.place(step.value), lo, hi)
+                LineMark(x: .value("Time", step.start), y: .value("bpm", y), series: .value("Segment", "\(t.measure.rawValue) \(n)"))
+                    .foregroundStyle(t.measure.colour).lineStyle(t.measure.stroke)
+                LineMark(x: .value("Time", step.end), y: .value("bpm", y), series: .value("Segment", "\(t.measure.rawValue) \(n)"))
+                    .foregroundStyle(t.measure.colour).lineStyle(t.measure.stroke)
+            }
+        }
+    }
+
+    /// The length under the finger: "1:44 /100 m · SWOLF 37".
+    private func traceText(_ t: Date, _ traces: [Trace]) -> String? {
+        guard let swim, !traces.isEmpty, let l = swim.lengths.first(where: { $0.start <= t && t <= $0.end }) else { return nil }
+        return traces.compactMap { x in x.measure.value(l, poolLengthM: swim.poolLengthM).map { x.measure.text($0) } }.joined(separator: " · ")
+    }
+
+    private var measurePicker: some View {
+        HStack(spacing: 8) {
+            ForEach(SwimMeasure.allCases) { m in
+                let on = shown.contains(m)
+                Button {
+                    var now = shown
+                    if on { now.remove(m) } else { now.insert(m) }
+                    measuresOn = SwimMeasure.allCases.filter(now.contains).map(\.rawValue).joined(separator: ",")
+                } label: {
+                    HStack(spacing: 5) {
+                        Line().stroke(m.colour, style: m.stroke).frame(width: 18, height: 3)
+                        Text(m.label)
+                    }
+                    .font(.caption.weight(.semibold)).foregroundStyle(on ? .primary : .secondary)
+                    .padding(.horizontal, 10).padding(.vertical, 6)
+                    .background(on ? AnyShapeStyle(m.colour.opacity(0.22)) : AnyShapeStyle(.quaternary.opacity(0.5)), in: .capsule)
+                    .contentShape(.capsule)
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(on ? .isSelected : [])
+            }
+        }
+        .sensoryFeedback(.selection, trigger: measuresOn)
+    }
+
+    private struct Line: Shape {
+        func path(in r: CGRect) -> Path { Path { $0.move(to: CGPoint(x: r.minX, y: r.midY)); $0.addLine(to: CGPoint(x: r.maxX, y: r.midY)) } }
     }
 
     @ChartContentBuilder

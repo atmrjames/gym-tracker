@@ -201,7 +201,8 @@ import Testing
         let lines = book.contextLines(today: "2026-12-23", calendar: utc)
         #expect(!lines.contains { $0.hasPrefix("- Planned") })
         #expect(lines.contains("- Swum 2026-12-23: 12 lengths, 300 m, 2:00/100 m, resting 0:45"))
-        #expect(lines.last == "  - Push: 4 lengths freestyle, 2:00/100 m, HR 120 (max 130), SWOLF 42 | plan 6 lengths | traffic")
+        #expect(lines.contains("  - Push: 4 lengths freestyle, 2:00/100 m, HR 120 (max 130), SWOLF 42 | plan 6 lengths | traffic"))
+        #expect(lines.last == "- Push freestyle: 2026-12-23 4 lengths, 2:00/100 m, HR 120, SWOLF 42")
         #expect(SwimBook().contextLines(today: "2026-12-23").isEmpty)
 
         var b = Backup(exportedAt: t0, library: [], workouts: [])
@@ -275,5 +276,52 @@ import Testing
         let json = try JSONEncoder().encode(l)
         #expect(!String(decoding: json, as: UTF8.self).contains("splits"))
         #expect(try JSONDecoder().decode(SwimLog.self, from: json) == l)
+    }
+
+    // MARK: Like with like, and the chart's measures
+
+    private func typed(_ day: Int, pushS: Double, normalS: Double = 30) -> SwimLog {
+        var l = swim([(4, 30), (8, 30), (2, 20), (2, 20)])
+        for i in l.indices { l[i].end = l[i].start.addingTimeInterval(i >= 12 ? pushS : normalS); l[i].swolf = 12 + l[i].seconds }
+        let shift = Double(day) * 86_400
+        for i in l.indices { l[i].start += shift; l[i].end += shift }
+        var log = SwimLog(id: UUID(), start: t0 + shift, end: l.last!.end, poolLengthM: 25, lengths: l, readAt: t0)
+        for (i, t) in [SwimSectionType.warmUp, .normal, .push, .push].enumerated() { log.sections[i].type = t }
+        return log
+    }
+
+    @Test func sectionsAreComparedByTypeAcrossSwims() {
+        let old = typed(-14, pushS: 25), before = typed(-7, pushS: 23), now = typed(0, pushS: 21)
+        let untyped = log(swim([(8, 30), (8, 0)]), nil)
+        #expect(now.typed && !untyped.typed && untyped.byType.map(\.type) == [.normal])
+        let types = now.byType
+        #expect(types.map(\.type) == [.warmUp, .normal, .push] && types.map(\.setsText) == ["4 lengths", "8 lengths", "2 × 2 lengths"])
+        #expect(types[2].pace == 84 && types[2].swolf == 33 && types[2].avgHR == 120 && types[1].pace == 120)
+
+        var book = SwimBook()
+        for l in [now, untyped, old, before] { book.save(l) }
+        #expect(book.history(.push, .freestyle).map(\.id) == [old.id, before.id, now.id])
+        #expect(book.history(.push, .backstroke).isEmpty)
+        let usual = book.usual(.push, .freestyle, before: now.start)
+        #expect(usual?.swims == 2 && usual?.figures.pace == 96)
+        #expect(types[2].differences(from: usual!.figures) == ["0:12 faster", "SWOLF 3 lower"])
+        #expect(types[1].differences(from: book.usual(.normal, .freestyle, before: now.start)!.figures).isEmpty)
+        #expect(book.usual(.push, .freestyle, before: old.start) == nil)
+        #expect(book.typeLines(calendar: utc).last == "- Push freestyle: 2026-12-23 2 × 2 lengths, 1:24/100 m, HR 120, SWOLF 33; 2026-12-16 2 × 2 lengths, 1:32/100 m, HR 120, SWOLF 35; 2026-12-09 2 × 2 lengths, 1:40/100 m, HR 120, SWOLF 37")
+        #expect(SwimBook(logs: [untyped]).typeLines().isEmpty)
+    }
+
+    @Test func aMeasureIsBrokenAtRestsAndScaledToItsOwnRange() throws {
+        let l = typed(0, pushS: 21)
+        let speed = try #require(SwimTrace(.speed, of: l))
+        #expect(speed.runs.map(\.count) == [4, 8, 2, 2])
+        #expect(speed.low == 25.0 / 30 && speed.high == 25.0 / 21 && speed.place(25.0 / 21) == 1 && speed.place(9) == 1 && speed.place(0) == 0)
+        #expect(SwimMeasure.speed.text(speed.value(at: 1)) == "1:24 /100 m" && SwimMeasure.speed.text(speed.low, unit: false) == "2:00")
+        // Every length the same still has a scale, and nothing recorded has no line.
+        let strokes = try #require(SwimTrace(.strokes, of: l))
+        #expect(strokes.low < 12 && strokes.high > 12)
+        var bare = swim([(4, 0)])
+        for i in bare.indices { bare[i].swolf = nil }
+        #expect(SwimTrace(.swolf, of: log(bare, nil)) == nil)
     }
 }

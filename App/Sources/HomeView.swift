@@ -228,6 +228,7 @@ struct CycleSection: View {
     let log: ActivityLog
 
     var body: some View {
+        let _ = DayClock.shared.today   // redrawn when the day changes
         let status = log.status
         Section {
             VStack(alignment: .leading, spacing: 14) {
@@ -343,7 +344,7 @@ struct NextDaysPlanner: View {
 
     var body: some View {
         let cal = Calendar.current
-        let today = cal.startOfDay(for: .now)
+        let today = DayClock.shared.today
         VStack(alignment: .leading, spacing: 6) {
             Text("Next 4 days").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
             HStack(spacing: 8) {
@@ -412,6 +413,7 @@ struct WeeksChart: View {
     }
 
     var body: some View {
+        let _ = DayClock.shared.today   // redrawn when the day changes
         let bars = self.bars
         VStack(alignment: .leading, spacing: 6) {
             Text("Active days, last 8 weeks").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
@@ -565,7 +567,7 @@ struct PainCheckIn: View {
 
     var body: some View {
         let cal = Calendar.current
-        let yesterday = cal.date(byAdding: .day, value: -1, to: cal.startOfDay(for: .now))!
+        let yesterday = cal.date(byAdding: .day, value: -1, to: DayClock.shared.today)!
         let due = done.prefix(10).filter { w in w.startedAt.map { cal.isDate($0, inSameDayAs: yesterday) } ?? false }
             .flatMap { $0.orderedBlocks.flatMap(\.orderedExercises) }
             .filter { $0.feedbackTags.contains("Pain") || $0.painScore != nil || $0.exercise?.painTracked == true }

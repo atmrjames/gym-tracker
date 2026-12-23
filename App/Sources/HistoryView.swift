@@ -17,6 +17,7 @@ struct HistorySections: View {
     @State private var swims = SwimStore.shared
 
     var body: some View {
+        let _ = DayClock.shared.today   // redrawn when the day changes
         Section {
             MonthCalendar(month: $month, selected: $selectedDay, marks: activity.marks, light: activity.lightDays, styles: activity.dayStyles,
                           lightStyles: activity.lightStyles, planned: plans.plans, edits: plans.edits)
@@ -101,6 +102,10 @@ struct HistorySections: View {
         Section { Color.clear.frame(height: 480).listRowBackground(Color.clear).listRowSeparator(.hidden) }
         .task { await activity.refresh(context.container) }
         .onChange(of: filter) { recentDays = 14 }
+        // Into a new month while showing the old one as the current: move on with it.
+        .onChange(of: DayClock.shared.today) { old, _ in
+            if selectedDay == nil, month == Calendar.current.dateInterval(of: .month, for: old)?.start { month = Self.thisMonth }
+        }
     }
 
     private var filters: [(label: String, style: ActivityStyle)] { ActivityStyle.filters(health: activity.health, keeping: filter) }
@@ -285,6 +290,7 @@ struct ActivityRowLayout: View {
     var pr = false
 
     var body: some View {
+        let _ = DayClock.shared.today   // redrawn when the day changes
         HStack(spacing: 10) {
             ActivityBadge(style: style)
             VStack(alignment: .leading, spacing: 3) {
@@ -488,6 +494,9 @@ struct MonthCalendar: View {
     /// Each month's grid height (4 to 6 rows), so the card's bottom edge moves to fit the month (James, 14 Dec).
     @State private var heights: [Date: CGFloat] = [:]
 
+    /// Watched, so the highlight moves on with the day (James, 24 Dec).
+    private var today: Date { DayClock.shared.today }
+
     var body: some View {
         VStack(spacing: 8) {
             HStack {
@@ -603,19 +612,19 @@ struct MonthCalendar: View {
         let mark = marks[day]
         return Group {
             Text("\(cal.component(.day, from: day))")
-                .font(cal.isDateInToday(day) ? .callout.monospacedDigit().weight(.heavy) : .callout.monospacedDigit())
+                .font(day == today ? .callout.monospacedDigit().weight(.heavy) : .callout.monospacedDigit())
                 .frame(maxWidth: .infinity, minHeight: 32)
-                .foregroundStyle(mark == .gym || mark == .other ? Color.white : cal.isDateInToday(day) ? Color.accentColor : Color.primary)
+                .foregroundStyle(mark == .gym || mark == .other ? Color.white : day == today ? Color.accentColor : Color.primary)
                 .background {
                     switch mark {
                     case .gym: Circle().fill(ActivityStyle.gym.colour)
                     case .other: Circle().fill((styles[day] ?? .other).colour)
                     case .notCounted: Circle().stroke(lightStyles[day]?.colour ?? Color.primary, lineWidth: 2)
                     case nil:
-                        if let edit = edits[DayPlan.key(day)], edit.isRestLike, day < cal.startOfDay(for: .now) {
+                        if let edit = edits[DayPlan.key(day)], edit.isRestLike, day < today {
                             Circle().fill(edit.style.colour.opacity(0.35))
-                        } else if let plan = planned[DayPlan.key(day)], day >= cal.startOfDay(for: .now) {
-                            if plan.isRestLike && cal.isDateInToday(day) {
+                        } else if let plan = planned[DayPlan.key(day)], day >= today {
+                            if plan.isRestLike && day == today {
                                 // Today's rest is confirmed, not just planned: solid.
                                 Circle().fill(plan.style.colour.opacity(0.35))
                             } else {
@@ -635,7 +644,7 @@ struct MonthCalendar: View {
                 // Today: the same square in the accent teal, stronger (James, 12 Dec: no outline), and stronger
                 // still when it's also the selected day.
                 .background {
-                    if cal.isDateInToday(day) {
+                    if day == today {
                         RoundedRectangle(cornerRadius: 10).fill(Color.accentColor.opacity(isSelected ? 0.55 : 0.32))
                             .padding(.horizontal, 2).padding(.vertical, -3)
                     } else if isSelected {
