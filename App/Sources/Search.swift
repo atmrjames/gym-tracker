@@ -30,6 +30,8 @@ struct SearchCatalogue: Sendable {
         var name: String
         var date: Date
         var exercises: [String]
+        /// Those exercises' other names, so a search by one finds the workout too.
+        var otherNames: [String] = []
         var title: String { name.isEmpty ? exercises.prefix(3).joined(separator: ", ") : name }
     }
     /// Most done first.
@@ -45,14 +47,14 @@ struct SearchCatalogue: Sendable {
         _ = try context.fetch(FetchDescriptor<WorkoutExercise>())
         let sets = try context.fetch(FetchDescriptor<WorkoutSet>(predicate: #Predicate { $0.statusRaw == "completed" }))
 
-        struct Use { var block: Int; var order: Int; var name: String }
+        struct Use { var block: Int; var order: Int; var name: String; var aliases: [String] }
         var seen = Set<PersistentIdentifier>()
         var uses: [PersistentIdentifier: [Use]] = [:]
         var doneIn: [PersistentIdentifier: [PersistentIdentifier: Date]] = [:]
         for s in sets {
             guard let e = s.workoutExercise, seen.insert(e.persistentModelID).inserted, let b = e.block, let w = b.workout,
                   w.statusRaw == WorkoutStatus.completed.rawValue else { continue }
-            uses[w.persistentModelID, default: []].append(Use(block: b.order, order: e.order, name: e.exerciseName))
+            uses[w.persistentModelID, default: []].append(Use(block: b.order, order: e.order, name: e.exerciseName, aliases: e.exercise?.aliases ?? []))
             if let x = e.exercise, let d = w.startedAt { doneIn[x.persistentModelID, default: [:]][w.persistentModelID] = d }
         }
         var out = SearchCatalogue()
@@ -63,12 +65,13 @@ struct SearchCatalogue: Sendable {
         }.sorted { ($1.count, $0.name) < ($0.count, $1.name) }
         out.workouts = workouts.compactMap { w in
             guard let date = w.startedAt else { return nil }
+            let used = uses[w.persistentModelID] ?? []
             var names: [String] = []
-            for u in (uses[w.persistentModelID] ?? []).sorted(by: { ($0.block, $0.order) < ($1.block, $1.order) })
+            for u in used.sorted(by: { ($0.block, $0.order) < ($1.block, $1.order) })
             where !names.contains(u.name) { names.append(u.name) }
             let name = w.sourceRaw == WorkoutSource.fitbod.rawValue ? "" : w.name
             guard !(name.isEmpty && names.isEmpty) else { return nil }
-            return WorkoutHit(id: w.uid, name: name, date: date, exercises: names)
+            return WorkoutHit(id: w.uid, name: name, date: date, exercises: names, otherNames: Array(Set(used.flatMap(\.aliases))))
         }.sorted { $0.date > $1.date }
         return out
     }
@@ -78,7 +81,8 @@ struct SearchCatalogue: Sendable {
     }
 
     func workouts(matching text: String) -> [WorkoutHit] {
-        WorkoutSearch.find(text, in: workouts, calendar: .current, name: \.name, exercises: \.exercises, date: \.date)
+        WorkoutSearch.find(text, in: workouts, calendar: .current, name: \.name,
+                           exercises: { $0.exercises + $0.otherNames }, date: \.date)
     }
 
     @MainActor static func exercise(_ uid: UUID, _ context: ModelContext) -> Exercise? {
