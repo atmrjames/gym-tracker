@@ -1184,7 +1184,8 @@ struct SetRow: View {
                     // Tap to correct the reps, weight or time; the timer and what's next stay as they are (James, 15 Dec).
                     Button { editingLogged = true } label: {
                         Text(self.set.summary).font(quiet ? .callout : .title3.weight(.semibold))
-                            .foregroundStyle(quiet ? .secondary : .primary)
+                            // The colour itself: the plain style is a faint version of the button's tint, hard to read.
+                            .foregroundStyle(quiet ? AnyShapeStyle(Color.secondary) : AnyShapeStyle(.primary))
                     }
                     .popover(isPresented: $editingLogged) { LoggedSetEditor(set: self.set, workout: workout) }
                     Spacer()
@@ -1308,7 +1309,6 @@ struct SetRow: View {
         .padding(6)
         .background(highlighted ? Color.accentColor.opacity(0.12) : .clear, in: .rect(cornerRadius: 8))
         .environment(\.quietNumbers, quiet ? (highlighted ? .small : .smallAndGrey) : .normal)
-        .listRowBackground(quiet ? RampCell() : nil)
         .onAppear(perform: prefill)
         // Whether the set that's up next is on screen, for the bar's tap.
         .onScrollVisibilityChange(threshold: 0.6) { seen = $0; if isNext { NextRow.visible = $0 } }
@@ -1325,6 +1325,8 @@ struct SetRow: View {
         .onChange(of: [self.set.reps.map(Double.init), self.set.weightKg, self.set.durationS]) { _, _ in
             prefill()
         }
+        // Outermost: further in, the list drew the plain cell instead.
+        .listRowBackground(quiet ? RampCell() : nil)
     }
 
     /// What's typed is kept on the planned set, so the floating bar's Log (and the Watch, and the Live
@@ -1452,8 +1454,11 @@ extension EnvironmentValues {
 
 /// A ramp set's cell: the card's own colour, part way to the page behind it, so it recedes in light and dark mode.
 struct RampCell: View {
+    @Environment(\.colorScheme) private var scheme
+
     var body: some View {
-        Color(.secondarySystemGroupedBackground).overlay(Color(.systemGroupedBackground).opacity(0.7))
+        // Less in dark mode: the page is black there, and nearer to it the cell looked like a gap in the card.
+        Color(.secondarySystemGroupedBackground).overlay(Color(.systemGroupedBackground).opacity(scheme == .dark ? 0.35 : 0.7))
     }
 }
 
