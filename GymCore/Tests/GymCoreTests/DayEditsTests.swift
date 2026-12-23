@@ -59,4 +59,15 @@ import Testing
         b.dayEdits = nil
         #expect(try Backup.read(b.json()).dayEdits == nil)
     }
+
+    @Test func aPlanIsDoneOnceItsTypeIsLogged() {
+        func done(_ p: DayPlan, _ log: [Activity]) -> Bool { p.isDone(on: day(0), in: log, calendar: cal) }
+        #expect(done(.swim, [at(0, .swim)]))
+        #expect(!done(.swim, [at(-1, .swim), at(0, .gym)]))
+        #expect(done(.runZ2, [at(0, .run)]))
+        #expect(done(.cycleIndoor, [at(0, .other, "Cycling")]) && done(.cycleOutdoor, [at(0, .other, "Hand Cycling")]))
+        #expect(!done(.cycleIndoor, [at(0, .other, "Yoga")]) && !done(.other, [at(0, .other, "Cycling")]))
+        #expect(done(.other, [at(0, .other, "Yoga")]))
+        #expect(!done(.rest, [at(0, .gym)]) && !done(.sick, []))
+    }
 }

@@ -11,6 +11,8 @@ struct HeartRateChart: View {
     var workout: Workout?
     var start: Date?
     var end: Date?
+    /// A swim's sections, shaded like a gym workout's exercises (James, 23 Dec).
+    var swim: SwimLog?
     @Environment(\.modelContext) private var context
     @State private var points: [HeartRate.Reading]?
     @State private var spans: [BlockTimes.Span] = []
@@ -42,7 +44,38 @@ struct HeartRateChart: View {
     }
 
     init(workout: Workout) { self.workout = workout; start = workout.startedAt; end = workout.endedAt }
-    init(start: Date, end: Date) { self.start = start; self.end = end }
+    init(start: Date, end: Date, swim: SwimLog? = nil) { self.start = start; self.end = end; self.swim = swim }
+
+    private struct SwimBand: Identifiable {
+        var id: UUID
+        var type: SwimSectionType
+        var lengths: Int
+        var stroke: SwimStroke?
+        var interruptions: [SwimInterruption]
+        var start: Date
+        var end: Date
+        /// "Push · 4 lengths · Freestyle · Traffic"
+        var name: String {
+            ([type.label, SwimText.lengths(lengths), stroke?.label].compactMap { $0 } + interruptions.map(\.label)).joined(separator: " · ")
+        }
+    }
+
+    /// The sections he swam, from the first length's start to the last one's end; the rests between are left clear.
+    private var swimBands: [SwimBand] {
+        guard let swim else { return [] }
+        return swim.sections.indices.compactMap { i in
+            let s = swim.sections[i], f = swim.figures(i)
+            guard let start = f.start, let end = f.end, end > start else { return nil }
+            return SwimBand(id: s.id, type: s.type, lengths: s.lengths, stroke: f.stroke, interruptions: s.interruptions, start: start, end: end)
+        }
+    }
+
+    /// Where the finger is on a swim: its section, or the rest between two.
+    private func swimPlace(_ t: Date, _ bands: [SwimBand]) -> String? {
+        if let b = bands.first(where: { $0.start <= t && t <= $0.end }) { return b.name }
+        guard let first = bands.first, let last = bands.last, t > first.start, t < last.end else { return nil }
+        return "Rest"
+    }
 
     private func load() async {
         guard let start else { points = []; return }
@@ -120,6 +153,10 @@ struct HeartRateChart: View {
         let avg = bpm.reduce(0, +) / Double(bpm.count)
         let current = selected.flatMap { t in points.min { abs($0.date.timeIntervalSince(t)) < abs($1.date.timeIntervalSince(t)) } }
         let span = selected.flatMap { t in spans.first { $0.start <= t && t <= $0.end } }
+        let bands = swimBands
+        // Off any exercise: between two in a gym workout; a swim's section or rest; nothing on a run.
+        let elsewhere: String? = workout == nil ? selected.flatMap { swimPlace($0, bands) } : "Between exercises"
+        let band = selected.flatMap { t in bands.first { $0.start <= t && t <= $0.end } }
         // The set logged nearest the finger, within a minute and a half.
         let mark = selected.flatMap { t in
             span?.marks.filter { abs($0.time.timeIntervalSince(t)) < 90 }.min { abs($0.time.timeIntervalSince(t)) < abs($1.time.timeIntervalSince(t)) }
@@ -137,7 +174,7 @@ struct HeartRateChart: View {
                         ((paused ? Text("\(Image(systemName: "pause.fill")) Paused · ") : Text(""))
                          // A run, walk or swim has no exercises, so just the time (James, 16 Dec).
                          + Text(((mark.map { m in (span.map { $0.marks.contains { $0.label.contains(" · ") } } ?? false) ? m.label : (span?.name ?? "") + " · " + m.label }
-                              ?? span?.name ?? (workout == nil ? nil : "Between exercises")).map { $0 + " · " } ?? "")
+                              ?? span?.name ?? elsewhere).map { $0 + " · " } ?? "")
                              + current.date.formatted(date: .omitted, time: .shortened)))
                             .font(.caption).foregroundStyle(.secondary).lineLimit(3)
                             .fixedSize(horizontal: false, vertical: true)   // wraps, not "…" (James, 15 Dec)
@@ -158,6 +195,7 @@ struct HeartRateChart: View {
                                   yStart: .value("Low", lo), yEnd: .value("High", hi))
                         .foregroundStyle(s.colour.opacity(span?.id == s.id ? 0.28 : 0.12))
                 }
+                swimShading(bands, picked: band?.id, lo: lo, hi: hi)
                 // Each timed set's countdown as a band along the foot of the chart (James, 15 Dec).
                 ForEach(spans) { s in
                     ForEach(s.marks.filter { $0.timerStart != nil }) { m in
@@ -203,6 +241,7 @@ struct HeartRateChart: View {
                             .opacity(span == nil || span?.id == s.id ? 1 : 0.45)
                         }
                 }
+                swimLabels(bands, picked: band?.id, hi: hi, total: total)
                 if let current {
                     RuleMark(x: .value("Selected", current.date)).foregroundStyle(.secondary.opacity(0.6))
                     PointMark(x: .value("Time", current.date), y: .value("bpm", current.bpm))
@@ -215,9 +254,54 @@ struct HeartRateChart: View {
             .chartXAxis { AxisMarks(values: .stride(by: .minute, count: axisStep)) { _ in AxisGridLine(); AxisValueLabel(format: .dateTime.hour().minute()) } }
             .frame(height: 180)
             .sensoryFeedback(.selection, trigger: span?.id)
-
+            .sensoryFeedback(.selection, trigger: band?.id)
+            if !bands.isEmpty { swimKey(bands) }
         }
         .padding(.vertical, 4)
+    }
+
+    @ChartContentBuilder
+    private func swimShading(_ bands: [SwimBand], picked: UUID?, lo: Double, hi: Double) -> some ChartContent {
+        ForEach(bands) { b in
+            RectangleMark(xStart: .value("Start", b.start), xEnd: .value("End", b.end),
+                          yStart: .value("Low", lo), yEnd: .value("High", hi))
+                .foregroundStyle(b.type.colour.opacity(picked == b.id ? 0.32 : 0.15))
+            // Where each starts, so two of a type with a short rest between still read as two.
+            RuleMark(x: .value("Section", b.start)).foregroundStyle(b.type.colour.opacity(0.6)).lineStyle(StrokeStyle(lineWidth: 1))
+        }
+    }
+
+    /// Each section's number of lengths at its top, with a warning sign if something interrupted it. One too narrow
+    /// for its number gets none.
+    @ChartContentBuilder
+    private func swimLabels(_ bands: [SwimBand], picked: UUID?, hi: Double, total: Double) -> some ChartContent {
+        ForEach(bands.filter { $0.end.timeIntervalSince($0.start) / total > 0.045 }) { b in
+            PointMark(x: .value("Section", b.start.addingTimeInterval(b.end.timeIntervalSince(b.start) / 2)), y: .value("bpm", hi))
+                .symbolSize(0)
+                .annotation(position: .bottom, spacing: 2) {
+                    VStack(spacing: 0) {
+                        Text("\(b.lengths)").font(.caption2.bold().monospacedDigit()).foregroundStyle(b.type.colour)
+                        if !b.interruptions.isEmpty { Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 8)).foregroundStyle(.yellow) }
+                    }
+                    .opacity(picked == nil || picked == b.id ? 1 : 0.45)
+                    .accessibilityElement(children: .ignore).accessibilityLabel(b.name)
+                }
+        }
+    }
+
+    /// What the swim's shading means: its section types, in the order they come.
+    private func swimKey(_ bands: [SwimBand]) -> some View {
+        HStack(spacing: 12) {
+            ForEach(SwimSectionType.allCases.filter { t in bands.contains { $0.type == t } }, id: \.self) { t in
+                HStack(spacing: 4) {
+                    RoundedRectangle(cornerRadius: 2).fill(t.colour.opacity(0.6)).frame(width: 10, height: 10)
+                    Text(t.label)
+                }
+            }
+            Spacer(minLength: 0)
+            Text("Number = lengths")
+        }
+        .font(.caption2).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.8)
     }
 
     private func stat(_ title: String, _ value: Double) -> some View {

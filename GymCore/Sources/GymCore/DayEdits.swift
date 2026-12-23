@@ -59,3 +59,15 @@ public extension DayPlan {
         return a
     }
 }
+
+public extension DayPlan {
+    /// Whether that day's plan has been done: something of its type is logged on it. Any run does for a run of any
+    /// intensity, and any ride for a ride. A rest day is never done.
+    func isDone(on day: Date, in activities: [Activity], calendar: Calendar = .current) -> Bool {
+        guard let planned = activity(on: day, calendar: calendar) else { return false }
+        return activities.contains { a in
+            guard a.kind == planned.kind, calendar.isDate(a.date, inSameDayAs: day) else { return false }
+            return a.kind != .other || a.name.localizedCaseInsensitiveContains("cycling") == isRide
+        }
+    }
+}
