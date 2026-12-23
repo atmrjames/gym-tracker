@@ -13,6 +13,15 @@ enum PlanDay: Comparable {
         self = date == today ? .today : date > today ? .coming(date) : .past(date)
     }
 
+    /// The start of its day; nil for one without a date.
+    var date: Date? {
+        switch self {
+        case .today: Calendar.current.startOfDay(for: .now)
+        case .undated: nil
+        case .coming(let s), .past(let s): DayPlan.date(fromKey: s)
+        }
+    }
+
     var label: String {
         switch self {
         case .today: return "Today"
@@ -68,10 +77,11 @@ struct NextPlanSection: View {
         } else { return nil }
         if case .past = day { return nil }
         return .init(name: glance.name, day: day.label, fromClaude: claude, minutes: glance.minutes,
-                     exercises: glance.exercises, sets: glance.sets, names: glance.items.map(\.name))
+                     exercises: glance.exercises, sets: glance.sets, names: glance.items.map(\.name), date: day.date)
     }
 
     var body: some View {
+        let _ = DayClock.shared.today   // redrawn when the day changes
         let offer = sync.nextPlan()
         let mine = Self.soonest(planned, offer: offer)
         if let w = mine {
