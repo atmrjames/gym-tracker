@@ -388,10 +388,7 @@ struct SwimPlanSectionRow: View {
 struct SwimLogSections: View {
     let log: SwimLog
     @State private var store = SwimStore.shared
-    @State private var editing: SectionID?
-    @State private var planning = false
-
-    private struct SectionID: Identifiable { let id: UUID }
+    @Binding var sheet: SwimSheet?
 
     var body: some View {
         let t = log.total
@@ -404,7 +401,7 @@ struct SwimLogSections: View {
         Section {
             if log.startS >= 1 { marker("Start", "flag", log.startS) }
             ForEach(Array(log.sections.enumerated()), id: \.element.id) { i, s in
-                Button { editing = SectionID(id: s.id) } label: { SwimSectionRow(log: log, index: i) }.buttonStyle(.plain)
+                Button { sheet = .section(s.id) } label: { SwimSectionRow(log: log, index: i) }.buttonStyle(.plain)
                 if let rest = log.figures(i).restAfterS, rest >= 1 { marker("Rest", "pause.circle", rest) }
             }
             if log.endS >= 1 { marker("End", "flag.checkered", log.endS) }
@@ -418,17 +415,11 @@ struct SwimLogSections: View {
             Text(log.plan == nil ? "Split at each rest of 10 seconds or more. Tap a section to correct it or mark an interruption."
                  : "Matched to the plan by lengths, rests and strokes. Tap a section to correct it or mark an interruption.")
         }
-        .sheet(item: $editing) { SwimSectionEditor(logID: log.id, sectionID: $0.id) }
-        .sheet(isPresented: $planning) {
-            let day = DayPlan.key(log.start)
-            let plan = store.book.plan(on: day)
-            SwimPlanEditor(plan: plan ?? SwimPlan(date: day, poolLengthM: log.poolLengthM, sections: [SwimPlanSection(type: .warmUp)]), isNew: plan == nil)
-        }
     }
 
     private var planMenu: some View {
         Menu {
-            Button(store.book.plan(on: DayPlan.key(log.start)) == nil ? "Add the plan for this day" : "Edit the plan", systemImage: "list.bullet.clipboard") { planning = true }
+            Button(store.book.plan(on: DayPlan.key(log.start)) == nil ? "Add the plan for this day" : "Edit the plan", systemImage: "list.bullet.clipboard") { sheet = .plan }
             Menu("Match to another plan", systemImage: "arrow.triangle.2.circlepath") {
                 ForEach(store.book.plans.suffix(8).reversed()) { p in
                     Button([p.date, p.name].compactMap { $0 }.joined(separator: " ") + " · " + SwimText.lengths(p.lengths)) {
@@ -454,6 +445,29 @@ struct SwimLogSections: View {
         }
         .font(.caption).foregroundStyle(.secondary)
         .accessibilityElement(children: .combine)
+    }
+}
+
+/// What a swim's page opens over itself.
+enum SwimSheet: Identifiable, Hashable {
+    case section(UUID), plan
+    var id: Self { self }
+}
+
+extension View {
+    /// Goes on the page, not on the sections: a sheet on those closed when splitting or joining changed their rows.
+    func swimSheets(_ sheet: Binding<SwimSheet?>, log: SwimLog?) -> some View {
+        self.sheet(item: sheet) { s in
+            if let log {
+                switch s {
+                case .section(let id): SwimSectionEditor(logID: log.id, sectionID: id)
+                case .plan:
+                    let day = DayPlan.key(log.start)
+                    let plan = SwimStore.shared.book.plan(on: day)
+                    SwimPlanEditor(plan: plan ?? SwimPlan(date: day, poolLengthM: log.poolLengthM, sections: [SwimPlanSection(type: .warmUp)]), isNew: plan == nil)
+                }
+            }
+        }
     }
 }
 
@@ -488,7 +502,8 @@ struct SwimSectionRow: View {
             }
             if !differences.isEmpty { Text(differences.joined(separator: " · ")).font(.caption).foregroundStyle(.orange) }
             if !s.interruptions.isEmpty {
-                Label(s.interruptions.map(\.label).joined(separator: ", "), systemImage: "exclamationmark.triangle.fill").font(.caption).foregroundStyle(.yellow)
+                HStack(spacing: 4) { Image(systemName: "exclamationmark.triangle.fill"); Text(s.interruptions.map(\.label).joined(separator: ", ")) }
+                    .font(.caption).foregroundStyle(.yellow)
             }
             if let n = s.note { Text(n).font(.caption).foregroundStyle(.secondary) }
         }
@@ -568,9 +583,17 @@ struct SwimSectionEditor: View {
             Text(SwimText.clock(l.seconds)).font(.subheadline.weight(.semibold))
             Text(l.stroke?.label ?? "").font(.caption).foregroundStyle(.secondary).lineLimit(1)
             Spacer(minLength: 0)
-            if let c = l.strokes { Text("\(Int(c)) strokes").font(.caption).foregroundStyle(.secondary) }
-            if let w = l.swolf { Text("SWOLF \(Int(w.rounded()))").font(.caption).foregroundStyle(.secondary) }
-            if let hr = l.avgHR { Label("\(Int(hr.rounded()))", systemImage: "heart.fill").font(.caption).foregroundStyle(.red) }
+            Group {
+                if let c = l.strokes { Text("\(Int(c)) strokes").foregroundStyle(.secondary) }
+                if let w = l.swolf { Text("SWOLF \(Int(w.rounded()))").foregroundStyle(.secondary) }
+                // Not a Label: a list gives its icon a wide column, which wrapped the heart rate onto two lines.
+                if let hr = l.avgHR {
+                    HStack(spacing: 2) { Image(systemName: "heart.fill"); Text("\(Int(hr.rounded()))") }
+                        .foregroundStyle(.red)
+                        .accessibilityElement(children: .ignore).accessibilityLabel("Heart rate \(Int(hr.rounded()))")
+                }
+            }
+            .font(.caption).fixedSize()
         }
         .monospacedDigit()
         .contextMenu {

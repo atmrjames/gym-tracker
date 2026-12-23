@@ -365,6 +365,7 @@ struct HealthActivityView: View {
     @Environment(\.modelContext) private var context
     @State private var madeWorkout = false
     @State private var swims = SwimStore.shared
+    @State private var swimSheet: SwimSheet?
 
     var body: some View {
         let style = ActivityStyle(activity: activity)
@@ -427,7 +428,7 @@ struct HealthActivityView: View {
             // A swim's pool and lengths after the heart rate and effort, as other summaries have their details (James, 18 Dec).
             if let swim = details?.swim { SwimSections(swim: swim, showsSets: swimLog == nil) }
             // Its sections from start to end, against the plan (James, 23 Dec).
-            if let swimLog { SwimLogSections(log: swimLog) }
+            if let swimLog { SwimLogSections(log: swimLog, sheet: $swimSheet) }
             if activity.kind != .swim {
                 RunSections(track: details?.track, metrics: details?.metrics ?? activity.measured, onFoot: activity.kind == .run || activity.kind == .walk)
             }
@@ -442,6 +443,7 @@ struct HealthActivityView: View {
                 } footer: { Text("Makes a workout in the app from this session: one timed set with its time, distance and heart rate. Edit it there to add the level and cadence.") }
             }
         }
+        .swimSheets($swimSheet, log: swimLog)
         .navigationTitle(activity.date.formatted(.dateTime.day().month().year()))
         .navigationBarTitleDisplayMode(.inline)
         .task(id: activity.healthID) {
