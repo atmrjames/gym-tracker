@@ -606,7 +606,12 @@ struct SwimSectionEditor: View {
         HStack(spacing: 10) {
             Text("\(number)").font(.caption.bold()).foregroundStyle(.secondary).frame(width: 24)
             Text(SwimText.clock(l.seconds)).font(.subheadline.weight(.semibold))
-            Text([l.stroke?.label, split ? "split" : nil].compactMap { $0 }.joined(separator: ", ")).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            HStack(spacing: 4) {
+                Text(l.stroke?.label ?? "").lineLimit(1)
+                // An icon, as there's no room for the word: it was cut off to "Freestyle, sp…".
+                if split { Image(systemName: "square.split.2x1").accessibilityLabel("Split").layoutPriority(1) }
+            }
+            .font(.caption).foregroundStyle(.secondary)
             Spacer(minLength: 0)
             Group {
                 if let c = l.strokes { Text("\(Int(c.rounded())) strokes").foregroundStyle(.secondary) }
