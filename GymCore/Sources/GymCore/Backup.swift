@@ -10,6 +10,8 @@ public struct Backup: Equatable, Codable, Sendable {
     public var workouts: [WorkoutRecord]
     /// Every gym's equipment with its setups (19 Dec; photos stay on the phone). nil in older backups.
     public var equipment: [Equipment]? = nil
+    /// Swim plans and logged swims (23 Dec). nil in older backups.
+    public var swims: SwimBook? = nil
 
     public init(exportedAt: Date, library: [ExerciseRef], workouts: [WorkoutRecord]) {
         self.exportedAt = exportedAt; self.library = library; self.workouts = workouts

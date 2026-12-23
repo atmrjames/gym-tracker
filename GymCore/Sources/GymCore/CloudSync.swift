@@ -323,7 +323,7 @@ public struct SyncChange: Codable, Equatable, Sendable, Identifiable {
     /// workout, exercise (in a workout) and set edit a workout; exerciseDef (the library's exercise), equipment, day
     /// (planned on the calendar) and setting edit the library (James, 18 Dec). Anything newer is skipped, not fatal.
     public enum Target: String, Codable, Sendable {
-        case workout, exercise, set, exerciseDef, equipment, gym, day, setting, unknown
+        case workout, exercise, set, exerciseDef, equipment, gym, day, setting, swimPlan, swimLog, unknown
         public init(from decoder: Decoder) throws { self = Target(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .unknown }
     }
     public enum Op: String, Codable, Sendable {
@@ -407,6 +407,10 @@ public struct SyncChange: Codable, Equatable, Sendable, Identifiable {
         case (.exerciseDef, .insert), (.equipment, .insert), (.gym, .insert): return "Added \(thing) \(after?["doc"]?.object?["name"]?.string ?? "")"
         case (.exerciseDef, .delete), (.equipment, .delete), (.gym, .delete): return "Deleted \(thing) \(before?["doc"]?.object?["name"]?.string ?? "")"
         case (.setting, .insert): return "\(targetKey) → \(show(after?["doc"]?.object?["value"]))"
+        case (.swimPlan, .insert): return "Planned a swim for \(after?["doc"]?.object?["date"]?.string ?? "")"
+        case (.swimPlan, .update): return "Changed the swim plan" + (after?["date"]?.string.map { " for \($0)" } ?? "")
+        case (.swimPlan, .delete): return "Deleted the swim plan for \(before?["doc"]?.object?["date"]?.string ?? "")"
+        case (.swimLog, _): return "Changed a swim's sections"
         case (_, .unknown), (.unknown, _): return "An edit this version of the app can't show"
         default: break
         }

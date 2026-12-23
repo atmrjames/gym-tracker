@@ -204,13 +204,16 @@ public enum ContextPack {
         public var dayNotes: [String: String] = [:]
         /// Weekly working-set targets per muscle (Claude, 20 Dec).
         public var setTargets: [Muscle: WeeklySets.Target] = [:]
+        /// Swims planned and logged in sections (James, 23 Dec).
+        public var swims = SwimBook()
 
         public init(exportedAt: Date, equipment: [Equipment], library: ExerciseLibrary, workouts: [WorkoutRecord],
                     contextLog: (name: String, modified: Date?)? = nil, cardio: [Activity]? = nil, planned: [String: DayPlan] = [:],
-                    dayNotes: [String: String] = [:], setTargets: [Muscle: WeeklySets.Target] = [:]) {
+                    dayNotes: [String: String] = [:], setTargets: [Muscle: WeeklySets.Target] = [:],
+                    swims: SwimBook = SwimBook()) {
             self.exportedAt = exportedAt; self.equipment = equipment; self.library = library; self.workouts = workouts
             self.contextLog = contextLog; self.cardio = cardio; self.planned = planned; self.dayNotes = dayNotes
-            self.setTargets = setTargets
+            self.setTargets = setTargets; self.swims = swims
         }
     }
 
@@ -482,6 +485,8 @@ public enum ContextPack {
             out += ["", "## Cardio from Apple Health, last 14 days", ""]
             out += recentCardio.isEmpty ? ["None."] : recentCardio.map { "- " + $0.line(calendar: c) }
         }
+
+        out += input.swims.contextLines(today: DayPlan.key(now, calendar: c), calendar: c)
 
         out += ["", "## Known gaps", ""]
         if input.cardio == nil { out.append("- Apple Health isn't connected, so the cycle counts gym days (and FitBod runs and walks) only.") }
