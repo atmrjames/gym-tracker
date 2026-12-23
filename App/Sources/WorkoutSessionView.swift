@@ -1500,11 +1500,17 @@ struct NumberEntry: View {
         }
     }
 
+    /// Wider for a long number: 102.5 showed as "10…".
+    private var width: CGFloat {
+        let long = max(text.count, before.count) > 4
+        return quiet == .normal ? (long ? 84 : 66) : (long ? 66 : 56)
+    }
+
     var body: some View {
         HStack(spacing: 2) {
             TextField(before.isEmpty ? unit : before, text: $text)
                 .keyboardType(decimals ? .decimalPad : .numberPad)
-                .multilineTextAlignment(.center).frame(width: quiet == .normal ? 66 : 56)
+                .multilineTextAlignment(.center).frame(width: width)
                 // Big enough to read from a bench a couple of metres away (James, 14 Dec).
                 .font(quiet == .normal ? .title2.monospacedDigit().weight(.bold) : .body.monospacedDigit().weight(.medium))
                 .foregroundStyle(quiet == .smallAndGrey && !focused ? .secondary : .primary)
