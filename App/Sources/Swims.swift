@@ -1,5 +1,6 @@
 import HealthKit
 import SwiftUI
+import Charts
 import GymCore
 
 /// Swims planned in sections and matched to what the Watch recorded (James, 23 Dec). Kept in one file on the phone,
@@ -157,6 +158,24 @@ extension SwimSectionType {
     }
 }
 
+extension SwimMeasure {
+    var colour: Color {
+        switch self {
+        case .speed: .primary
+        case .swolf: .purple
+        case .strokes: .brown
+        }
+    }
+    /// Told apart without the colours too.
+    var stroke: StrokeStyle {
+        switch self {
+        case .speed: StrokeStyle(lineWidth: 1.5, lineJoin: .round)
+        case .swolf: StrokeStyle(lineWidth: 1.5, lineJoin: .round, dash: [5, 2])
+        case .strokes: StrokeStyle(lineWidth: 1.5, lineJoin: .round, dash: [2, 2])
+        }
+    }
+}
+
 struct SwimTypeTag: View {
     let type: SwimSectionType
     var body: some View {
@@ -174,11 +193,9 @@ extension SwimStore {
         return [SwimText.lengths(p.lengths), "\(Int(p.distanceM)) m", "about " + Fmt.minutes(p.estimatedS(pace: pace.byType, usual: pace.usual))].joined(separator: " · ")
     }
 
-    /// The next swim within a week: a day with a swim plan, or one marked Swim on the calendar, that hasn't been swum.
-    func next(_ days: [String: DayPlan]) -> Date? {
-        let cal = Calendar.current, today = cal.startOfDay(for: .now)
-        return (0..<7).lazy.compactMap { cal.date(byAdding: .day, value: $0, to: today) }
-            .first { (days[DayPlan.key($0)] == .swim || self.plan(for: $0) != nil) && !self.hasSwim(on: $0) }
+    /// Whether there's still a swim to do on a day: one planned, or the day marked Swim on the calendar.
+    func swimToDo(on day: Date, _ days: [String: DayPlan]) -> Bool {
+        (days[DayPlan.key(day)] == .swim || plan(for: day) != nil) && !hasSwim(on: day)
     }
 }
 
@@ -241,19 +258,16 @@ struct SwimPlanLine: View {
     }
 }
 
-/// Home's card for the next swim, with the whole plan to read at the pool.
+/// Home's card on the day of a swim, with the whole plan to read at the pool. Not before the day (James, 24 Dec): the
+/// calendar has the days ahead.
 struct NextSwimSection: View {
     @State private var store = SwimStore.shared
     @State private var plans = PlanStore.shared
 
     var body: some View {
-        if let day = store.next(plans.plans) {
-            Section {
-                SwimPlanRow(day: day, full: true)
-            } header: {
-                Text("Next swim · " + (Calendar.current.isDateInToday(day) ? "Today" : Calendar.current.isDateInTomorrow(day) ? "Tomorrow"
-                                       : day.formatted(.dateTime.weekday(.wide).day().month())))
-            }
+        let today = Calendar.current.startOfDay(for: .now)
+        if store.swimToDo(on: today, plans.plans) {
+            Section("Today's swim") { SwimPlanRow(day: today, full: true) }
         }
     }
 }
@@ -418,6 +432,18 @@ struct SwimLogSections: View {
             Text(log.plan == nil ? "Split at each rest of 10 seconds or more. Tap a section to correct it or mark an interruption."
                  : "Matched to the plan by lengths, rests and strokes. Tap a section to correct it or mark an interruption.")
         }
+        Section {
+            if log.typed {
+                ForEach(log.byType, id: \.self) { f in
+                    Button { sheet = .trend(f.type, f.stroke) } label: { SwimTypeRow(figures: f, usual: store.book.usual(f.type, f.stroke, before: log.start)) }
+                        .buttonStyle(.plain)
+                }
+            } else {
+                Text("Set this swim's section types (warm-up, normal, push, cool-down) to compare them with other swims.").font(.subheadline).foregroundStyle(.secondary)
+            }
+        } header: { Text("Like for like") } footer: {
+            if log.typed { Text("Each type against the average of the same type and stroke in up to five swims before. Tap one to see it over time.") }
+        }
     }
 
     private var planMenu: some View {
@@ -453,7 +479,7 @@ struct SwimLogSections: View {
 
 /// What a swim's page opens over itself.
 enum SwimSheet: Identifiable, Hashable {
-    case section(UUID), plan
+    case section(UUID), plan, trend(SwimSectionType, SwimStroke?)
     var id: Self { self }
 }
 
@@ -464,6 +490,7 @@ extension View {
             if let log {
                 switch s {
                 case .section(let id): SwimSectionEditor(logID: log.id, sectionID: id)
+                case .trend(let type, let stroke): SwimTrendView(type: type, stroke: stroke, current: log.id)
                 case .plan:
                     let day = DayPlan.key(log.start)
                     let plan = SwimStore.shared.book.plan(on: day)
@@ -646,5 +673,130 @@ struct SwimSectionEditor: View {
         let text = note.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let s = store.log(logID)?.sections.first(where: { $0.id == sectionID }), (s.note ?? "") != text else { return }
         edit { log, i in log.sections[i].note = text.isEmpty ? nil : text }
+    }
+}
+
+// MARK: - Like with like (James, 24 Dec)
+
+/// All of a swim's sections of one type, and how they compare with the swims before.
+struct SwimTypeRow: View {
+    let figures: SwimTypeFigures
+    let usual: (figures: SwimTypeFigures, swims: Int)?
+
+    var body: some View {
+        let differences = usual.map { figures.differences(from: $0.figures) }
+        HStack {
+            VStack(alignment: .leading, spacing: 5) {
+                HStack(spacing: 8) {
+                    SwimTypeTag(type: figures.type)
+                    Text([figures.setsText, figures.stroke?.label].compactMap { $0 }.joined(separator: " · ")).font(.subheadline.weight(.semibold)).lineLimit(1)
+                }
+                HStack(spacing: 12) {
+                    if let p = figures.pace { Text(SwimText.clock(p) + " /100 m") }
+                    if let hr = figures.avgHR { HStack(spacing: 2) { Image(systemName: "heart.fill"); Text("\(Int(hr.rounded()))") }.foregroundStyle(.red) }
+                    if let w = figures.swolf { Text("SWOLF \(Int(w.rounded()))") }
+                }
+                .font(.caption.monospacedDigit()).foregroundStyle(.secondary).lineLimit(1)
+                if let usual, let differences {
+                    Text((differences.isEmpty ? "About the same as" : differences.joined(separator: ", ") + " than") + " your last \(usual.swims == 1 ? "one" : "\(usual.swims)")")
+                        .font(.caption)
+                } else {
+                    Text("Nothing earlier to compare with yet").font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            Spacer(minLength: 0)
+            Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
+        }
+        .contentShape(.rect)
+    }
+}
+
+/// One type of section over every swim that has it.
+struct SwimTrendView: View {
+    let type: SwimSectionType
+    let stroke: SwimStroke?
+    let current: UUID
+    @State private var store = SwimStore.shared
+    @State private var figure = Figure.pace
+    @Environment(\.dismiss) private var dismiss
+
+    enum Figure: String, CaseIterable, Identifiable {
+        case pace = "Pace", swolf = "SWOLF", hr = "Heart rate"
+        var id: Self { self }
+        func value(_ f: SwimTypeFigures) -> Double? {
+            switch self {
+            case .pace: f.pace
+            case .swolf: f.swolf
+            case .hr: f.avgHR
+            }
+        }
+        func text(_ v: Double) -> String { self == .pace ? SwimText.clock(v) : "\(Int(v.rounded()))" }
+        var note: String {
+            switch self {
+            case .pace: "Minutes per 100 m while swimming. Higher on the chart is faster."
+            case .swolf: "Seconds plus strokes per length. Lower is more efficient."
+            case .hr: "Average bpm while swimming."
+            }
+        }
+    }
+
+    var body: some View {
+        let points = store.book.history(type, stroke)
+        let shown = points.compactMap { p in figure.value(p.figures).map { (point: p, value: $0) } }
+        NavigationStack {
+            List {
+                Section {
+                    Picker("Show", selection: $figure) { ForEach(Figure.allCases) { Text($0.rawValue).tag($0) } }.pickerStyle(.segmented)
+                    if shown.count > 1 {
+                        chart(shown)
+                    } else {
+                        Text("The chart starts once two swims have \(type.label.lowercased()) sections\(stroke.map { " of " + $0.rawValue } ?? "").")
+                            .font(.subheadline).foregroundStyle(.secondary)
+                    }
+                } footer: {
+                    Text(figure.note + " Only swims matched to a plan, or with types you've set, are counted.")
+                }
+                Section("Swims") {
+                    ForEach(points.reversed()) { p in
+                        VStack(alignment: .leading, spacing: 3) {
+                            HStack {
+                                Text(p.date.formatted(Date.FormatStyle.dateTime.weekday(.abbreviated).day().month().withYear(unlessThisYear: p.date)))
+                                    .fontWeight(p.id == current ? .bold : .regular)
+                                Spacer()
+                                Text(p.figures.setsText).foregroundStyle(.secondary)
+                            }
+                            .font(.subheadline)
+                            HStack(spacing: 12) {
+                                if let v = p.figures.pace { Text(SwimText.clock(v) + " /100 m") }
+                                if let hr = p.figures.avgHR { HStack(spacing: 2) { Image(systemName: "heart.fill"); Text("\(Int(hr.rounded()))") }.foregroundStyle(.red) }
+                                if let w = p.figures.swolf { Text("SWOLF \(Int(w.rounded()))") }
+                            }
+                            .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            }
+            .navigationTitle([type.label, stroke?.label].compactMap { $0 }.joined(separator: " · "))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+        }
+        .presentationDetents([.medium, .large])
+    }
+
+    private func chart(_ shown: [(point: SwimTypePoint, value: Double)]) -> some View {
+        let values = shown.map(\.value)
+        let pad = max(2, (values.max()! - values.min()!) * 0.15)
+        let low = values.min()! - pad, high = values.max()! + pad
+        // A smaller pace is faster, so it's drawn upside down: up is faster.
+        let domain = figure == .pace ? [high, low] : [low, high]
+        return Chart(shown, id: \.point.id) { p in
+            LineMark(x: .value("Swim", p.point.date), y: .value(figure.rawValue, p.value)).foregroundStyle(type.colour.opacity(0.5))
+            PointMark(x: .value("Swim", p.point.date), y: .value(figure.rawValue, p.value))
+                .foregroundStyle(type.colour).symbolSize(p.point.id == current ? 90 : 40)
+        }
+        .chartYScale(domain: domain)
+        .chartYAxis { AxisMarks { v in AxisGridLine(); AxisValueLabel { if let d = v.as(Double.self) { Text(figure.text(d)) } } } }
+        .frame(height: 180)
+        .padding(.vertical, 4)
     }
 }
