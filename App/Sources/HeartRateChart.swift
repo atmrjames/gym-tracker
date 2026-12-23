@@ -289,19 +289,22 @@ struct HeartRateChart: View {
         }
     }
 
-    /// What the swim's shading means: its section types, in the order they come.
+    /// What the swim's shading means: its section types, in the order they come. What the numbers are goes on the
+    /// same line if it fits whole, else under it.
     private func swimKey(_ bands: [SwimBand]) -> some View {
-        HStack(spacing: 12) {
+        let types = HStack(spacing: 12) {
             ForEach(SwimSectionType.allCases.filter { t in bands.contains { $0.type == t } }, id: \.self) { t in
                 HStack(spacing: 4) {
                     RoundedRectangle(cornerRadius: 2).fill(t.colour.opacity(0.6)).frame(width: 10, height: 10)
                     Text(t.label)
                 }
             }
-            Spacer(minLength: 0)
-            Text("Number = lengths")
         }
-        .font(.caption2).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.8)
+        return ViewThatFits(in: .horizontal) {
+            HStack(spacing: 12) { types; Spacer(minLength: 0); Text("Number = lengths") }
+            VStack(alignment: .leading, spacing: 4) { types; Text("Number = lengths") }
+        }
+        .font(.caption2).foregroundStyle(.secondary).lineLimit(1)
     }
 
     private func stat(_ title: String, _ value: Double) -> some View {
