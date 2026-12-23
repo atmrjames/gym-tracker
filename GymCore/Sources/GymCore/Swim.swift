@@ -265,6 +265,9 @@ public struct SwimLog: Codable, Equatable, Sendable, Identifiable {
         return f
     }
 
+    /// The stroke the Watch saw most in some lengths.
+    public static func detected(_ log: SwimLog, _ r: Range<Int>) -> SwimStroke? { log.figures(r).stroke }
+
     /// The whole swim. Its rest is all the time between lengths.
     public var total: Figures { figures(0..<lengths.count) }
 
@@ -337,10 +340,10 @@ public enum SwimMatch {
         var best = [Double](repeating: .infinity, count: n + 1)
         best[0] = 0
         var from: [[Int]] = []
-        for s in p {
+        for (k, s) in p.enumerated() {
             // Lengths up to here that the Watch saw swum in another stroke.
             var other = [0.0]
-            for l in lengths { other.append(other.last! + (l.stroke != nil && l.stroke != .mixed && s.stroke != .mixed && l.stroke != s.stroke ? 0.6 : 0)) }
+            for l in lengths { other.append(other.last! + (l.stroke != nil && l.stroke != .mixed && s.stroke != .mixed && l.stroke != s.stroke ? 2.2 : 0)) }
             var next = [Double](repeating: .infinity, count: n + 1)
             var back = [Int](repeating: 0, count: n + 1)
             for e in 0...n {
@@ -349,9 +352,10 @@ public enum SwimMatch {
                 for b in 0...e where best[b] < .infinity {
                     var c = best[b]
                     if b == e {
-                        c += Double(s.lengths) + 2   // skipped
+                        c += Double(s.lengths) + 2 + 0.01 * Double(p.count - k)   // skipped; a tie skips the later one
                     } else {
-                        c += abs(Double(e - b - s.lengths)) + missing + other[e] - other[b] + restCost[e] - restCost[b + 1]
+                        // The stroke places a boundary, but a whole section swum in another stroke is still that section.
+                        c += abs(Double(e - b - s.lengths)) + missing + min(5, other[e] - other[b]) + restCost[e] - restCost[b + 1]
                     }
                     if c < next[e] { next[e] = c; back[e] = b }
                 }

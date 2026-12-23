@@ -15,6 +15,7 @@ const INSTRUCTIONS =
   "Call get_context first: it has his exercise names, gym loads and the plan CSV rules. Plans go to the app with save_plan. " +
   "A planned workout can be changed until it starts (save_plan again under its PlanID, or edit it set by set). The exercise " +
   "library (including Avoid), equipment, calendar days and settings are read with get_library and changed with edit_library. " +
+  "Swims are planned and logged in sections: save_swim_plan, list_swims, edit_swim. " +
   "Every change is recorded, shown in the app and undoable; say what you changed and why.";
 
 const json = (body: unknown, status = 200) =>
@@ -137,7 +138,7 @@ async function api(request: Request, env: Env, path: string): Promise<Response> 
     const q = new URL(request.url).searchParams;
     const after = Number(q.get("after") ?? 0) || 0;
     // v=2: the app reads library changes and exercises taken out of a plan (James, 18 Dec).
-    return json({ changes: await store.listChanges(env, { afterSeq: after, unackedOnly: true, limit: 500, oldApp: q.get("v") !== "2" }) });
+    return json({ changes: await store.listChanges(env, { afterSeq: after, unackedOnly: true, limit: 500, oldApp: q.get("v") !== "2", swims: q.get("swims") === "1" }) });
   }
   if (path === "/api/library" && m === "PUT") {
     const list = (await body()).items;
@@ -157,7 +158,8 @@ async function api(request: Request, env: Env, path: string): Promise<Response> 
   if (path === "/api/plans" && m === "GET") {
     // Fetched first on every sync: when the app last synced (Claude, 20 Dec).
     await store.touchApp(env);
-    return json({ plans: await store.listPlans(env, "pending") });
+    // swims: this server takes swim plans and logs, so the app may send them.
+    return json({ plans: await store.listPlans(env, "pending"), swims: true });
   }
   const plan = /^\/api\/plans\/([^/]+)$/.exec(path);
   if (plan && m === "POST") {

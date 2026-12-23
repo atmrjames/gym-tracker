@@ -77,6 +77,10 @@ import Testing
         let l = log(swim([(12, 0), (8, 0)], stroke: [.freestyle, .breaststroke]), p)
         #expect(l.sections.map(\.lengths) == [12, 8])
         #expect(l.figures(1).stroke == .breaststroke)
+        // Swum in the wrong stroke, it's still the section he planned.
+        let changed = log(swim([(10, 20), (10, 0)]), p)
+        #expect(changed.sections.map(\.lengths) == [10, 10])
+        #expect(changed.differences(1) == ["plan breaststroke"])
     }
 
     @Test func figures() {
@@ -110,7 +114,8 @@ import Testing
         #expect(l.sections.map(\.lengths) == [4, 7, 5])
         #expect(l.sections[1].interruptions == [.traffic, .cramps])
         #expect(l.edited)
-        #expect(!l.setSections([SwimLogSection(lengths: 15)]))
+        let ok1 = l.setSections([SwimLogSection(lengths: 15)])
+        #expect(!ok1)
         #expect(l.sections.count == 3)
     }
 
@@ -155,28 +160,34 @@ import Testing
         ])
         let add = SyncChange(seq: 1, workoutUid: SyncChange.library, target: .swimPlan, targetKey: id, op: .insert, before: nil,
                              after: ["doc": .object(["date": .string("2026-12-24"), "sections": sections])])
-        #expect(book.apply(add))
+        let ok2 = book.apply(add)
+        #expect(ok2)
         #expect(book.plans[0].sections.map(\.lengths) == [8, 4])
         #expect(book.plans[0].sections[1].stroke == .backstroke)
         let move = SyncChange(seq: 2, workoutUid: SyncChange.library, target: .swimPlan, targetKey: id, op: .update,
                               before: ["date": .string("2026-12-24")], after: ["date": .string("2026-12-25")])
-        #expect(book.apply(move))
+        let ok3 = book.apply(move)
+        #expect(ok3)
         #expect(book.plans[0].date == "2026-12-25")
         #expect(book.plans[0].sections.map(\.lengths) == [8, 4])
-        #expect(book.apply(move.inverse))
+        let ok4 = book.apply(move.inverse)
+        #expect(ok4)
         #expect(book.plans[0].date == "2026-12-24")
-        #expect(book.apply(add.inverse))
+        let ok5 = book.apply(add.inverse)
+        #expect(ok5)
         #expect(book.plans.isEmpty)
 
         // The uploaded sections read back as the same split, and a repeated detected stroke isn't kept as his own.
         let item = book.logs[0].syncItem()
         var up = SyncChange(seq: 3, workoutUid: SyncChange.library, target: .swimLog, targetKey: item.key, op: .update, before: nil,
                             after: ["sections": item.doc["sections"]!])
-        #expect(book.apply(up))
+        let ok6 = book.apply(up)
+        #expect(ok6)
         #expect(book.logs[0].sections.map(\.lengths) == [8, 4])
         #expect(book.logs[0].sections[0].stroke == nil)
         up.after = ["sections": .array([.object(["type": .string("push"), "lengths": .number(3)])])]
-        #expect(!book.apply(up))
+        let ok7 = book.apply(up)
+        #expect(!ok7)
     }
 
     @Test func contextAndBackup() throws {

@@ -4,6 +4,7 @@ import { clashesWith, clashKey, DAY_PLANS, FIELDS, isLibraryChange, kindFor, LIB
 import { type Change, type ExerciseDoc, InputError, type WorkoutDoc } from "./model";
 import { type AvoidedWays, avoidedExercises, checkPlan, type Gear } from "./plan";
 import * as store from "./store";
+import { deletePlanChange, INTERRUPTIONS, planChange, planTotals, SECTION_TYPES, sectionsChange, STROKES } from "./swims";
 import type { Env } from "./store";
 
 type Args = Record<string, unknown>;
@@ -196,7 +197,12 @@ export const TOOLS: Tool[] = [
       // Each session's effort, notes, quick notes and pain, as get_workout has them (Claude, 20 Dec).
       for (const s of sessions.values()) {
         const doc = await store.getWorkout(env, s.workoutUid);
-        const e = doc?.blocks.flatMap((b) => b.exercises).find((x) => String(x.name).toLowerCase() === String(s.exercise).toLowerCase());
+        // An exercise can sit in two blocks (its ramps in a single block, then the superset): take each field from
+        // whichever has it, so effort on the working block isn't lost to the ramp block (20 Dec Lateral Raise).
+        const matches = (doc?.blocks.flatMap((b) => b.exercises) ?? []).filter((x) => String(x.name).toLowerCase() === String(s.exercise).toLowerCase());
+        const pick = (k: string) => matches.map((x) => (x as Record<string, unknown>)[k]).find((v) => v !== null && v !== undefined && v !== "" && !(Array.isArray(v) && !v.length));
+        const e = matches.length ? { effortRPE: pick("effortRPE"), effortRPERight: pick("effortRPERight"), notes: pick("notes"), feedbackTags: pick("feedbackTags"),
+          painScore: pick("painScore"), painNextDay: pick("painNextDay"), equipment: pick("equipment") } as Record<string, unknown> : undefined;
         Object.assign(s, Object.fromEntries(Object.entries({
           sessionRPE: doc?.sessionRPE, workoutNotes: doc?.notes, effortRPE: e?.effortRPE, effortRPERight: e?.effortRPERight,
           notes: e?.notes, feedbackTags: (e?.feedbackTags as string[] | undefined)?.length ? e?.feedbackTags : undefined,
@@ -235,6 +241,68 @@ export const TOOLS: Tool[] = [
       binds.push(int(a, "limit", 30, 200));
       const { results } = await env.DB.prepare(`SELECT doc FROM activities WHERE ${where.join(" AND ")} ORDER BY date DESC LIMIT ?`).bind(...binds).all<{ doc: string }>();
       return results.map((r) => { const d = JSON.parse(r.doc); delete d.updatedAt; delete d.deleted; return d; });
+    },
+  },
+  {
+    name: "list_swims",
+    title: "Swim plans and logged swims, section by section",
+    description: "Swims in sections. what plans: swim plans saved for a day. what logs (the default): swims he has done, newest first, each split into sections and matched to its plan: type, lengths, stroke, pace per 100 m, average and highest heart rate, SWOLF, strokes, rest after, interruptions and vsPlan (how it differed). swimS is time swimming, restS time stopped, startS and endS the time before the first length and after the last. corrected true: he or you fixed the split. each_length true adds every length as [seconds, strokes, SWOLF, average HR].",
+    inputSchema: obj({ what: { type: "string", enum: ["logs", "plans"] }, from: day, to: day, limit: { type: "integer", description: "Default 5, max 50." }, each_length: { type: "boolean" } }),
+    annotations: read,
+    async run(env, a) {
+      const plans = str(a, "what", false) === "plans";
+      const from = str(a, "from", false), to = str(a, "to", false);
+      const rows = (await store.getLibrary(env, plans ? "swimPlan" : "swimLog")).filter((i) => !i.deleted)
+        .map((i) => ({ i, day: String(i.doc?.date ?? "").slice(0, 10), date: String(i.doc?.date ?? "") }))
+        .filter((r) => (!from || r.day >= from) && (!to || r.day <= to)).sort((x, y) => (x.date < y.date ? 1 : -1)).slice(0, int(a, "limit", 5, 50));
+      if (!rows.length) return plans ? "No swim plans." : "No logged swims: the app sends them once Apple Health has a swim with its lengths.";
+      return rows.map(({ i }) => {
+        const { eachLength, ...doc } = i.doc ?? {};
+        return plans ? { ...doc, ...planTotals(doc) } : { swim: i.key, ...doc, ...(a.each_length === true ? { eachLength } : {}) };
+      });
+    },
+  },
+  {
+    name: "save_swim_plan",
+    title: "Plan a swim",
+    description: `Saves the swim plan for a day, in sections, which the app shows on that day and matches to the swim afterwards. One plan a day: saving again replaces it. sections in order: type (${SECTION_TYPES.join(", ")}; default normal), lengths (pool lengths, not laps), stroke (${STROKES.join(", ")}; default freestyle), restS (rest after the section in seconds, 0 for none), note. Repeats are written out one by one. poolLengthM defaults to the last plan's for that day, else 25. Read list_swims first for his pace, rests and what got in the way. Undoable.`,
+    inputSchema: obj({ date: day, name: { type: "string" }, note: { type: "string" }, poolLengthM: { type: "number" },
+      sections: { type: "array", items: obj({ type: { type: "string", enum: SECTION_TYPES }, lengths: { type: "integer" }, stroke: { type: "string", enum: STROKES }, restS: { type: "integer" }, note: { type: "string" } }, ["lengths"]) }, reason },
+      ["date", "sections", "reason"]),
+    annotations: write(false),
+    async run(env, a) {
+      const plans = await store.getLibrary(env, "swimPlan");
+      const change = planChange(plans, str(a, "date")!, { name: str(a, "name", false), note: str(a, "note", false), poolLengthM: a.poolLengthM as number | undefined, sections: a.sections }, str(a, "reason"));
+      const seq = await store.saveLibraryEdit(env, plans, change);
+      const doc = (change.op === "insert" ? change.after!.doc : change.after) as Record<string, unknown>;
+      return { saved: true, change: seq, replaced: change.op === "update", date: doc.date, ...planTotals(doc), note: "The app shows it on its next sync. undo_change reverses it." };
+    },
+  },
+  {
+    name: "delete_swim_plan",
+    title: "Delete a swim plan",
+    description: "Deletes a day's swim plan. Undoable.",
+    inputSchema: obj({ date: day, reason }, ["date", "reason"]),
+    annotations: write(true),
+    async run(env, a) {
+      const plans = await store.getLibrary(env, "swimPlan");
+      const seq = await store.saveLibraryEdit(env, plans, deletePlanChange(plans, str(a, "date")!, str(a, "reason")));
+      return { deleted: true, change: seq, note: "The app applies this on its next sync. undo_change reverses it." };
+    },
+  },
+  {
+    name: "edit_swim",
+    title: "Correct a logged swim's sections",
+    description: `Changes how a logged swim is split and marked. swim is its key from list_swims. sections is the whole list, in order, and must add up to the lengths the Watch recorded. Give a section's id to keep it (fields left out stay as they were); leave id out for a new one. Fields: id, type (${SECTION_TYPES.join(", ")}), lengths, stroke (${STROKES.join(", ")}; only to correct the Watch), interruptions (list from ${INTERRUPTIONS.join(", ")}), note, plannedID (the plan's section it was). Pace, heart rate, SWOLF and rests are worked out again by the app. Undoable.`,
+    inputSchema: obj({ swim: { type: "string" }, sections: { type: "array", items: { type: "object" } }, reason }, ["swim", "sections", "reason"]),
+    annotations: write(false),
+    async run(env, a) {
+      const key = str(a, "swim")!;
+      const logs = (await store.getLibrary(env, "swimLog")).filter((i) => i.key.toLowerCase() === key.toLowerCase());
+      if (!logs[0] || logs[0].deleted) throw new InputError(`No swim ${key}. list_swims has their keys.`);
+      const change = sectionsChange(logs[0], a.sections, str(a, "reason"));
+      const seq = await store.saveLibraryEdit(env, logs, change);
+      return { saved: true, change: seq, after: change.after, note: "The app applies this on its next sync and sends the new figures. undo_change reverses it." };
     },
   },
   {

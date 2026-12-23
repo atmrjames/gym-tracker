@@ -1,6 +1,6 @@
 // D1 reads and writes. Every statement binds values; nothing is spliced into SQL.
 import { applyChange } from "./edits";
-import { applyLibraryChange, isLibraryChange, LIBRARY, type LibraryItem, type LibraryKind } from "./library";
+import { applyLibraryChange, isLibraryChange, LIBRARY, type LibraryItem, type LibraryKind, type SwimKind } from "./library";
 import type { ActivityDoc, Change, WorkoutDoc } from "./model";
 
 export interface Env {
@@ -95,11 +95,13 @@ export async function getChange(env: Env, seq: number): Promise<Change | null> {
   return r ? rowToChange(r) : null;
 }
 
-export async function listChanges(env: Env, opts: { afterSeq?: number; unackedOnly?: boolean; workoutUid?: string; limit?: number; oldApp?: boolean }) {
+export async function listChanges(env: Env, opts: { afterSeq?: number; unackedOnly?: boolean; workoutUid?: string; limit?: number; oldApp?: boolean; swims?: boolean }) {
   const where: string[] = ["seq > ?"];
   const binds: unknown[] = [opts.afterSeq ?? 0];
   // An app from before library changes can't read them, and would skip an exercise taken out: they wait for it.
   if (opts.oldApp) where.push("target IN ('workout', 'exercise', 'set') AND NOT (target = 'exercise' AND op != 'update')");
+  // Swim changes wait for an app that knows them, as it would skip and confirm them otherwise.
+  if (opts.unackedOnly && !opts.swims) where.push("target NOT IN ('swimPlan', 'swimLog')");
   if (opts.unackedOnly) where.push("acked = 0");
   if (opts.workoutUid) { where.push("workout_uid = ?"); binds.push(opts.workoutUid); }
   binds.push(Math.min(opts.limit ?? 200, 500));
@@ -168,7 +170,7 @@ function libraryRow(db: D1Database, item: LibraryItem): D1PreparedStatement {
   ).bind(item.kind, item.key, JSON.stringify(item.doc ?? {}), item.deleted ? 1 : 0, now());
 }
 
-export async function getLibrary(env: Env, kind?: LibraryKind | "photo" | "health"): Promise<LibraryItem[]> {
+export async function getLibrary(env: Env, kind?: LibraryKind | SwimKind | "photo" | "health"): Promise<LibraryItem[]> {
   const stmt = kind
     ? env.DB.prepare("SELECT kind, key, doc, deleted FROM library WHERE kind = ?").bind(kind)
     : env.DB.prepare("SELECT kind, key, doc, deleted FROM library");

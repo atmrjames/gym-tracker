@@ -206,14 +206,16 @@ public enum ContextPack {
         public var setTargets: [Muscle: WeeklySets.Target] = [:]
         /// Swims planned and logged in sections (James, 23 Dec).
         public var swims = SwimBook()
+        /// Past days James set by hand, by day key (23 Dec).
+        public var dayEdits: [String: DayPlan] = [:]
 
         public init(exportedAt: Date, equipment: [Equipment], library: ExerciseLibrary, workouts: [WorkoutRecord],
                     contextLog: (name: String, modified: Date?)? = nil, cardio: [Activity]? = nil, planned: [String: DayPlan] = [:],
                     dayNotes: [String: String] = [:], setTargets: [Muscle: WeeklySets.Target] = [:],
-                    swims: SwimBook = SwimBook()) {
+                    dayEdits: [String: DayPlan] = [:], swims: SwimBook = SwimBook()) {
             self.exportedAt = exportedAt; self.equipment = equipment; self.library = library; self.workouts = workouts
             self.contextLog = contextLog; self.cardio = cardio; self.planned = planned; self.dayNotes = dayNotes
-            self.setTargets = setTargets; self.swims = swims
+            self.setTargets = setTargets; self.dayEdits = dayEdits; self.swims = swims
         }
     }
 
@@ -439,7 +441,7 @@ public enum ContextPack {
             out += s.text(calendar: c).split(separator: "\n").enumerated().map { i, l in i == 0 ? "- \(l)" : "  - \(l)" }
         }
 
-        let activities = done.compactMap(Activity.init(workout:)) + (input.cardio ?? [])
+        let activities = DayEdits.apply(input.dayEdits, to: done.compactMap(Activity.init(workout:)) + (input.cardio ?? []), calendar: c)
         let cycle = CycleStatus.compute(activities, today: now, calendar: c)
         out += ["", "## 3-on/1-off cycle", "",
                 "Rolling check: any four days in a row should hold at least three active days; after three active days "
@@ -447,6 +449,10 @@ public enum ContextPack {
                 + "Active = a gym workout, any run, swim or football, a walk over 10 km, or other exercise from 20 minutes.", "",
                 "- Now: \(cycle.summary).",
                 "- Streak: \(cycle.streak) \(cycle.streak == 1 ? "day" : "days") in a row meeting it (longest \(cycle.longest))."]
+        let edited = DayEdits.lines(input.dayEdits, since: fourWeeks, calendar: c)
+        if !edited.isEmpty {
+            out += ["", "Days James set by hand in the last 4 weeks. They stand in for that day's workouts in the cycle:", ""] + edited
+        }
         let upcoming = (0..<14).compactMap { i -> String? in
             let d = c.date(byAdding: .day, value: i, to: c.startOfDay(for: now))!
             let k = DayPlan.key(d, calendar: c)
