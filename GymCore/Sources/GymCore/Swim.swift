@@ -112,6 +112,33 @@ public struct SwimLength: Codable, Equatable, Sendable {
     public var seconds: Double { max(0, end.timeIntervalSince(start)) }
 }
 
+/// A length the Watch recorded as one that was really several: it missed a turn (James, 23 Dec: 47 recorded, 48 swum).
+/// The recorded length is kept, so it can be put back as it was.
+public struct SwimSplit: Codable, Equatable, Sendable {
+    public var recorded: SwimLength
+    public var parts: Int
+    public static let maxParts = 4
+
+    public init(recorded: SwimLength, parts: Int) { self.recorded = recorded; self.parts = parts }
+
+    /// Equal parts: nothing recorded says where the turn was, so time and strokes are shared evenly.
+    var lengths: [SwimLength] {
+        let each = recorded.seconds / Double(parts), strokes = recorded.strokes.map { $0 / Double(parts) }
+        var out: [SwimLength] = []
+        for k in 0..<parts {
+            let start = recorded.start.addingTimeInterval(Double(k) * each)
+            let end = k == parts - 1 ? recorded.end : recorded.start.addingTimeInterval(Double(k + 1) * each)
+            out.append(SwimLength(start: start, end: end, stroke: recorded.stroke, strokes: strokes, avgHR: recorded.avgHR, maxHR: recorded.maxHR))
+        }
+        return out
+    }
+
+    func holds(_ l: SwimLength) -> Bool {
+        let middle = l.start.addingTimeInterval(l.seconds / 2)
+        return recorded.start <= middle && middle < recorded.end
+    }
+}
+
 /// A run of recorded lengths, in order. A planned section he skipped has no lengths.
 public struct SwimLogSection: Codable, Equatable, Sendable, Identifiable {
     public var id: UUID
@@ -158,6 +185,8 @@ public struct SwimLog: Codable, Equatable, Sendable, Identifiable {
     public var edited: Bool
     /// When the lengths were read from Health; a swim just finished is read again until its heart rate is all there.
     public var readAt: Date
+    /// Lengths split by hand. Optional so swims saved before there were any still open.
+    public var splits: [SwimSplit]?
 
     public init(id: UUID, start: Date, end: Date, poolLengthM: Double, lengths: [SwimLength], plan: SwimPlan? = nil, readAt: Date = Date()) {
         self.id = id; self.start = start; self.end = end; self.poolLengthM = poolLengthM
@@ -175,13 +204,86 @@ public struct SwimLog: Codable, Equatable, Sendable, Identifiable {
 
     /// Lengths read again from Health. The sections stay if he has corrected them and the count is the same.
     public mutating func update(lengths new: [SwimLength], readAt: Date) {
-        let sameCount = new.count == lengths.count
-        lengths = new
+        // Lengths split by hand are split again, with what Health has for them now.
+        var out: [SwimLength] = [], kept: [SwimSplit] = []
+        for l in new {
+            guard let old = splits?.first(where: { $0.holds(l) && abs($0.recorded.seconds - l.seconds) < 5 }) else { out.append(l); continue }
+            let split = SwimSplit(recorded: l, parts: old.parts)
+            kept.append(split)
+            out += split.lengths
+        }
+        let sameCount = out.count == lengths.count
+        lengths = out
+        splits = kept.isEmpty ? nil : kept
         self.readAt = readAt
         if !(edited && sameCount) { match(plan) }
     }
 
-    // MARK: Correcting the sections (the lengths always add up to what was recorded)
+    // MARK: Correcting the lengths
+
+    /// How many lengths this one's recording was split into; nil if it's as the Watch recorded it.
+    public func parts(_ n: Int) -> Int? { splitIndex(n).map { splits![$0].parts } }
+
+    /// Whether a length looks like two the Watch ran together: far longer than usual, with far more strokes.
+    public func looksMerged(_ n: Int) -> Bool {
+        guard lengths.indices.contains(n), parts(n) == nil, let strokes = lengths[n].strokes else { return false }
+        let others = lengths.filter { $0.stroke == lengths[n].stroke && $0.strokes != nil }
+        guard others.count >= 5 else { return false }
+        func middle(_ v: [Double]) -> Double { v.sorted()[v.count / 2] }
+        return lengths[n].seconds >= 1.6 * middle(others.map(\.seconds)) && strokes >= 1.6 * middle(others.compactMap(\.strokes))
+    }
+
+    /// Splits a recorded length in two, or one already split into one part more. Its section gets the extra length.
+    public mutating func splitLength(_ n: Int) {
+        guard lengths.indices.contains(n), let section = sections.indices.first(where: { range($0).contains(n) }) else { return }
+        if let s = splitIndex(n) {
+            guard splits![s].parts < SwimSplit.maxParts else { return }
+            let r = partRange(splits![s])
+            splits![s].parts += 1
+            lengths.replaceSubrange(r, with: splits![s].lengths)
+        } else {
+            let split = SwimSplit(recorded: lengths[n], parts: 2)
+            splits = (splits ?? []) + [split]
+            lengths.replaceSubrange(n...n, with: split.lengths)
+        }
+        sections[section].lengths += 1
+        edited = true
+    }
+
+    /// Puts a split length back as the Watch recorded it, in the section its first part was in.
+    public mutating func joinLength(_ n: Int) {
+        guard let s = splitIndex(n) else { return }
+        let r = partRange(splits![s])
+        for k in r.dropFirst().reversed() {
+            guard let i = sections.indices.first(where: { range($0).contains(k) }) else { continue }
+            sections[i].lengths -= 1
+            if sections[i].lengths == 0, sections[i].plannedID == nil { sections.remove(at: i) }
+            lengths.remove(at: k)
+        }
+        lengths[r.lowerBound] = splits![s].recorded
+        splits!.remove(at: s)
+        if splits!.isEmpty { splits = nil }
+        edited = true
+    }
+
+    /// Everything as recorded, and matched to the plan afresh.
+    public mutating func undoCorrections() {
+        for s in splits ?? [] { lengths.replaceSubrange(partRange(s), with: [s.recorded]) }
+        splits = nil
+        match(plan)
+    }
+
+    private func splitIndex(_ n: Int) -> Int? {
+        guard lengths.indices.contains(n) else { return nil }
+        return splits?.firstIndex { $0.holds(lengths[n]) }
+    }
+
+    private func partRange(_ s: SwimSplit) -> Range<Int> {
+        let from = lengths.firstIndex { s.holds($0) } ?? 0
+        return from..<min(lengths.count, from + s.parts)
+    }
+
+    // MARK: Correcting the sections (they always add up to the lengths)
 
     /// The most lengths a section can have: its own and its neighbour's (the next, or the one before for the last).
     public func maxLengths(_ i: Int) -> Int {

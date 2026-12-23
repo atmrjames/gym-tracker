@@ -392,7 +392,9 @@ struct HealthActivityView: View {
             Section {
                 stat("Duration", "clock", Fmt.minutes(activity.minutes * 60))
                 if activity.km > 0 {
-                    stat("Distance", "point.topleft.down.to.point.bottomright.curvepath", String(format: "%.2f km", activity.km))
+                    // A swim with a length split has its corrected distance; Health keeps the Watch's.
+                    let km = swimLog.flatMap { $0.splits == nil ? nil : $0.total.distanceM / 1000 } ?? activity.km
+                    stat("Distance", "point.topleft.down.to.point.bottomright.curvepath", String(format: "%.2f km", km))
                     if activity.kind == .run || activity.kind == .walk {
                         let pace = activity.minutes / activity.km
                         stat("Pace", "speedometer", String(format: "%d:%02d /km", Int(pace), Int((pace - pace.rounded(.down)) * 60)))
