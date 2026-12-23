@@ -795,6 +795,7 @@ struct SwimTrendView: View {
                 .foregroundStyle(type.colour).symbolSize(p.point.id == current ? 90 : 40)
         }
         .chartYScale(domain: domain)
+        .chartXScale(range: .plotDimension(padding: 10))   // the last swim's dot covered the axis label beside it
         .chartYAxis { AxisMarks { v in AxisGridLine(); AxisValueLabel { if let d = v.as(Double.self) { Text(figure.text(d)) } } } }
         .frame(height: 180)
         .padding(.vertical, 4)
