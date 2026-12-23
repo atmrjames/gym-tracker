@@ -32,7 +32,10 @@ final class SwimStore {
 
     func plan(for day: Date) -> SwimPlan? { book.plan(on: DayPlan.key(day)) }
     func log(_ id: UUID?) -> SwimLog? { book.logs.first { $0.id == id } }
-    func hasSwim(on day: Date) -> Bool { book.logs.contains { Calendar.current.isDate($0.start, inSameDayAs: day) } }
+    /// From Health's list too, as a swim shows there before its lengths have been read.
+    func hasSwim(on day: Date) -> Bool {
+        DayPlan.swim.isDone(on: day, in: ActivityLog.shared.health) || book.logs.contains { Calendar.current.isDate($0.start, inSameDayAs: day) }
+    }
 
     /// Saves a plan; its day becomes a swim day if nothing else is planned.
     func save(_ plan: SwimPlan) {

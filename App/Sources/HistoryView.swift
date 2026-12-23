@@ -29,8 +29,15 @@ struct HistorySections: View {
         Section {
             // Today or a later day: what's planned for it (James, 12 Dec).
             if let day = selectedDay, day >= Calendar.current.startOfDay(for: .now) {
-                DayPlanRow(day: day)
-                if plans.plan(for: day) == .swim || swims.plan(for: day) != nil { SwimPlanRow(day: day, full: true) }
+                // Once it's done, the workout below stands for it (James, 23 Dec); only the day's note stays.
+                if plans.plan(for: day)?.isDone(on: day, in: activity.all) == true {
+                    if let note = plans.note(for: day) { Label(note, systemImage: "note.text").font(.subheadline).foregroundStyle(.secondary) }
+                } else {
+                    DayPlanRow(day: day)
+                }
+                if plans.plan(for: day) == .swim || swims.plan(for: day) != nil, !DayPlan.swim.isDone(on: day, in: activity.all) {
+                    SwimPlanRow(day: day, full: true)
+                }
             } else if let day = selectedDay {
                 // An earlier day: what it counts as, to correct (James, 23 Dec).
                 DayEditRow(day: day)
@@ -414,7 +421,7 @@ struct HealthActivityView: View {
                     } label: { Label("Location", systemImage: "mappin.and.ellipse") }
                 }
             }
-            Section("Heart rate") { HeartRateChart(start: activity.date, end: activity.end) }
+            Section("Heart rate") { HeartRateChart(start: activity.date, end: activity.end, swim: swimLog) }
             PostWorkoutHeartRate(end: activity.end)
             // The same effort row as a gym workout's, in the same place: below the heart rate (James, 16 and 18 Dec).
             if let e = activity.effort {
