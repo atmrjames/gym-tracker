@@ -217,11 +217,11 @@ struct ExerciseQuery: EntityStringQuery, IndexedEntityQuery {
         try await SearchIndex.shared.catalogue().exercises.filter { $0.count > 0 }.prefix(300).map(ExerciseEntity.init)
     }
 
-    @MainActor func reindexEntities(for identifiers: [UUID], indexDescription: CSSearchableIndexDescription) async throws {
+    func reindexEntities(for identifiers: [UUID], indexDescription: CSSearchableIndexDescription) async throws {
         try await SearchIndex.shared.send(all: true)
     }
 
-    @MainActor func reindexAllEntities(indexDescription: CSSearchableIndexDescription) async throws {
+    func reindexAllEntities(indexDescription: CSSearchableIndexDescription) async throws {
         try await SearchIndex.shared.send(all: true)
     }
 }
@@ -239,11 +239,11 @@ struct WorkoutQuery: EntityStringQuery, IndexedEntityQuery {
         try await SearchIndex.shared.catalogue().workouts.prefix(20).map(WorkoutEntity.init)
     }
 
-    @MainActor func reindexEntities(for identifiers: [UUID], indexDescription: CSSearchableIndexDescription) async throws {
+    func reindexEntities(for identifiers: [UUID], indexDescription: CSSearchableIndexDescription) async throws {
         try await SearchIndex.shared.send(all: true)
     }
 
-    @MainActor func reindexAllEntities(indexDescription: CSSearchableIndexDescription) async throws {
+    func reindexAllEntities(indexDescription: CSSearchableIndexDescription) async throws {
         try await SearchIndex.shared.send(all: true)
     }
 }
