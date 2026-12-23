@@ -265,7 +265,7 @@ struct NextSwimSection: View {
     @State private var plans = PlanStore.shared
 
     var body: some View {
-        let today = Calendar.current.startOfDay(for: .now)
+        let today = DayClock.shared.today   // observed, so the card comes and goes at midnight
         if store.swimToDo(on: today, plans.plans) {
             Section("Today's swim") { SwimPlanRow(day: today, full: true) }
         }
