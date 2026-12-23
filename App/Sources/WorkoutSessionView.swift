@@ -1170,8 +1170,8 @@ struct SetRow: View {
         (measurement == .repsWeight && self.set.kind != .mobility) || self.set.targetWeightKg != nil || self.set.weightKg != nil
     }
     private var timed: Bool { self.set.isTimed }
-    /// Ramp sets sit back from the working sets (James, 24 Dec): smaller, greyer numbers on a greyer cell.
-    /// What you tap stays full size.
+    /// Ramp sets sit back from the working sets (James, 24 Dec): smaller, greyer numbers on a shorter, greyer cell.
+    /// What you tap reaches past what's drawn, so it stays easy to hit.
     private var quiet: Bool { self.set.kind == .ramp }
     private var highlighted: Bool { isNext && active }
 
@@ -1183,7 +1183,7 @@ struct SetRow: View {
                 case .completed:
                     // Tap to correct the reps, weight or time; the timer and what's next stay as they are (James, 15 Dec).
                     Button { editingLogged = true } label: {
-                        Text(self.set.summary).font(quiet ? .callout : .title3.weight(.semibold))
+                        Text(self.set.summary).font(quiet ? .subheadline : .title3.weight(.semibold))
                             // The colour itself: the plain style is a faint version of the button's tint, hard to read.
                             .foregroundStyle(quiet ? AnyShapeStyle(Color.secondary) : AnyShapeStyle(.primary))
                     }
@@ -1208,9 +1208,9 @@ struct SetRow: View {
                                 TimelineView(.periodic(from: .now, by: countdown.setID == self.set.uid ? 0.25 : 3600)) { _ in
                                     let live = countdown.setID == self.set.uid ? countdown.remaining() : nil
                                     Text(Fmt.duration((live ?? Double(seconds) ?? 0).rounded(.up)))
-                                        .font(quiet ? .title3.monospacedDigit().weight(.medium) : .title2.monospacedDigit().weight(.bold))
+                                        .font(quiet ? .body.monospacedDigit().weight(.medium) : .title2.monospacedDigit().weight(.bold))
                                         .foregroundStyle(live != nil ? Color.orange : quiet && !highlighted ? Color.secondary : Color.primary)
-                                        .frame(minWidth: 80, minHeight: 40)
+                                        .frame(minWidth: quiet ? 66 : 80, minHeight: quiet ? 32 : 40)
                                         .background(Color(.tertiarySystemFill), in: .rect(cornerRadius: 8))
                                 }
                             }
@@ -1290,7 +1290,7 @@ struct SetRow: View {
                         Text(Fmt.duration(Double(rest)) + " rest").monospacedDigit()
                     }
                     .font(quiet ? .caption : .subheadline.weight(.semibold)).foregroundStyle(quiet ? Color.secondary : Color.indigo)
-                    .padding(.horizontal, 10).padding(.vertical, 4)
+                    .padding(.horizontal, quiet ? 8 : 10).padding(.vertical, quiet ? 2 : 4)
                     .background(quiet ? Color.secondary.opacity(0.1) : Color.indigo.opacity(0.14), in: .capsule)
                 }
                 // A small picker beside what it changes, not a sheet from the bottom (James, 15 Dec).
@@ -1306,7 +1306,7 @@ struct SetRow: View {
             }
         }
         .buttonStyle(.borderless)
-        .padding(6)
+        .padding(.horizontal, 6).padding(.vertical, quiet ? 2 : 6)
         .background(highlighted ? Color.accentColor.opacity(0.12) : .clear, in: .rect(cornerRadius: 8))
         .environment(\.quietNumbers, quiet ? (highlighted ? .small : .smallAndGrey) : .normal)
         .onAppear(perform: prefill)
@@ -1327,6 +1327,7 @@ struct SetRow: View {
         }
         // Outermost: further in, the list drew the plain cell instead.
         .listRowBackground(quiet ? RampCell() : nil)
+        .listRowInsets(.vertical, quiet ? 4 : nil)
     }
 
     /// What's typed is kept on the planned set, so the floating bar's Log (and the Watch, and the Live
@@ -1377,8 +1378,11 @@ struct SetRow: View {
         Button {
             // Edits are allowed while paused, logging isn't: say so rather than ignore the tap (James, 16 Dec).
             if workout.pausedAt != nil { PauseNudge.shared.nudge() } else { action() }
-        } label: { Image(systemName: symbol).font(.system(size: quiet ? 24 : 30)).foregroundStyle(colour) }
-            .frame(minWidth: 44, minHeight: 44)
+        } label: {
+            Image(systemName: symbol).font(.system(size: quiet ? 22 : 30)).foregroundStyle(colour)
+                .frame(minWidth: 44, minHeight: quiet ? 34 : 44)
+                .contentShape(.rect.inset(by: quiet ? -5 : 0))   // a ramp's row is shorter, the tap area isn't
+        }
             .disabled(!active)
             .accessibilityLabel(label)
     }
@@ -1491,9 +1495,9 @@ struct NumberEntry: View {
         HStack(spacing: 2) {
             TextField(before.isEmpty ? unit : before, text: $text)
                 .keyboardType(decimals ? .decimalPad : .numberPad)
-                .multilineTextAlignment(.center).frame(width: 66)
+                .multilineTextAlignment(.center).frame(width: quiet == .normal ? 66 : 56)
                 // Big enough to read from a bench a couple of metres away (James, 14 Dec).
-                .font(quiet == .normal ? .title2.monospacedDigit().weight(.bold) : .title3.monospacedDigit().weight(.medium))
+                .font(quiet == .normal ? .title2.monospacedDigit().weight(.bold) : .body.monospacedDigit().weight(.medium))
                 .foregroundStyle(quiet == .smallAndGrey && !focused ? .secondary : .primary)
                 .textFieldStyle(.roundedBorder)
                 .focused($focused)
