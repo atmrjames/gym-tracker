@@ -1170,6 +1170,10 @@ struct SetRow: View {
         (measurement == .repsWeight && self.set.kind != .mobility) || self.set.targetWeightKg != nil || self.set.weightKg != nil
     }
     private var timed: Bool { self.set.isTimed }
+    /// Ramp sets sit back from the working sets (James, 24 Dec): smaller, greyer numbers on a greyer cell.
+    /// What you tap stays full size.
+    private var quiet: Bool { self.set.kind == .ramp }
+    private var highlighted: Bool { isNext && active }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
@@ -1179,7 +1183,8 @@ struct SetRow: View {
                 case .completed:
                     // Tap to correct the reps, weight or time; the timer and what's next stay as they are (James, 15 Dec).
                     Button { editingLogged = true } label: {
-                        Text(self.set.summary).font(.title3.weight(.semibold)).foregroundStyle(.primary)
+                        Text(self.set.summary).font(quiet ? .callout : .title3.weight(.semibold))
+                            .foregroundStyle(quiet ? .secondary : .primary)
                     }
                     .popover(isPresented: $editingLogged) { LoggedSetEditor(set: self.set, workout: workout) }
                     Spacer()
@@ -1201,8 +1206,9 @@ struct SetRow: View {
                                 // Starts at the set's own length once the 3, 2, 1 is over, not 3 s above it (James, 16 Dec).
                                 TimelineView(.periodic(from: .now, by: countdown.setID == self.set.uid ? 0.25 : 3600)) { _ in
                                     let live = countdown.setID == self.set.uid ? countdown.remaining() : nil
-                                    Text(Fmt.duration((live ?? Double(seconds) ?? 0).rounded(.up))).font(.title2.monospacedDigit().weight(.bold))
-                                        .foregroundStyle(live == nil ? Color.primary : Color.orange)
+                                    Text(Fmt.duration((live ?? Double(seconds) ?? 0).rounded(.up)))
+                                        .font(quiet ? .title3.monospacedDigit().weight(.medium) : .title2.monospacedDigit().weight(.bold))
+                                        .foregroundStyle(live != nil ? Color.orange : quiet && !highlighted ? Color.secondary : Color.primary)
                                         .frame(minWidth: 80, minHeight: 40)
                                         .background(Color(.tertiarySystemFill), in: .rect(cornerRadius: 8))
                                 }
@@ -1282,9 +1288,9 @@ struct SetRow: View {
                         Image(systemName: "timer")
                         Text(Fmt.duration(Double(rest)) + " rest").monospacedDigit()
                     }
-                    .font(.subheadline.weight(.semibold)).foregroundStyle(.indigo)
+                    .font(quiet ? .caption : .subheadline.weight(.semibold)).foregroundStyle(quiet ? Color.secondary : Color.indigo)
                     .padding(.horizontal, 10).padding(.vertical, 4)
-                    .background(Color.indigo.opacity(0.14), in: .capsule)
+                    .background(quiet ? Color.secondary.opacity(0.1) : Color.indigo.opacity(0.14), in: .capsule)
                 }
                 // A small picker beside what it changes, not a sheet from the bottom (James, 15 Dec).
                 .popover(isPresented: $pickingRest) {
@@ -1300,7 +1306,9 @@ struct SetRow: View {
         }
         .buttonStyle(.borderless)
         .padding(6)
-        .background(isNext && active ? Color.accentColor.opacity(0.12) : .clear, in: .rect(cornerRadius: 8))
+        .background(highlighted ? Color.accentColor.opacity(0.12) : .clear, in: .rect(cornerRadius: 8))
+        .environment(\.quietNumbers, quiet ? (highlighted ? .small : .smallAndGrey) : .normal)
+        .listRowBackground(quiet ? RampCell() : nil)
         .onAppear(perform: prefill)
         // Whether the set that's up next is on screen, for the bar's tap.
         .onScrollVisibilityChange(threshold: 0.6) { seen = $0; if isNext { NextRow.visible = $0 } }
@@ -1367,7 +1375,7 @@ struct SetRow: View {
         Button {
             // Edits are allowed while paused, logging isn't: say so rather than ignore the tap (James, 16 Dec).
             if workout.pausedAt != nil { PauseNudge.shared.nudge() } else { action() }
-        } label: { Image(systemName: symbol).font(.system(size: 30)).foregroundStyle(colour) }
+        } label: { Image(systemName: symbol).font(.system(size: quiet ? 24 : 30)).foregroundStyle(colour) }
             .frame(minWidth: 44, minHeight: 44)
             .disabled(!active)
             .accessibilityLabel(label)
@@ -1435,6 +1443,20 @@ struct SetRow: View {
     }
 }
 
+/// How a row's number boxes look: a ramp set's are smaller, and grey until it's the set up next.
+enum QuietNumbers { case normal, small, smallAndGrey }
+
+extension EnvironmentValues {
+    @Entry var quietNumbers = QuietNumbers.normal
+}
+
+/// A ramp set's cell: the card's own colour, part way to the page behind it, so it recedes in light and dark mode.
+struct RampCell: View {
+    var body: some View {
+        Color(.secondarySystemGroupedBackground).overlay(Color(.systemGroupedBackground).opacity(0.7))
+    }
+}
+
 /// A small number box. Tapping it starts a fresh number (the old one shows faintly until you type), so there's
 /// nothing to delete first; leaving it empty keeps the old value. Number pad for whole numbers. Tapping away
 /// puts the keyboard away and keeps the number (KeyboardDismisser). Capped at a sensible most (James, 16 Dec).
@@ -1449,6 +1471,7 @@ struct NumberEntry: View {
     @State private var id = UUID()
     @FocusState private var focused: Bool
     @State private var before = ""
+    @Environment(\.quietNumbers) private var quiet
 
     private var most: Double {
         switch unit {
@@ -1465,7 +1488,8 @@ struct NumberEntry: View {
                 .keyboardType(decimals ? .decimalPad : .numberPad)
                 .multilineTextAlignment(.center).frame(width: 66)
                 // Big enough to read from a bench a couple of metres away (James, 14 Dec).
-                .font(.title2.monospacedDigit().weight(.bold))
+                .font(quiet == .normal ? .title2.monospacedDigit().weight(.bold) : .title3.monospacedDigit().weight(.medium))
+                .foregroundStyle(quiet == .smallAndGrey && !focused ? .secondary : .primary)
                 .textFieldStyle(.roundedBorder)
                 .focused($focused)
                 .onChange(of: focused) { _, isFocused in
