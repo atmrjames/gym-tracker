@@ -5,6 +5,8 @@ import WidgetKit
 /// What the widgets and the Watch complication show. The iPhone app writes it to the shared app group whenever the
 /// cycle or the workout in progress changes, and sends it to the Watch, which keeps its own copy the same way.
 struct WidgetSnapshot: Codable, Equatable {
+    /// The start of the day it's for (24 Dec); nil from an older app version.
+    var day: Date? = nil
     /// Active days among the three before today, 0 to 3.
     var active = 0
     /// The three days before today, then today: active or not (nil from an older app version).
@@ -29,6 +31,8 @@ struct WidgetSnapshot: Codable, Equatable {
     var last: LastWorkout? = nil
     /// The four days after today as planned on the calendar (James, 14 Dec).
     var nextDays: [NextDay]? = nil
+    /// The three after those, not shown: they move up as days pass without the app opening.
+    var laterDays: [NextDay]? = nil
     /// "Gym today", "Rest day", "Done today": the inline Lock Screen widget beside the date.
     var todayLabel: String? = nil
     /// Today is a rest day or already done: the widget's Start button hides (James, 14 Dec).
@@ -47,6 +51,8 @@ struct WidgetSnapshot: Codable, Equatable {
         var sets: Int
         /// The working exercises in order.
         var names: [String]
+        /// The start of its day; nil when the plan has no date.
+        var date: Date? = nil
 
         /// "40 min · 6 exercises · 13 sets": the app's order.
         var line: String {
@@ -61,6 +67,8 @@ struct WidgetSnapshot: Codable, Equatable {
         var date: Date
         /// "Gym", "Run Z2"
         var label: String? = nil
+        /// Rest, or a day off for a reason.
+        var rest: Bool? = nil
     }
 
     struct LastWorkout: Codable, Equatable {
@@ -85,7 +93,7 @@ struct WidgetSnapshot: Codable, Equatable {
     var recentLast: LastWorkout? {
         guard let last else { return nil }
         let cal = Calendar.current
-        return cal.isDateInToday(last.date) || cal.isDateInYesterday(last.date) ? last : nil
+        return last.date >= cal.date(byAdding: .day, value: -1, to: today)! ? last : nil
     }
 
     static let kind = "GymCycleWidget"
@@ -96,7 +104,7 @@ struct WidgetSnapshot: Codable, Equatable {
         guard let data = defaults?.data(forKey: key), let s = try? JSONDecoder().decode(WidgetSnapshot.self, from: data) else {
             return WidgetSnapshot()
         }
-        return s
+        return s.moved(to: .now)
     }
 
     /// Saves and redraws the widgets, only when something changed.
@@ -280,7 +288,7 @@ struct CycleDayIcons: View {
                             }
                         }
                     if labels {
-                        let day = Calendar.current.date(byAdding: .day, value: i - 3, to: .now)!
+                        let day = Calendar.current.date(byAdding: .day, value: i - 3, to: s.today)!
                         // "Tue 24" (James, 20 Dec).
                         Text(isToday ? "Today" : day.formatted(.dateTime.weekday(.abbreviated)) + " " + day.formatted(.dateTime.day()))
                             .font(.system(size: 9, weight: isToday ? .bold : .regular)).opacity(0.8).lineLimit(1).minimumScaleFactor(0.7)

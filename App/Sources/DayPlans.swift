@@ -131,6 +131,7 @@ struct DayPlanRow: View {
     @State private var noteText = ""
 
     var body: some View {
+        let _ = DayClock.shared.today   // redrawn when the day changes
         let plan = store.plan(for: day)
         Menu {
             DayPlanMenuItems(day: day)
@@ -177,6 +178,7 @@ struct DayEditRow: View {
     @State private var log = ActivityLog.shared
 
     var body: some View {
+        let _ = DayClock.shared.today   // redrawn when the day changes
         let edit = store.choice(for: day)
         let style = edit?.style ?? log.style(on: day)
         Menu {

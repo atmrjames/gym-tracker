@@ -24,7 +24,7 @@ struct WatchCycleProvider: TimelineProvider {
     func getSnapshot(in context: Context, completion: @escaping (WatchCycleEntry) -> Void) { completion(WatchCycleEntry(date: .now, snapshot: .load())) }
     func getTimeline(in context: Context, completion: @escaping (Timeline<WatchCycleEntry>) -> Void) {
         let tomorrow = Calendar.current.startOfDay(for: .now.addingTimeInterval(86_400)).addingTimeInterval(60)
-        completion(Timeline(entries: [WatchCycleEntry(date: .now, snapshot: .load())], policy: .after(tomorrow)))
+        completion(Timeline(entries: WidgetSnapshot.timeline().map { WatchCycleEntry(date: $0.date, snapshot: $0.snapshot) }, policy: .after(tomorrow)))
     }
 }
 

@@ -74,6 +74,9 @@ final class ActivityLog {
     /// A past day was set by hand, or put back to what's logged.
     func daysEdited() { recompute() }
 
+    /// A new day: the same workouts, one day further back.
+    func dayChanged() { recompute() }
+
     /// The longest counting non-gym activity of each day.
     private static func styles(_ all: [Activity], counting: Bool = true) -> [Date: ActivityStyle] {
         var best: [Date: Activity] = [:]
