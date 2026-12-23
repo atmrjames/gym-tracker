@@ -69,6 +69,7 @@ final class ImportModel {
             let result = try await HistoryImporter.restore(container, backup) { [weak self] p in
                 Task { @MainActor in self?.progress = p }
             }
+            PlanStore.shared.restoreEdits(backup.dayEdits ?? [:])
             status = "Restored: \(result.workoutsAdded) workouts and \(result.setsAdded) sets added, "
                 + "\(result.setsUpdated) sets updated, \(result.setsUnchanged) already here."
         } catch {

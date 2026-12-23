@@ -19,6 +19,8 @@ final class ActivityLog {
     }
 
     var all: [Activity] { gym + health }
+    /// The same with the days he set by hand corrected: what the calendar, streak and weeks chart are made from.
+    private(set) var days: [Activity] = []
     /// The earliest workout or Health activity, where the recent list stops loading.
     var firstDate: Date? { [gym.map(\.date).min(), health.map(\.date).min()].compactMap { $0 }.min() }
     /// Worked out once per change, not on every redraw of Home and History.
@@ -50,14 +52,27 @@ final class ActivityLog {
     private func recompute() {
         guard ready else { return }
         computedOn = .now
-        status = CycleStatus.compute(all)
-        marks = ActivityCalendar.marks(all)
-        lightDays = Set(all.filter { !$0.counts }.map { Calendar.current.startOfDay(for: $0.date) })
-        dayStyles = Self.styles(all)
-        lightStyles = Self.styles(all, counting: false)
+        computeDays()
         GymActions.syncWidget()
         Self.saveCache(Cache(gym: gym, health: health))
     }
+
+    private func computeDays() {
+        let edits = PlanStore.loadEdits()
+        days = DayEdits.apply(edits, to: all)
+        status = CycleStatus.compute(days)
+        marks = ActivityCalendar.marks(days)
+        lightDays = Set(days.filter { !$0.counts }.map { Calendar.current.startOfDay(for: $0.date) })
+        dayStyles = Self.styles(days)
+        lightStyles = Self.styles(days, counting: false)
+        // A run set by hand shows the intensity he picked, whatever its heart rate says.
+        for (key, plan) in edits where plan.isRun {
+            if let day = DayPlan.date(fromKey: key) { dayStyles[day] = plan.style }
+        }
+    }
+
+    /// A past day was set by hand, or put back to what's logged.
+    func daysEdited() { recompute() }
 
     /// The longest counting non-gym activity of each day.
     private static func styles(_ all: [Activity], counting: Bool = true) -> [Date: ActivityStyle] {
@@ -99,12 +114,8 @@ final class ActivityLog {
         if let cache = Self.loadCache() {
             gym = cache.gym
             health = healthConnected ? cache.health : []
-            status = CycleStatus.compute(gym + health)
-            marks = ActivityCalendar.marks(gym + health)
-            lightDays = Set((gym + health).filter { !$0.counts }.map { Calendar.current.startOfDay(for: $0.date) })
-            dayStyles = Self.styles(gym + health)
-            lightStyles = Self.styles(gym + health, counting: false)
         }
+        computeDays()
         ready = true
     }
 

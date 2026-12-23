@@ -18,7 +18,7 @@ struct HistorySections: View {
     var body: some View {
         Section {
             MonthCalendar(month: $month, selected: $selectedDay, marks: activity.marks, light: activity.lightDays, styles: activity.dayStyles,
-                          lightStyles: activity.lightStyles, planned: plans.plans)
+                          lightStyles: activity.lightStyles, planned: plans.plans, edits: plans.edits)
         } header: {
             Text("History")
         }
@@ -29,6 +29,9 @@ struct HistorySections: View {
             // Today or a later day: what's planned for it (James, 12 Dec).
             if let day = selectedDay, day >= Calendar.current.startOfDay(for: .now) {
                 DayPlanRow(day: day)
+            } else if let day = selectedDay {
+                // An earlier day: what it counts as, to correct (James, 23 Dec).
+                DayEditRow(day: day)
             }
             if !futureMonth && !(selectedDay.map { $0 > Calendar.current.startOfDay(for: .now) } ?? false) {
                 WorkoutListRows(range: range, health: activity.health, filter: filter, deleting: $deleting)
@@ -460,6 +463,8 @@ struct MonthCalendar: View {
     var lightStyles: [Date: ActivityStyle] = [:]
     /// Planned days by day key: a dashed ring in the plan's colour on today and later days.
     var planned: [String: DayPlan] = [:]
+    /// Past days set by hand, by day key: a rest or day off is shaded, as today's is.
+    var edits: [String: DayPlan] = [:]
     private let cal = Calendar.current
     /// The month the pager shows: follows swipes, and is moved by the chevrons.
     @State private var visible: Date?
@@ -471,7 +476,13 @@ struct MonthCalendar: View {
             HStack {
                 Button { shift(-1) } label: { Image(systemName: "chevron.left") }
                 Spacer()
-                Text(month, format: .dateTime.month(.wide).year()).font(.headline)
+                // Tap the month to come back to today (James, 23 Dec).
+                Button { go(to: HistorySections.thisMonth) } label: {
+                    Text(month, format: .dateTime.month(.wide).year()).font(.headline).foregroundStyle(Color.primary)
+                        .padding(.horizontal, 12).padding(.vertical, 6)
+                        .contentShape(.rect)
+                }
+                .accessibilityHint("Goes back to this month")
                 Spacer()
                 Button { shift(1) } label: { Image(systemName: "chevron.right") }
             }
@@ -511,12 +522,12 @@ struct MonthCalendar: View {
     }
 
     private var hasLegend: Bool {
-        cells.contains { $0.map { marks[$0] != nil || light.contains($0) } ?? false }
+        days(of: month).contains { marks[$0] != nil || light.contains($0) }
     }
 
     /// The types this month has: filled for active days (gym first), rings for light ones.
     private var legendRow: some View {
-        let days = cells.compactMap { $0 }
+        let days = days(of: month)
         let active = Array(Set(days.compactMap { marks[$0] == .other ? styles[$0] ?? .other : nil })).sorted { $0.tag < $1.tag }
         let lights = Array(Set(days.compactMap { light.contains($0) ? lightStyles[$0] : nil })).sorted { $0.tag < $1.tag }
         let gym = days.contains { marks[$0] == .gym }
@@ -543,8 +554,9 @@ struct MonthCalendar: View {
     @ViewBuilder
     private func dayCell(_ day: Date) -> some View {
         let isSelected = selected.map { cal.isDate($0, inSameDayAs: day) } ?? false
-        if isSelected && day >= cal.startOfDay(for: .now) {
-            // Today or later, already selected: a second tap opens what to plan for it (James, 16 Dec).
+        if isSelected {
+            // Already selected: a second tap opens what to plan for it (James, 16 Dec), or on a past day what he
+            // did (James, 23 Dec).
             Menu {
                 DayPlanMenuItems(day: day)
                 Divider()
@@ -553,12 +565,21 @@ struct MonthCalendar: View {
             .buttonStyle(.plain)
         } else {
             Button {
-                selected = isSelected ? nil : day
-            } label: { dayLabel(day, isSelected: isSelected) }
+                selected = day
+            } label: { dayLabel(day, isSelected: false) }
             .buttonStyle(.plain)
-            // Today and later days can be picked to plan them.
-            .disabled(marks[day] == nil && day < cal.startOfDay(for: .now))
         }
+    }
+
+    /// A day of the month before or after, in this month's first or last week: greyed out; tap to go to its month
+    /// (James, 23 Dec).
+    private func neighbourCell(_ day: Date) -> some View {
+        Button { go(to: cal.dateInterval(of: .month, for: day)!.start) } label: {
+            dayLabel(day, isSelected: false).opacity(0.3).contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(day.formatted(.dateTime.day().month(.wide)))
+        .accessibilityHint("Goes to \(day.formatted(.dateTime.month(.wide)))")
     }
 
     private func dayLabel(_ day: Date, isSelected: Bool) -> some View {
@@ -574,7 +595,9 @@ struct MonthCalendar: View {
                     case .other: Circle().fill((styles[day] ?? .other).colour)
                     case .notCounted: Circle().stroke(lightStyles[day]?.colour ?? Color.primary, lineWidth: 2)
                     case nil:
-                        if let plan = planned[DayPlan.key(day)], day >= cal.startOfDay(for: .now) {
+                        if let edit = edits[DayPlan.key(day)], edit.isRestLike, day < cal.startOfDay(for: .now) {
+                            Circle().fill(edit.style.colour.opacity(0.35))
+                        } else if let plan = planned[DayPlan.key(day)], day >= cal.startOfDay(for: .now) {
                             if plan.isRestLike && cal.isDateInToday(day) {
                                 // Today's rest is confirmed, not just planned: solid.
                                 Circle().fill(plan.style.colour.opacity(0.35))
@@ -614,14 +637,17 @@ struct MonthCalendar: View {
         return Array(symbols[(cal.firstWeekday - 1)...] + symbols[..<(cal.firstWeekday - 1)])
     }
 
-    /// Leading blanks, then each day of the month at the start of the day.
-    private var cells: [Date?] { cells(month) }
+    /// Each day of the month, at the start of the day.
+    private func days(of month: Date) -> [Date] {
+        cal.range(of: .day, in: .month, for: month)!.map { cal.date(byAdding: .day, value: $0 - 1, to: month)! }
+    }
 
-    private func cells(_ month: Date) -> [Date?] {
-        let range = cal.range(of: .day, in: .month, for: month)!
+    /// The month's own rows as whole weeks: its first and last weeks filled out with the neighbouring months' days.
+    private func cells(_ month: Date) -> [Date] {
+        let count = days(of: month).count
         let lead = (cal.component(.weekday, from: month) - cal.firstWeekday + 7) % 7
-        let days: [Date?] = Array(repeating: nil, count: lead) + range.map { cal.date(byAdding: .day, value: $0 - 1, to: month)! }
-        return days + Array(repeating: nil, count: (7 - days.count % 7) % 7)   // just the month's own rows
+        let trail = (7 - (lead + count) % 7) % 7
+        return (-lead..<(count + trail)).map { cal.date(byAdding: .day, value: $0, to: month)! }
     }
 
     /// One month's days, for its own month so the one sliding out keeps its days.
@@ -632,7 +658,7 @@ struct MonthCalendar: View {
                 Text(weekdays[i]).font(.caption2).foregroundStyle(.secondary)
             }
             ForEach(cells.indices, id: \.self) { i in
-                if let day = cells[i] { dayCell(day) } else { Color.clear.frame(height: 32) }
+                if cal.isDate(cells[i], equalTo: month, toGranularity: .month) { dayCell(cells[i]) } else { neighbourCell(cells[i]) }
             }
         }
         .frame(maxWidth: .infinity)
@@ -640,8 +666,13 @@ struct MonthCalendar: View {
 
     /// Slides the strip one month over, then makes that month the middle one without moving anything on screen.
     private func shift(_ months: Int) {
-        month = cal.date(byAdding: .month, value: months, to: month)!
+        go(to: cal.date(byAdding: .month, value: months, to: month)!)
+    }
+
+    /// Shows another month with nothing selected; the pager slides to it. Not past the last month it has.
+    private func go(to target: Date) {
         selected = nil
+        if let last = months.last, target <= last { month = target }
     }
 
     /// Every month from the first with a workout (or two years back) to a year ahead, for the pager.

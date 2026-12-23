@@ -230,7 +230,7 @@ struct CycleSection: View {
                 NextDaysPlanner()
             }
             .padding(.vertical, 6)
-            WeeksChart(activities: log.all)
+            WeeksChart(activities: log.days)
             if !log.healthConnected {
                 Button("Count runs, swims and football from Apple Health", systemImage: "heart.text.square") {
                     Task { await log.connectHealth() }
@@ -257,7 +257,9 @@ struct CycleSection: View {
                 default: nil
                 }
                 let isToday = i == 3
-                VStack(spacing: 6) {
+                // Set by hand to something that isn't active (a walk, sick): its own icon in the grey rest tile.
+                let idle = PlanStore.shared.edits[DayPlan.key(date)].flatMap { $0.active ? nil : $0.style.symbol } ?? "moon.zzz.fill"
+                let tile = VStack(spacing: 6) {
                     Group {
                         if let style {
                             Image(systemName: style.symbol).foregroundStyle(style.colour)
@@ -283,7 +285,7 @@ struct CycleSection: View {
                                 .frame(maxWidth: .infinity, minHeight: 52)
                                 .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.tint, style: StrokeStyle(lineWidth: 1.5, dash: [4, 3])))
                         } else {
-                            Image(systemName: "moon.zzz.fill").foregroundStyle(isToday ? AnyShapeStyle(ActivityStyle.rest.colour) : AnyShapeStyle(.tertiary))
+                            Image(systemName: idle).foregroundStyle(isToday ? AnyShapeStyle(ActivityStyle.rest.colour) : AnyShapeStyle(.tertiary))
                                 .frame(maxWidth: .infinity, minHeight: 52)
                                 .background(isToday ? AnyShapeStyle(ActivityStyle.rest.colour.opacity(0.16)) : AnyShapeStyle(.quaternary.opacity(0.5)), in: .rect(cornerRadius: 12))
                         }
@@ -295,10 +297,17 @@ struct CycleSection: View {
                         .lineLimit(1).minimumScaleFactor(0.7)
                 }
                 .frame(maxWidth: .infinity)
+                // A past day's tile is a menu to say what he did that day (James, 23 Dec), as the next days' plan theirs.
+                if isToday {
+                    tile.accessibilityElement(children: .ignore).accessibilityLabel("Today: \(status.summary)")
+                } else {
+                    Menu { DayPlanMenuItems(day: date) } label: { tile }
+                        .accessibilityLabel("\(date.formatted(.dateTime.weekday(.wide))): \(log.style(on: date)?.tag ?? "Rest")")
+                        .accessibilityHint("Changes what you did that day")
+                }
             }
         }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(status.summary)
+        .sensoryFeedback(.selection, trigger: PlanStore.shared.edits)
     }
 }
 
@@ -484,7 +493,8 @@ enum TestPlan {
     }
 }
 
-/// What can be planned for a day, as menu items: from the next-days tiles and a second tap on a calendar day.
+/// What can be planned for a day, or for a past day what was done, as menu items: from the streak and next-days
+/// tiles and a second tap on a calendar day.
 struct DayPlanMenuItems: View {
     let day: Date
     @State private var store = PlanStore.shared
@@ -501,17 +511,21 @@ struct DayPlanMenuItems: View {
         // Days off for a reason, tucked into a submenu so the list stays short (James, 15 Dec).
         Menu("Day off", systemImage: "moon.zzz") {
             ForEach(DayPlan.reasons, id: \.self) { p in
-                Button { withAnimation { store.set(p, for: day) } } label: { Label(p.label, systemImage: p.style.symbol) }
+                Button { withAnimation { store.choose(p, for: day) } } label: { Label(p.label, systemImage: p.style.symbol) }
             }
         }
-        if store.plan(for: day) != nil {
+        if store.choice(for: day) != nil {
             Divider()
-            Button("Clear plan", systemImage: "xmark", role: .destructive) { withAnimation { store.set(nil, for: day) } }
+            if PlanStore.isPast(day) {
+                Button("Use what's logged", systemImage: "arrow.uturn.backward") { withAnimation { store.choose(nil, for: day) } }
+            } else {
+                Button("Clear plan", systemImage: "xmark", role: .destructive) { withAnimation { store.choose(nil, for: day) } }
+            }
         }
     }
 
     private func item(_ p: DayPlan) -> some View {
-        Button { withAnimation { store.set(p, for: day) } } label: { Label(p.label, systemImage: p.style.symbol) }
+        Button { withAnimation { store.choose(p, for: day) } } label: { Label(p.label, systemImage: p.style.symbol) }
     }
 
     private func group(_ title: String, _ symbol: String, _ plans: [DayPlan]) -> some View {
