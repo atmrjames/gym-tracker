@@ -14,6 +14,7 @@ struct HistorySections: View {
     @State private var filter: String?
     @State private var exporter = Exporter.shared
     @State private var plans = PlanStore.shared
+    @State private var swims = SwimStore.shared
 
     var body: some View {
         Section {
@@ -29,6 +30,7 @@ struct HistorySections: View {
             // Today or a later day: what's planned for it (James, 12 Dec).
             if let day = selectedDay, day >= Calendar.current.startOfDay(for: .now) {
                 DayPlanRow(day: day)
+                if plans.plan(for: day) == .swim || swims.plan(for: day) != nil { SwimPlanRow(day: day, full: true) }
             } else if let day = selectedDay {
                 // An earlier day: what it counts as, to correct (James, 23 Dec).
                 DayEditRow(day: day)
@@ -362,9 +364,11 @@ struct HealthActivityView: View {
     @State private var details: HealthDetails?
     @Environment(\.modelContext) private var context
     @State private var madeWorkout = false
+    @State private var swims = SwimStore.shared
 
     var body: some View {
         let style = ActivityStyle(activity: activity)
+        let swimLog = activity.kind == .swim ? swims.log(activity.healthID) : nil
         List {
             Section {
                 HStack(spacing: 14) {
@@ -421,7 +425,9 @@ struct HealthActivityView: View {
                 }
             }
             // A swim's pool and lengths after the heart rate and effort, as other summaries have their details (James, 18 Dec).
-            if let swim = details?.swim { SwimSections(swim: swim) }
+            if let swim = details?.swim { SwimSections(swim: swim, showsSets: swimLog == nil) }
+            // Its sections from start to end, against the plan (James, 23 Dec).
+            if let swimLog { SwimLogSections(log: swimLog) }
             if activity.kind != .swim {
                 RunSections(track: details?.track, metrics: details?.metrics ?? activity.measured, onFoot: activity.kind == .run || activity.kind == .walk)
             }

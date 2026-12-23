@@ -5,18 +5,20 @@
 import { type Change, InputError, type Target } from "./model";
 
 export type LibraryKind = "exercise" | "equipment" | "gym" | "day" | "setting";
+/** Swim plans and logged swims, read and changed with their own tools (swims.ts). */
+export type SwimKind = "swimPlan" | "swimLog";
 export const LIBRARY_KINDS: LibraryKind[] = ["exercise", "equipment", "gym", "day", "setting"];
 /** Also stored, not edited: equipment photos, small JPEGs the app sends so Claude can look at a setup (19 Dec). */
-export const STORED_KINDS: string[] = [...LIBRARY_KINDS, "photo", "health"];
+export const STORED_KINDS: string[] = [...LIBRARY_KINDS, "photo", "health", "swimPlan", "swimLog"];
 /** Library changes carry this in place of a workout uid. */
 export const LIBRARY = "library";
 /** A library exercise's change target, apart from an exercise in a workout ("exercise"). */
 export const targetFor = (kind: LibraryKind): Target => (kind === "exercise" ? "exerciseDef" : kind);
-export const kindFor = (target: Target): LibraryKind => (target === "exerciseDef" ? "exercise" : (target as LibraryKind));
+export const kindFor = (target: Target): LibraryKind | SwimKind => (target === "exerciseDef" ? "exercise" : (target as LibraryKind | SwimKind));
 
 /** One uploaded item: an exercise or a piece of equipment by uid, a day by its date, a setting by its name. */
 export interface LibraryItem {
-  kind: LibraryKind | "photo" | "health";
+  kind: LibraryKind | "photo" | "health" | SwimKind;
   key: string;
   doc?: Record<string, unknown>;
   deleted?: boolean;

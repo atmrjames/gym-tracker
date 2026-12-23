@@ -70,6 +70,7 @@ final class ImportModel {
                 Task { @MainActor in self?.progress = p }
             }
             PlanStore.shared.restoreEdits(backup.dayEdits ?? [:])
+            if let swims = backup.swims { SwimStore.shared.restore(swims) }
             status = "Restored: \(result.workoutsAdded) workouts and \(result.setsAdded) sets added, "
                 + "\(result.setsUpdated) sets updated, \(result.setsUnchanged) already here."
         } catch {

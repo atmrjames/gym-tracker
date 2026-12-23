@@ -24,7 +24,7 @@ enum ExportBuilder {
                                               workouts: try store.records(), contextLog: contextLog, cardio: cardio,
                                               planned: PlanStore.load(), dayNotes: PlanStore.loadNotes(),
                                               setTargets: WeeklySets.targets(json: UserDefaults.standard.string(forKey: "weeklySetTargets")),
-                                              dayEdits: PlanStore.loadEdits()))
+                                              dayEdits: PlanStore.loadEdits(), swims: SwimStore.load()))
         }
     }
 
@@ -37,6 +37,7 @@ enum ExportBuilder {
             .backup: try { var b = Backup(exportedAt: exportedAt, library: library.exercises, workouts: records)
                 b.equipment = try store.equipmentList()
                 b.dayEdits = PlanStore.loadEdits().mapValues(\.rawValue)
+                b.swims = SwimStore.load()
                 return try b.json() }(),
             .legacy: FitBod.legacyExport(records, library: library),
             .history: HistoryCSV.write(records, exportedAt: exportedAt),
@@ -44,7 +45,7 @@ enum ExportBuilder {
                                                  workouts: records, contextLog: contextLog, cardio: cardio,
                                                  planned: PlanStore.load(), dayNotes: PlanStore.loadNotes(),
                                               setTargets: WeeklySets.targets(json: UserDefaults.standard.string(forKey: "weeklySetTargets")),
-                                              dayEdits: PlanStore.loadEdits())),
+                                              dayEdits: PlanStore.loadEdits(), swims: SwimStore.load())),
         ]
     }
 }

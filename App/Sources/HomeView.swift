@@ -26,6 +26,7 @@ struct HomeView: View {
             List {
                 PainCheckIn()
                 NextPlanSection(planned: planned, live: inProgress.first)
+                NextSwimSection()
                 CycleSection(log: activity)
                 RecoverySection(log: activity)
                 if !inProgress.isEmpty {

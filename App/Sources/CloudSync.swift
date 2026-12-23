@@ -150,13 +150,18 @@ final class CloudSync {
     /// Claude's edits, in order. Returns true if any changed the store.
     private func pullEdits(_ container: ModelContainer) async throws -> Bool {
         struct Page: Decodable { var changes: [SyncChange] }
-        let page = try JSONDecoder().decode(Page.self, from: try await request("GET", "/api/changes?v=2"))
+        let page = try JSONDecoder().decode(Page.self, from: try await request("GET", "/api/changes?v=2&swims=1"))
         guard !page.changes.isEmpty else { return false }
         progress = "Applying \(page.changes.count) edit\(page.changes.count == 1 ? "" : "s") from Claude"
         var applied: [AppliedEdit] = []
         var failure: Error?, upTo: Int?
         for change in page.changes {
           do {
+            if change.target == .swimPlan || change.target == .swimLog {
+                if SwimStore.shared.apply(change) { applied.append(AppliedEdit(change: change, workoutName: "Swim", appliedAt: .now)) }
+                upTo = change.seq
+                continue
+            }
             // Days on the calendar and settings live outside the store.
             if change.isLibrary, change.target == .day || change.target == .setting {
                 if applyOutsideStore(change) {
@@ -276,6 +281,10 @@ final class CloudSync {
         if ActivityLog.shared.cardio != nil { items += await DailyHealth.items() }  // never waits on the Health prompt
         let targets = defaults.string(forKey: "weeklySetTargets").flatMap { try? JSONDecoder().decode(JSONValue.self, from: Data($0.utf8)) }
         items.append(SyncLibraryItem(kind: "setting", key: "weeklySetTargets", doc: ["value": targets ?? .null]))
+        if defaults.bool(forKey: "cloud.swims") {
+            let swims = SwimStore.shared.book
+            items += swims.plans.map(\.syncItem) + swims.logs.map { $0.syncItem() }
+        }
         var state = loadState()
         let plan = SyncPlan(items: items, uid: \.uid, fingerprint: \.fingerprint, previous: state.library ?? [:])
         let all = plan.upload + plan.deleted.map { SyncLibraryItem(deleted: $0) }
@@ -326,8 +335,11 @@ final class CloudSync {
     }
 
     private func fetchPlans() async throws {
-        struct Page: Decodable { var plans: [SyncPlanOffer] }
-        plans = try JSONDecoder().decode(Page.self, from: try await request("GET", "/api/plans")).plans
+        struct Page: Decodable { var plans: [SyncPlanOffer]; var swims: Bool? }
+        let page = try JSONDecoder().decode(Page.self, from: try await request("GET", "/api/plans"))
+        plans = page.plans
+        // A server from before swims refuses them, and the rest of the library with them.
+        defaults.set(page.swims == true, forKey: "cloud.swims")
         defaults.set(try? JSONEncoder().encode(plans), forKey: "cloud.plans")
         updatePlanned()
     }
@@ -396,6 +408,12 @@ final class CloudSync {
     func undo(_ edit: AppliedEdit) async -> String? {
         guard let container, !edit.undone else { return nil }
         let inverse = edit.change.inverse
+        if inverse.target == .swimPlan || inverse.target == .swimLog {
+            guard SwimStore.shared.apply(inverse) else { return "That swim or plan has changed since." }
+            if let i = edits.firstIndex(of: edit) { edits[i].undone = true }
+            saveEdits()
+            return nil
+        }
         if inverse.isLibrary, inverse.target == .day || inverse.target == .setting {
             guard applyOutsideStore(inverse) else { return "That's no longer here." }
             if let i = edits.firstIndex(of: edit) { edits[i].undone = true }

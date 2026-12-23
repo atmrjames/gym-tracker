@@ -219,6 +219,7 @@ final class ActivityLog {
                 enriched.append(a)
             }
             health = enriched
+            await SwimStore.shared.read(list.map(\.workout))   // each swim's lengths, matched to its plan
             UserDefaults.standard.set(hrCache, forKey: "health.hrCache")
         } catch {
             healthProblem = "Couldn't read Apple Health: \(error.localizedDescription)"
