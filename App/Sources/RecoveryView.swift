@@ -25,6 +25,8 @@ struct BodyMap: View {
     let freshness: [Muscle: Double]
     var selected: Muscle? = nil
     var onTap: ((Muscle) -> Void)? = nil
+    /// Another colouring, such as the strength map's; freshness otherwise.
+    var colour: ((Muscle) -> Color)? = nil
 
     var body: some View {
         ZStack {
@@ -32,7 +34,7 @@ struct BodyMap: View {
             ForEach(BodyPart.all.indices.filter { BodyPart.all[$0].side == side }, id: \.self) { i in
                 let part = BodyPart.all[i]
                 let shape = BodyShape(part: part)
-                shape.fill(RecoveryColour.colour(freshness[part.muscle] ?? 1))
+                shape.fill(colour?(part.muscle) ?? RecoveryColour.colour(freshness[part.muscle] ?? 1))
                     .overlay(shape.stroke(selected == part.muscle ? AnyShapeStyle(.primary) : AnyShapeStyle(Color(.secondarySystemGroupedBackground)),
                                           lineWidth: selected == part.muscle ? 1.6 : 0.8))
                     .contentShape(shape)
@@ -255,6 +257,9 @@ struct RecoveryView: View {
                 }
             }
             Section {
+                NavigationLink { StrengthView() } label: { Label("Strength map", systemImage: "figure.strengthtraining.traditional") }
+            }
+            Section {
                 Text("Worked out from the last 7 days of working sets. Primary muscles count a full set, secondary half; easy sets (more than 3 reps in reserve) and cardio machines count less. Large muscles take about 2 days to recover, small ones about a day and a half.")
                     .font(.footnote).foregroundStyle(.secondary)
             }
@@ -385,9 +390,11 @@ struct MuscleExerciseLinks: View {
                 }
             }
         }
-        if mine.count > 5 {
+        // Counted as the list it opens does, secondary muscles too.
+        let all = exercises.filter { $0.primaryMuscles.contains(muscle.rawValue) || $0.secondaryMuscles.contains(muscle.rawValue) }.count
+        if all > 5 {
             NavigationLink { LibraryView(muscle: muscle) } label: {
-                Label("All \(mine.count) \(muscle.displayName.lowercased()) exercises", systemImage: "list.bullet")
+                Label("All \(all) \(muscle.displayName.lowercased()) exercises", systemImage: "list.bullet")
             }
         }
     }

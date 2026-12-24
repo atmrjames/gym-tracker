@@ -45,6 +45,7 @@ final class WatchWorkout: NSObject {
             let start = Date()
             session.startActivity(with: start)
             try await builder.beginCollection(at: start)
+            MotionRecorder.shared.begin()
             try await session.startMirroringToCompanionDevice()
             problem = nil
         } catch {
@@ -65,6 +66,7 @@ final class WatchWorkout: NSObject {
                     builder.dataSource = HKLiveWorkoutDataSource(healthStore: me.store, workoutConfiguration: session.workoutConfiguration)
                 }
                 me.attach(session, builder)
+                MotionRecorder.shared.begin()   // a new file: the old one is sent on its own
                 try? await session.startMirroringToCompanionDevice()
                 me.flush()
             }
@@ -204,6 +206,8 @@ final class WatchWorkout: NSObject {
     }
 
     private func finish(at date: Date) async {
+        // A test workout's motion is kept too: it's handy for trying out the analysis later.
+        MotionRecorder.shared.end(workoutID: snapshot?.workoutID)
         if let builder {
             try? await builder.endCollection(at: date)
             if isTest { builder.discardWorkout() } else { _ = try? await builder.finishWorkout() }
