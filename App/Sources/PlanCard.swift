@@ -253,10 +253,12 @@ struct PlanCard: View {
 
     /// Warm-ups as one line, then each exercise with its sets; a superset's exercises joined by a bar at the side.
     private var breakdown: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        // Each exercise in a light box of its own, a superset's exercises in one (James, 18 Dec).
+        VStack(alignment: .leading, spacing: 6) {
             if summary.warmUps > 0 {
                 row(icon: AnyView(Image(systemName: "figure.flexibility").font(.title3).foregroundStyle(MuscleGroup.mobility.colour)),
                     name: "Warm-up", detail: "\(summary.warmUps) exercise\(summary.warmUps == 1 ? "" : "s")")
+                    .modifier(PlanRowBox())
             }
             ForEach(runs, id: \.first!.id) { run in
                 VStack(alignment: .leading, spacing: 10) {
@@ -269,6 +271,7 @@ struct PlanCard: View {
                 .overlay(alignment: .leading) {
                     if run.count > 1 { Capsule().fill(.tint).frame(width: 3).accessibilityLabel("Superset") }
                 }
+                .modifier(PlanRowBox())
             }
         }
     }
@@ -324,7 +327,7 @@ struct PlanCard: View {
 
     /// Folded to one line: it can hold a limit worth reading (an injury), but not a paragraph on Home.
     private func noteRow(_ note: String) -> some View {
-        Button { withAnimation { showingNote.toggle() } } label: {
+        Button { withAnimation(.smooth(duration: 0.3)) { showingNote.toggle() } } label: {
             VStack(alignment: .leading, spacing: 6) {
                 HStack(spacing: 6) {
                     Image(systemName: "text.bubble")
@@ -333,14 +336,28 @@ struct PlanCard: View {
                     Spacer(minLength: 0)
                 }
                 .font(.subheadline.weight(.medium)).foregroundStyle(.tint)
-                if showingNote {
-                    Text(note).font(.subheadline).foregroundStyle(.primary).multilineTextAlignment(.leading)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
+                // Always laid out at its full width and revealed from the top, so the card grows smoothly instead of
+                // the text appearing and the row jumping (James, 18 Dec: it was janky).
+                Text(note).font(.subheadline).foregroundStyle(.primary).multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .frame(height: showingNote ? nil : 0, alignment: .top)
+                    .clipped()
+                    .opacity(showingNote ? 1 : 0)
+                    .padding(.top, showingNote ? 0 : -6)   // no gap under the label while closed
+                    .accessibilityHidden(!showingNote)
             }
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
         .accessibilityHint(showingNote ? "Hides the note" : "Shows the note")
+    }
+}
+
+/// The light box around one exercise, or one superset, on the plan card.
+struct PlanRowBox: ViewModifier {
+    func body(content: Content) -> some View {
+        content.padding(.horizontal, 10).padding(.vertical, 8)
+            .background(Color(.tertiarySystemFill).opacity(0.6), in: .rect(cornerRadius: 12))
     }
 }

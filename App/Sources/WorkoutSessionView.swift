@@ -103,10 +103,14 @@ struct WorkoutSessionView: View {
                 Section {
                     Button { addingExercise = true } label: {
                         Label("Add exercise", systemImage: "plus.circle.fill").font(.headline)
-                            .frame(maxWidth: .infinity, minHeight: 44)
+                            .frame(maxWidth: .infinity, minHeight: 52)
+                            // A box like the exercises' own cards (James, 18 Dec).
+                            .background(Color(.secondarySystemGroupedBackground), in: .rect(cornerRadius: 16))
                     }
+                    .buttonStyle(.plain).foregroundStyle(.tint)
                 }
                 .listRowBackground(Color.clear)
+                .listRowInsets(EdgeInsets())
             }
         }
         // Logging from the floating bar (or AirPods, Watch) keeps the list on the set that's up next.
@@ -125,12 +129,18 @@ struct WorkoutSessionView: View {
         // The rest timer floats above the list, so starting or ending a rest never shifts what you're looking at.
         .safeAreaInset(edge: .bottom) {
             if workout.status == .planned {
-                if !keyboardUp { PlannedBar(workout: workout) }
+                // Full screen before starting too (James, 18 Dec): swipe up, or the menu.
+                if !keyboardUp {
+                    PlannedBar(workout: workout)
+                        .modifier(GlassBubble(swipeUp: expand))
+                        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { barFrame = $0 }
+                        .opacity(focusing ? 0 : 1)
+                }
             } else if active, !keyboardUp || workout.pausedAt != nil || countdown.running(in: workout) != nil {
                 // Whatever the bar shows (paused, a timed set, a rest, a set), swiping it up grows it to fill the
                 // screen (James, 17 Dec). It stays under the keyboard rather than riding up with it (James, 15 Dec).
                 bar
-                .simultaneousGesture(DragGesture(minimumDistance: 15).onEnded { v in if v.translation.height < -40 { expand() } })
+                .modifier(GlassBubble(swipeUp: expand))
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { barFrame = $0 }
                 .opacity(focusing ? 0 : 1)
             }
@@ -162,7 +172,7 @@ struct WorkoutSessionView: View {
                     Button(MachineLink.shared.isConnected ? "Machine: \(MachineLink.shared.connectedName ?? "")" : "Connect machine",
                            systemImage: "antenna.radiowaves.left.and.right") { connectingMachine = true }
                     Divider()
-                    if active { Button("Full screen", systemImage: "arrow.up.left.and.arrow.down.right") { expand() } }
+                    if active || workout.status == .planned { Button("Full screen", systemImage: "arrow.up.left.and.arrow.down.right") { expand() } }
                     Toggle(isOn: $compact.animation(.smooth(duration: 0.25))) { Label("Compact view", systemImage: "rectangle.compress.vertical") }
                     Toggle(isOn: $timeline.animation(.smooth(duration: 0.25))) { Label("Timeline order", systemImage: "list.number") }
                 } label: { Image(systemName: "ellipsis.circle") }
@@ -210,7 +220,8 @@ struct WorkoutSessionView: View {
         }
         .safeAreaInset(edge: .top, spacing: 0) { MachineStrip() }
         .fullScreenCover(isPresented: $focusing) {
-            FocusView(workout: workout, bar: barFrame, small: AnyView(bar), endReminder: endReminder,
+            FocusView(workout: workout, bar: barFrame,
+                      small: workout.status == .planned ? AnyView(PlannedBar(workout: workout)) : AnyView(bar), endReminder: endReminder,
                       close: { instantly { focusing = false } },
                       end: { instantly { focusing = false }; Session.end(workout, context) })
                 .presentationBackground(.clear)
@@ -276,6 +287,39 @@ struct WorkoutSessionView: View {
     }
 }
 
+/// The floating bar as a glass bubble (James, 18 Dec): it squishes a little when touched, follows the finger a short
+/// way with some give, and springs back; swiped up, it grows to fill the screen.
+struct GlassBubble: ViewModifier {
+    var swipeUp: (() -> Void)?
+    @State private var pressed = false
+    @State private var drag = CGSize.zero
+
+    /// Moves less the further it's pulled, up to about 50 points.
+    private static func give(_ d: CGFloat) -> CGFloat {
+        let limit: CGFloat = 50
+        return (d < 0 ? -1 : 1) * limit * (1 - 1 / (abs(d) / limit * 0.6 + 1))
+    }
+
+    func body(content: Content) -> some View {
+        let up = max(0, -drag.height)
+        content
+            .scaleEffect(x: pressed ? 1.015 : 1, y: (pressed ? 0.975 : 1) + min(0.05, up / 1200), anchor: .bottom)
+            .offset(x: Self.give(drag.width) * 0.4, y: Self.give(drag.height))
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { v in
+                        if !pressed { withAnimation(.spring(duration: 0.22, bounce: 0.5)) { pressed = true } }
+                        drag = v.translation
+                    }
+                    .onEnded { v in
+                        let swiped = v.translation.height < -40 || v.predictedEndTranslation.height < -160
+                        if swiped, let swipeUp { swipeUp() }
+                        withAnimation(.spring(duration: 0.5, bounce: 0.45)) { pressed = false; drag = .zero }
+                    }
+            )
+    }
+}
+
 /// A planned workout's floating bar: what it is at a glance and Start (James, 15 Dec: Start in the bar).
 struct PlannedBar: View {
     let workout: Workout
@@ -304,7 +348,7 @@ struct PlannedBar: View {
         .foregroundStyle(.white)
         .padding(.horizontal, 18).padding(.vertical, 16)
         .background(Color.green.opacity(0.72), in: .rect(cornerRadius: 24))
-        .glassEffect(.regular.tint(Color.green.opacity(0.5)), in: .rect(cornerRadius: 24))
+        .glassEffect(.regular.tint(Color.green.opacity(0.5)).interactive(), in: .rect(cornerRadius: 24))
         .shadow(color: .black.opacity(0.2), radius: 8, y: 2)
         .padding(.horizontal)
         .padding(.bottom, 4)
@@ -475,7 +519,7 @@ struct WorkoutBar: View {
             .padding(.horizontal, 18).padding(.vertical, 16)
             // Liquid Glass, tinted strongly so it stays mostly opaque and saturated (James, 15 Dec).
             .background(colour.opacity(0.72), in: .rect(cornerRadius: 24))
-            .glassEffect(.regular.tint(colour.opacity(0.5)), in: .rect(cornerRadius: 24))
+            .glassEffect(.regular.tint(colour.opacity(0.5)).interactive(), in: .rect(cornerRadius: 24))
             .shadow(color: .black.opacity(0.2), radius: 8, y: 2)
             .contentShape(.rect)
             .onTapGesture { open?() }
@@ -677,13 +721,22 @@ struct ExerciseRows: View {
 
     var body: some View {
         if compact && !opened {
-            // Just the header, with its sets summed up in it; tap it to open the sets (James, 17 Dec).
-            ExerciseHeader(entry: entry, workout: workout,
-                           summary: Self.summary(extraSets + entry.orderedSets))
-                .contentShape(.rect)
-                .onTapGesture { withAnimation(.smooth(duration: 0.25)) { opened = true } }
+            // Just the header, with its sets summed up in it; tap it to open the sets (James, 17 Dec). A warm-up is
+            // one short line (James, 18 Dec).
+            Group {
+                if WorkoutEdit.isWarmUp(entry) {
+                    WarmUpLine(entry: entry, summary: Self.summary(extraSets + entry.orderedSets))
+                } else {
+                    ExerciseHeader(entry: entry, workout: workout, summary: Self.summary(extraSets + entry.orderedSets))
+                }
+            }
+            .contentShape(.rect)
+            .onTapGesture { withAnimation(.smooth(duration: 0.25)) { opened = true } }
         } else {
+            // Tapping the header again folds it (James, 18 Dec).
             ExerciseHeader(entry: entry, workout: workout)
+                .contentShape(.rect)
+                .onTapGesture { if compact { withAnimation(.smooth(duration: 0.25)) { opened = false } } }
             sets
             if compact {
                 Button("Show less", systemImage: "chevron.up") { withAnimation(.smooth(duration: 0.25)) { opened = false } }
@@ -856,11 +909,8 @@ struct ExerciseHeader: View {
                     .font(.footnote).foregroundStyle(.secondary)
             }
         }
-        // A tinted band, so each exercise stands out from the sets, above all inside a superset (James, 15 Dec).
         .padding(.vertical, 8).padding(.horizontal, 10)
-        // Grey, so it never looks like the set that's up next, which is tinted (James, 15 Dec). None in the compact
-        // view (James, 18 Dec).
-        .background(compact ? Color.clear : Color(.secondarySystemFill), in: .rect(cornerRadius: 12))
+        // No grey band any more, in either view (James, 18 Dec: the headers stand out enough).
         // Press and hold, then drag: it can go anywhere, in or out of a superset (James, 14, 15 and 17 Dec).
         .gesture(HoldAndDrag(entry: entry, whole: false, workout: workout, reorder: reorder, context: context))
         .task(id: entry.exerciseName) { last = entry.lastTime(excluding: workout) }
@@ -1464,6 +1514,23 @@ struct TimelineRows: View {
     }
 }
 
+/// A warm-up folded in the compact view: icon, name and its sets on one short line (James, 18 Dec).
+struct WarmUpLine: View {
+    let entry: WorkoutExercise
+    let summary: String
+
+    var body: some View {
+        HStack(spacing: 10) {
+            ExerciseIcon(exercise: entry.exercise, name: entry.exerciseName, box: 22)
+            Text(entry.exerciseName).font(.subheadline.weight(.semibold)).foregroundStyle(.tint).lineLimit(1)
+            Spacer(minLength: 6)
+            Text(summary).font(.caption.monospacedDigit()).foregroundStyle(.secondary).lineLimit(1)
+        }
+        .padding(.horizontal, 10)
+        .accessibilityElement(children: .combine)
+    }
+}
+
 /// One exercise's sets done in a row, in timeline order.
 private struct TimelineChunk: View {
     let chunk: TimelineRows.Chunk
@@ -1478,11 +1545,19 @@ private struct TimelineChunk: View {
         // As in the compact view, the one you're on stays open.
         let current = chunk.sets.contains { $0 === next } && !WorkoutEdit.isWarmUp(chunk.entry)
         if compact && !opened && !current {
-            header(ExerciseRows.summary(chunk.sets))
-                .contentShape(.rect)
-                .onTapGesture { withAnimation(.smooth(duration: 0.25)) { opened = true } }
+            Group {
+                if chunk.first && WorkoutEdit.isWarmUp(chunk.entry) {
+                    WarmUpLine(entry: chunk.entry, summary: ExerciseRows.summary(chunk.sets))
+                } else {
+                    header(ExerciseRows.summary(chunk.sets))
+                }
+            }
+            .contentShape(.rect)
+            .onTapGesture { withAnimation(.smooth(duration: 0.25)) { opened = true } }
         } else {
             header(nil)
+                .contentShape(.rect)
+                .onTapGesture { if compact && !current { withAnimation(.smooth(duration: 0.25)) { opened = false } } }
             ForEach(chunk.sets) { set in
                 SetRow(set: set, workout: workout, isNext: set === next, active: active, rest: rests[set.uid] ?? set.restSeconds)
                     .id(set.uid)

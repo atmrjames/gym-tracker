@@ -18,7 +18,7 @@ struct DataView: View {
     @State private var creating: ExportFile?
     @State private var showCreator = false
 
-    enum Page: Hashable { case exercises, equipment }
+    enum Page: String, Hashable { case exercises, equipment }
     enum Picking: Hashable { case fitbod, library, restore, export(ExportFile), contextLog }
     @State private var pendingRestore: Backup?
     /// Settings' own stack. A page is pushed only from the top: taps that queued up while the sheet was busy
@@ -289,42 +289,30 @@ struct EquipmentDetailView: View {
 /// The exercises and the gym's equipment, from the Library button on Home (James, 18 Dec: out of Settings).
 struct LibraryHome: View {
     @Environment(\.dismiss) private var dismiss
-    @Query private var exercises: [Exercise]
-    @Query private var equipment: [GymEquipment]
     @State private var path = NavigationPath()
+    /// One view with a switch between the two lists (James, 18 Dec).
+    @AppStorage("library.tab") private var tab = DataView.Page.exercises
 
     var body: some View {
         NavigationStack(path: $path) {
-            List {
-                Section {
-                    // Value links, as in the pages themselves; pushed only from the top, so a double tap opens one.
-                    link(.exercises, "Exercises", "figure.strengthtraining.traditional", exercises.count)
-                    link(.equipment, "Gym equipment", "square.stack.3d.up.fill", equipment.count)
-                }
-            }
-            .navigationTitle("Library")
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
-            .navigationDestination(for: DataView.Page.self) { page in
-                switch page {
+            Group {
+                switch tab {
                 case .exercises: LibraryView()
                 case .equipment: EquipmentListView()
                 }
             }
+            .safeAreaInset(edge: .top, spacing: 0) {
+                Picker("Library", selection: $tab) {
+                    Text("Exercises").tag(DataView.Page.exercises)
+                    Text("Equipment").tag(DataView.Page.equipment)
+                }
+                .pickerStyle(.segmented)
+                .padding(.horizontal).padding(.bottom, 8)
+            }
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
             .navigationDestination(for: GymEquipment.self) { EquipmentDetailView(item: $0) }
             .navigationDestination(for: Exercise.self) { ExerciseDetailView(exercise: $0) }
             .navigationDestination(for: Workout.self) { WorkoutDetailView(workout: $0) }
-        }
-    }
-
-    private func link(_ page: DataView.Page, _ title: String, _ icon: String, _ count: Int) -> some View {
-        Button { if path.isEmpty { path.append(page) } } label: {
-            HStack {
-                Label(title, systemImage: icon).foregroundStyle(.primary)
-                Spacer()
-                Text("\(count)").foregroundStyle(.secondary).monospacedDigit()
-                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.tertiary)
-            }
-            .contentShape(.rect)
         }
     }
 }
