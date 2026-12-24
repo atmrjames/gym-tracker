@@ -205,6 +205,7 @@ public struct GymStore {
             for n in ref.aliases {
                 if let other = byKey[Self.key(n)], other !== model {
                     for use in other.uses ?? [] { use.exercise = model }
+                    model.takeSetupPhotos(from: other)
                     for k in byKey.keys where byKey[k] === other { byKey[k] = model }
                     context.delete(other)
                 }
@@ -421,7 +422,7 @@ public struct GymStore {
         v.mergedFrom = v.mergedFrom.map { $0 + parts.dropFirst() } ?? parts
         target.variantsJSON = v.json()
         if target.symbol == nil { target.symbol = models.compactMap(\.symbol).first }
-        for x in models where x !== target { context.delete(x) }
+        for x in models where x !== target { target.takeSetupPhotos(from: x); context.delete(x) }
         try context.save()
     }
 

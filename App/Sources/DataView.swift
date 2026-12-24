@@ -214,6 +214,7 @@ struct AirPodsSection: View {
     @State private var gestures = HeadGestures.shared
     @AppStorage("voice.off") private var voiceOff = false
     @AppStorage(HeadGestures.voiceKey) private var voiceID = ""
+    @AppStorage(HeadGestures.volumeKey) private var volume = HeadGestures.defaultVolume
 
     var body: some View {
         Section {
@@ -230,6 +231,10 @@ struct AirPodsSection: View {
                     }
                 } label: { Label("Voice", systemImage: "person.wave.2") }
                 .onChange(of: voiceID) { gestures.preview() }
+                // How loud, against music that dips while it speaks (James, 24 Dec: it was very loud).
+                Slider(value: $volume, in: 0.1...1, step: 0.1) { Text("Voice volume") }
+                    minimumValueLabel: { Image(systemName: "speaker.fill") } maximumValueLabel: { Image(systemName: "speaker.wave.3.fill") }
+                    onEditingChanged: { if !$0 { gestures.preview() } }
                 Button("Hear it", systemImage: "play.circle") { gestures.preview() }
             }
             if gestures.enabled {

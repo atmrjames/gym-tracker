@@ -15,6 +15,11 @@ final class WatchLink: NSObject {
     private(set) var heartRate: Double? {
         didSet { if let heartRate { readings.append(.init(date: .now, bpm: heartRate)); readings.removeAll { $0.date < .now.addingTimeInterval(-900) } } }
     }
+    /// Active calories so far, while the Watch runs the workout (James, 24 Dec).
+    private(set) var calories: Double?
+    /// Heart rate since the workout ended, while the Watch still measures it.
+    private(set) var recovery: [HeartRate.Reading] = []
+    private var ended: (uid: UUID, at: Date)?
     /// The last 15 minutes of live heart rate, for the rolling chart (James, 18 Dec).
     private(set) var readings: [HeartRate.Reading] = []
     private(set) var connected = false
@@ -50,7 +55,11 @@ final class WatchLink: NSObject {
     func update(_ workout: Workout) {
         guard let session else { return }
         send(.snapshot(Self.snapshot(workout)))
-        if workout.status == .completed {
+        if workout.status == .completed, let end = workout.endedAt {
+            if ended?.uid != workout.uid {
+                ended = (workout.uid, end)
+                recovery = readings.filter { $0.date > end.addingTimeInterval(-10) }
+            }
             Task {
                 // The Watch keeps measuring heart rate for 3 minutes after the end and then ends the session itself
                 // (James, 20 Dec); this only ends it if the Watch never does.
@@ -68,6 +77,7 @@ final class WatchLink: NSObject {
         self.builder = builder
         connected = true
         guard let workout = activeWorkout() else { return }
+        if ended != nil { ended = nil; recovery = []; calories = nil }
         var recorded = UserDefaults.standard.stringArray(forKey: recordedKey) ?? []
         if !recorded.contains(workout.uid.uuidString) {
             recorded = Array((recorded + [workout.uid.uuidString]).suffix(50))
@@ -89,7 +99,34 @@ final class WatchLink: NSObject {
         Task { try? await session.sendToRemoteWorkoutSession(data: data) }
     }
 
+    /// Whether heart rate after this workout is still coming in from the Watch.
+    func recovering(_ workout: Workout) -> Bool { ended?.uid == workout.uid && session != nil }
+
+    /// Keeps the heart rate after the workout with it: Health can take a while to have it on the iPhone.
+    private func saveRecovery() {
+        guard let ended, !recovery.isEmpty, let context = AppStore.container?.mainContext else { return }
+        let uid = ended.uid
+        guard let w = try? context.fetch(FetchDescriptor<Workout>(predicate: #Predicate { $0.uid == uid })).first else { return }
+        w.recoveryRaw = HeartRateRecovery.encode(recovery, end: ended.at)
+        try? context.save()
+    }
+
+    private func beat(_ bpm: Double) {
+        heartRate = bpm
+        guard let ended, Date.now < ended.at.addingTimeInterval(HeartRateRecovery.seconds + 10) else { return }
+        // Two ways in (the Watch's messages and the mirrored session): one reading a few seconds is enough.
+        if let last = recovery.last, Date.now.timeIntervalSince(last.date) < 3 { return }
+        recovery.append(.init(date: .now, bpm: bpm))
+        saveRecovery()
+    }
+
     private func receive(_ message: WatchMessage) {
+        // These carry on after the workout ends, when there's no active one.
+        switch message {
+        case let .heartRate(bpm): beat(bpm); return
+        case let .calories(kcal): if ended == nil { calories = kcal }; return
+        default: break
+        }
         guard let context = AppStore.container?.mainContext, let workout = activeWorkout() else { return }
         func set(_ id: UUID) -> WorkoutSet? { workout.executionOrder.first { $0.uid == id } }
         switch message {
@@ -114,7 +151,6 @@ final class WatchLink: NSObject {
         case let .end(rpe):
             if let rpe { workout.sessionRPE = rpe }
             Session.end(workout, context)
-        case let .heartRate(bpm): heartRate = bpm
         case let .startCountdown(id):
             if let s = set(id), s.status == .planned, Countdown.shared.setID != id {
                 Countdown.shared.start(s, seconds: s.durationS ?? s.targetDurationS ?? 60, in: workout, context)
@@ -128,7 +164,7 @@ final class WatchLink: NSObject {
         case let .tag(id, tag):
             if let entry = set(id)?.workoutExercise { Session.toggle(tag: tag, entry, context) }
             update(workout)
-        case .snapshot, .haptic: break
+        case .snapshot, .haptic, .heartRate, .calories: break
         }
     }
 
@@ -153,7 +189,8 @@ final class WatchLink: NSObject {
             var out = WatchSet(
                 id: s.uid, exercise: entry?.exerciseName ?? "",
                 label: (s.marker.isEmpty ? "Set" : s.kind.rawValue.capitalized + " set")
-                    + " \((siblings.firstIndex { $0 === s } ?? 0) + 1) of \(siblings.count)",
+                    + " \((siblings.firstIndex { $0 === s } ?? 0) + 1) of \(siblings.count)"
+                    + (s.status == .planned && s.firstSideAt != nil ? " · Side 2" : ""),
                 target: SetRow.target(s), timed: timed,
                 reps: s.reps ?? s.targetRepsTop ?? (s.status == .planned ? last(entry)?.reps : nil),
                 kg: s.weightKg ?? s.targetWeightKg ?? (s.status == .planned ? last(entry)?.weightKg : nil),
@@ -176,6 +213,12 @@ final class WatchLink: NSObject {
                                      WatchRIR(set: $0.uid, exercise: e.exerciseName, tags: Session.feedbackTags, chosenTags: e.feedbackTags)
                                  }
                              },
+                             rated: Session.rated(w).flatMap { e in
+                                 e.orderedSets.last { $0.status == .completed }.map {
+                                     WatchRIR(set: $0.uid, exercise: e.exerciseName, tags: Session.feedbackTags, chosenTags: e.feedbackTags,
+                                              value: e.effortRPE.map { min(4, Int(10 - $0)) })
+                                 }
+                             },
                              finishAt: Estimates.shared.finish(w))
     }
 }
@@ -186,7 +229,7 @@ extension WatchLink: HKWorkoutSessionDelegate {
         guard toState == .ended else { return }
         Task { @MainActor in
             let me = WatchLink.shared
-            me.session = nil; me.builder = nil; me.connected = false; me.heartRate = nil
+            me.session = nil; me.builder = nil; me.connected = false; me.heartRate = nil; me.calories = nil
         }
     }
 
@@ -208,6 +251,6 @@ extension WatchLink: HKLiveWorkoutBuilderDelegate {
     nonisolated func workoutBuilder(_ workoutBuilder: HKLiveWorkoutBuilder, didCollectDataOf collectedTypes: Set<HKSampleType>) {
         let bpm = HKUnit.count().unitDivided(by: .minute())
         let hr = workoutBuilder.statistics(for: HKQuantityType(.heartRate))?.mostRecentQuantity()?.doubleValue(for: bpm)
-        Task { @MainActor in if let hr { WatchLink.shared.heartRate = hr } }
+        Task { @MainActor in if let hr { WatchLink.shared.beat(hr) } }
     }
 }

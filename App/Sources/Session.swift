@@ -185,6 +185,7 @@ enum Session {
     /// Marks the first side done and starts the rest between sides, if this set has one still to come.
     static func firstSide(_ set: WorkoutSet, in workout: Workout, _ context: ModelContext) -> Bool {
         guard restsBetweenSides(set), set.firstSideAt == nil, let rest = set.workoutExercise?.sideRestS else { return false }
+        undoPoint = UndoPoint(set, in: workout)
         set.firstSideAt = .now
         startRest(seconds: rest, workout)
         save(context)
@@ -220,6 +221,9 @@ enum Session {
               entry.effortRPE == nil, !RIRSkips.ids.contains(entry.persistentModelID) else { return nil }
         return entry
     }
+
+    /// The exercise last finished, once its RIR is in.
+    static func rated(_ workout: Workout) -> WorkoutExercise? { justRated(workout).flatMap { $0.effortRPE == nil ? nil : $0 } }
 
     /// The exercise last finished, once it has an RIR or quick notes to show.
     static func justRated(_ workout: Workout) -> WorkoutExercise? {
@@ -261,6 +265,7 @@ enum Session {
     static func log(_ set: WorkoutSet, reps: Int?, weightKg: Double?, durationS: Double?, distanceM: Double?,
                     repsRight: Int? = nil, weightKgRight: Double? = nil,
                     in workout: Workout, _ context: ModelContext) {
+        undoPoint = UndoPoint(set, in: workout)   // before its timer is stopped
         if Countdown.shared.setID == set.uid { Countdown.shared.cancel() }   // logged another way: no "Time" alert later
         let previous = workout.executionOrder.filter { $0.status == .completed }.compactMap(\.loggedAt).max()
         set.reps = reps
@@ -286,13 +291,54 @@ enum Session {
         LiveWorkout.update(workout)
     }
 
-    static func undo(_ set: WorkoutSet, in workout: Workout, _ context: ModelContext) {
+    /// The workout just before a set was logged (or its first side marked done), so undoing it goes back there.
+    struct UndoPoint {
+        var set: UUID
+        var at = Date.now
+        var restEnds: Date?
+        var firstSideAt: Date?
+        var reps: Int?, repsRight: Int?
+        var weightKg: Double?, weightKgRight: Double?
+        var durationS: Double?, distanceM: Double?
+        var startedAt: Date?
+        var timer: Countdown.Saved?
+
+        @MainActor init(_ s: WorkoutSet, in workout: Workout) {
+            set = s.uid; restEnds = workout.restEndsAt; firstSideAt = s.firstSideAt
+            reps = s.reps; repsRight = s.repsRight; weightKg = s.weightKg; weightKgRight = s.weightKgRight
+            durationS = s.durationS; distanceM = s.distanceM; startedAt = s.startedAt
+            timer = Countdown.shared.setID == s.uid ? Countdown.shared.saved : nil
+        }
+    }
+    /// Only the last set logged goes back to exactly where it was.
+    static var undoPoint: UndoPoint?
+
+    /// Unlogs a set. Undoing the last one puts the workout back as it was (James, 24 Dec): its timer goes on from the
+    /// time it had left, the rest that was running carries on, and a first side already done stays done.
+    @discardableResult
+    static func undo(_ set: WorkoutSet, in workout: Workout, _ context: ModelContext) -> Bool {
         set.statusRaw = SetStatus.planned.rawValue
-        set.firstSideAt = nil
         set.loggedAt = nil
-        startRest(seconds: 0, workout)
+        var timed = false
+        if let p = undoPoint, p.set == set.uid {
+            undoPoint = nil
+            set.firstSideAt = p.firstSideAt
+            set.reps = p.reps; set.repsRight = p.repsRight
+            set.weightKg = p.weightKg; set.weightKgRight = p.weightKgRight
+            set.durationS = p.durationS; set.distanceM = p.distanceM
+            set.startedAt = p.startedAt
+            startRest(seconds: Int((p.restEnds ?? .distantPast).timeIntervalSinceNow.rounded(.up)), workout)
+            // A timer only carries on straight after a slip; undone minutes later, the set starts again.
+            if let t = p.timer, Date.now.timeIntervalSince(p.at) < 60 {
+                timed = Countdown.shared.restore(t, set, in: workout, context)
+            }
+        } else {
+            set.firstSideAt = nil
+            startRest(seconds: 0, workout)
+        }
         save(context)
         LiveWorkout.update(workout)
+        return timed
     }
 
     static func skip(_ set: WorkoutSet, _ skipped: Bool, _ context: ModelContext) {
@@ -305,6 +351,13 @@ enum Session {
     static func addRest(_ seconds: Int, _ workout: Workout, _ context: ModelContext) {
         let remaining = max(0, (workout.restEndsAt ?? .now).timeIntervalSinceNow)
         startRest(seconds: min(Limits.restS, Int(remaining) + seconds), workout)
+        save(context)
+        LiveWorkout.update(workout)
+    }
+
+    /// The rest between the sides of a timed hold, once its first side is done.
+    static func restBetweenSides(_ seconds: Int, _ workout: Workout, _ context: ModelContext) {
+        startRest(seconds: seconds, workout)
         save(context)
         LiveWorkout.update(workout)
     }
@@ -434,6 +487,33 @@ final class Countdown {
         run(leadIn: leadIn)
     }
 
+    /// A running timer's place, to go back to after a set logged by accident.
+    struct Saved {
+        var seconds: Double
+        /// Time to the start (more than 0 during the 3, 2, 1) and to zero, when it was stopped.
+        var toStart: TimeInterval
+        var toEnd: TimeInterval
+    }
+
+    var saved: Saved? {
+        guard let started, let ends else { return nil }
+        let at = heldAt ?? .now
+        return Saved(seconds: seconds, toStart: started.timeIntervalSince(at), toEnd: ends.timeIntervalSince(at))
+    }
+
+    /// Carries a stopped timer on from where it was. False when it had already run out.
+    func restore(_ s: Saved, _ set: WorkoutSet, in workout: Workout, _ context: ModelContext) -> Bool {
+        guard s.toEnd > 0.5 else { return false }
+        cancel()
+        setID = set.uid
+        seconds = s.seconds
+        started = Date.now.addingTimeInterval(s.toStart)
+        ends = Date.now.addingTimeInterval(s.toEnd)
+        pending = (set, workout, context)
+        if workout.pausedAt != nil { heldAt = .now } else { run(leadIn: max(0, s.toStart).rounded(.up), resumed: true) }
+        return true
+    }
+
     /// Pausing the workout holds the timer, as it does the rest: it must not run out and log a set while paused.
     func hold() {
         guard pending != nil, heldAt == nil else { return }
@@ -496,20 +576,18 @@ final class Countdown {
         // Log during the 3, 2, 1 logs it as planned, at its full time; it used to log nothing (James, 18 Dec).
         let inLeadIn = started > (heldAt ?? .now)
         let seconds = inLeadIn ? self.seconds.rounded() : max(0, min(heldAt ?? .now, ends).timeIntervalSince(started)).rounded()
-        // One side done of a hold done side by side: the other side's countdown follows, after the side rest (or a
-        // 3, 2, 1). The set is logged after the second side (James, 20 Dec: the wall sit had one timer per set).
+        // One side done of a hold done side by side: the other side's countdown waits for Start (James, 24 Dec: it
+        // ran straight on), after any rest between sides. The set is logged after the second side.
         if Session.timedEachSide(pending.set), pending.set.firstSideAt == nil, pending.set.status == .planned {
             pending.set.firstSideAt = .now
-            try? pending.context.save()
+            cancel()
             UINotificationFeedbackGenerator().notificationOccurred(.success)
-            let gap = Double(max(3, pending.set.workoutExercise?.sideRestS ?? 0))
-            start(pending.set, seconds: self.seconds, leadIn: gap, in: pending.workout, pending.context)
-            LiveWorkout.update(pending.workout)
+            Session.restBetweenSides(pending.set.workoutExercise?.sideRestS ?? 0, pending.workout, pending.context)
             return
         }
-        cancel()
         UINotificationFeedbackGenerator().notificationOccurred(.success)
-        guard pending.set.status == .planned, seconds > 0 else { return }
+        guard pending.set.status == .planned, seconds > 0 else { cancel(); return }
+        // Logging stops the timer, once it has noted where it was in case the log is undone.
         Session.log(pending.set, reps: nil, weightKg: pending.set.weightKg ?? pending.set.targetWeightKg, durationS: seconds,
                     distanceM: nil, in: pending.workout, pending.context)
     }

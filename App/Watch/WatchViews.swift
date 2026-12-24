@@ -52,7 +52,12 @@ struct ControlsPage: View {
         List {
             Section {
                 // Heart rate above the time, and the time with when it should finish (James, 20 Dec).
-                if let hr = workout.heartRate { Label("\(Int(hr))", systemImage: "heart.fill").foregroundStyle(.red).font(.title3) }
+                HStack {
+                    if let hr = workout.heartRate { Label("\(Int(hr))", systemImage: "heart.fill").foregroundStyle(.red) }
+                    Spacer(minLength: 4)
+                    if let kcal = workout.calories { Label("\(Int(kcal.rounded()))", systemImage: "flame.fill").foregroundStyle(.orange) }
+                }
+                .font(.title3.monospacedDigit())
                 VStack(alignment: .leading, spacing: 0) {
                     WorkoutClock(snapshot: snapshot).font(.title2.monospacedDigit().bold())
                     if let f = snapshot.finishAt {
@@ -122,6 +127,9 @@ struct SetPage: View {
         } else if let c = snapshot.countdown, c.ends > now, snapshot.next?.id == c.set {
             CountdownPage(workout: workout, countdown: c, name: snapshot.next?.exercise ?? "")
         } else if let r = snapshot.rir {
+            RIRPage(workout: workout, rir: r, restEnds: snapshot.restEnds)
+        } else if let r = snapshot.rated, workout.ratedHere == r.set, snapshot.restEnds.map({ $0 > now }) ?? true {
+            // Its RIR is in: the quick notes stay until Done or the end of the rest (James, 24 Dec).
             RIRPage(workout: workout, rir: r, restEnds: snapshot.restEnds)
         } else if let ends = snapshot.restEnds, ends > now {
             RestView(workout: workout, ends: ends, next: snapshot.next)
@@ -311,6 +319,10 @@ struct HRAndClock: View {
             if let s = workout.snapshot {
                 WorkoutClock(snapshot: s).font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
             }
+            if let kcal = workout.calories {
+                Label("\(Int(kcal.rounded()))", systemImage: "flame.fill").font(.caption2.monospacedDigit()).foregroundStyle(.orange)
+                    .accessibilityLabel("\(Int(kcal.rounded())) active calories")
+            }
         }
         .fixedSize()
     }
@@ -351,16 +363,6 @@ struct CountdownPage: View {
                 }
             }
         }
-        .task(id: countdown.starts) {
-            // A tap at each second of the 3, 2, 1 and at the start, as on the iPhone.
-            var t = Date.now
-            while t < countdown.starts {
-                WKInterfaceDevice.current().play(.click)
-                try? await Task.sleep(for: .seconds(1)); t = .now
-                if Task.isCancelled { return }
-            }
-            WKInterfaceDevice.current().play(.start)
-        }
     }
 }
 
@@ -380,9 +382,11 @@ struct RIRPage: View {
                 Text("RIR · \(rir.exercise)").font(.headline).lineLimit(2)
                 HStack(spacing: 4) {
                     ForEach(0...4, id: \.self) { n in
-                        Button(n == 4 ? "4+" : "\(n)") { workout.setRIR(rir.set, n) }
+                        // Tap the one picked again to clear it.
+                        let chosen = rir.value == n
+                        Button(n == 4 ? "4+" : "\(n)") { workout.setRIR(rir.set, chosen ? nil : n) }
                             .font(.body.bold().monospacedDigit())
-                            .buttonStyle(.bordered).tint(.green)
+                            .buttonStyle(.bordered).tint(rir.value == nil || chosen ? .green : .gray)
                     }
                 }
                 ForEach(rir.tags, id: \.self) { tag in
@@ -391,6 +395,9 @@ struct RIRPage: View {
                         Label(tag, systemImage: on ? "checkmark.circle.fill" : "circle").font(.footnote)
                     }
                     .tint(on ? .green : .gray)
+                }
+                if rir.value != nil {
+                    Button("Done") { workout.closeNotes() }.tint(.green).handGestureShortcut(.primaryAction)
                 }
             }
         }
@@ -404,7 +411,7 @@ struct CooldownView: View {
     var body: some View {
         VStack(spacing: 6) {
             Text("Workout saved").font(.footnote).foregroundStyle(.secondary)
-            Text("Recording heart rate").font(.headline)
+            Text("Recording recovery heart rate").font(.headline).multilineTextAlignment(.center)
             if let hr = workout.heartRate {
                 Label("\(Int(hr))", systemImage: "heart.fill").font(.title2.monospacedDigit()).foregroundStyle(.red)
             }

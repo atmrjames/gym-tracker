@@ -14,7 +14,12 @@ struct HeartRateChart: View {
     /// A swim's sections, shaded like a gym workout's exercises (James, 23 Dec).
     var swim: SwimLog?
     @Environment(\.modelContext) private var context
+    /// Active calories, shown beside the average and peak (James, 24 Dec).
+    var calories: Double?
     @State private var points: [HeartRate.Reading]?
+    /// The 3 minutes after the end: on the chart, but not in the average, peak or zones (James, 24 Dec).
+    @State private var recovery: [HeartRate.Reading] = []
+    @State private var link = WatchLink.shared
     @State private var spans: [BlockTimes.Span] = []
     @State private var selected: Date?
     /// What's switched on beside a swim's heart rate, kept for the next swim.
@@ -25,7 +30,13 @@ struct HeartRateChart: View {
     var body: some View {
         Group {
             if let points, points.count > 2 {
-                chart(points)
+                VStack(alignment: .leading, spacing: 14) {
+                    chart(points)
+                    if let end, tail.count >= 2 || recording {
+                        Divider()
+                        RecoveryDetails(readings: tail, end: end, recording: recording)
+                    }
+                }
             } else if points == nil {
                 ProgressView().frame(maxWidth: .infinity, minHeight: 160)
             } else {
@@ -33,8 +44,22 @@ struct HeartRateChart: View {
                     .foregroundStyle(.secondary)
             }
         }
-        .task(id: (workout?.startedAt ?? start).map { $0.timeIntervalSince1970 } ?? 0) { await load() }
+        .task(id: (workout?.startedAt ?? start).map { $0.timeIntervalSince1970 } ?? 0) {
+            await load()
+            // Health on the iPhone can take minutes to have the Watch's last readings: look again for a while after a
+            // workout that's just ended.
+            while let end, workout != nil, !Task.isCancelled, Date.now < end.addingTimeInterval(900),
+                  (recovery.last?.date ?? .distantPast) < end.addingTimeInterval(HeartRateRecovery.seconds - 20) {
+                try? await Task.sleep(for: .seconds(20))
+                await load()
+            }
+        }
     }
+
+    /// The Watch is still measuring after this workout.
+    private var recording: Bool { workout.map { link.recovering($0) } ?? false }
+    /// The recovery readings: live while the Watch records them.
+    private var tail: [HeartRate.Reading] { recording && link.recovery.count > recovery.count ? link.recovery : recovery }
 
     /// Minutes between time labels: about five across, whatever the length (James, 12 Dec: a round of golf's
     /// labels overlapped at every 10 minutes).
@@ -45,7 +70,7 @@ struct HeartRateChart: View {
         return [5, 10, 15, 30, 60, 90, 120].first { span / Double($0) <= 5 } ?? 180
     }
 
-    init(workout: Workout) { self.workout = workout; start = workout.startedAt; end = workout.endedAt }
+    init(workout: Workout, calories: Double? = nil) { self.workout = workout; self.calories = calories; start = workout.startedAt; end = workout.endedAt }
     init(start: Date, end: Date, swim: SwimLog? = nil) { self.start = start; self.end = end; self.swim = swim }
 
     private struct SwimBand: Identifiable {
@@ -90,9 +115,14 @@ struct HeartRateChart: View {
             return [s.startedAt.map { HeartRate.Reading(date: $0, bpm: hr) }, HeartRate.Reading(date: logged, bpm: hr)].compactMap { $0 }
         }
         .sorted { $0.date < $1.date }
-        if perSet.count > 2 { points = perSet }
+        if points == nil, perSet.count > 2 { points = perSet }
         let readings = await HealthWorkout.heartRates(from: start, to: end).sorted { $0.date < $1.date }
         points = readings.isEmpty ? perSet : Self.smoothed(readings)
+        if let finished = self.end {
+            // Drawn finer than the workout itself, as it's the fall that matters. Joined on from the last point.
+            let found = await RecoveryReadings.load(end: finished, workout: workout)
+            if found.count >= 2, (found.last?.date ?? finished) > finished { recovery = found }
+        }
         // Keep the whole-workout average for the recent list, where Health had none to give.
         if let workout, workout.avgHeartRate == nil, !readings.isEmpty {
             workout.avgHeartRate = (readings.map(\.bpm).reduce(0, +) / Double(readings.count)).rounded()
@@ -150,14 +180,18 @@ struct HeartRateChart: View {
         let pauses = workout?.pauses ?? []
         let counted = pauses.isEmpty ? points : points.filter { p in !pauses.contains { $0.contains(p.date) } }
         let bpm = (counted.count > 2 ? counted : points).map(\.bpm)
-        let all = points.map(\.bpm)
+        // Joined to the workout's last point, unless its readings stopped long before the end.
+        let after = end.map { e in tail.filter { $0.date >= e } } ?? []
+        let joined = after.isEmpty ? [] : (points.last.map { l in after[0].date.timeIntervalSince(l.date) < 60 ? [l] : [] } ?? []) + after
+        let all = (points + after).map(\.bpm)
         let lo = (all.min()! - 8).rounded(.down), hi = (all.max()! + 8).rounded(.up)
         let avg = bpm.reduce(0, +) / Double(bpm.count)
-        let current = selected.flatMap { t in points.min { abs($0.date.timeIntervalSince(t)) < abs($1.date.timeIntervalSince(t)) } }
+        let current = selected.flatMap { t in (points + after).min { abs($0.date.timeIntervalSince(t)) < abs($1.date.timeIntervalSince(t)) } }
         let span = selected.flatMap { t in spans.first { $0.start <= t && t <= $0.end } }
         let bands = swimBands
         // Off any exercise: between two in a gym workout; a swim's section or rest; nothing on a run.
-        let elsewhere: String? = workout == nil ? selected.flatMap { swimPlace($0, bands) } : "Between exercises"
+        let recovering = selected.flatMap { t in after.first.map { t >= $0.date } } ?? false
+        let elsewhere: String? = recovering ? "Recovery" : workout == nil ? selected.flatMap { swimPlace($0, bands) } : "Between exercises"
         let band = selected.flatMap { t in bands.first { $0.start <= t && t <= $0.end } }
         // The set logged nearest the finger, within a minute and a half.
         let mark = selected.flatMap { t in
@@ -188,6 +222,13 @@ struct HeartRateChart: View {
                     stat("Average", avg)
                     Spacer()
                     stat("Peak", bpm.max()!)
+                    if let calories {
+                        Spacer()
+                        VStack(alignment: .leading, spacing: 0) {
+                            Text("Active").font(.caption).foregroundStyle(.secondary)
+                            Text("\(Int(calories.rounded())) kcal").font(.title3.bold().monospacedDigit()).foregroundStyle(.orange)
+                        }
+                    }
                 }
             }
             .frame(minHeight: 56, alignment: .topLeading)
@@ -216,6 +257,8 @@ struct HeartRateChart: View {
                                   yStart: .value("Low", lo), yEnd: .value("High", hi))
                         .foregroundStyle(.gray.opacity(0.3))
                 }
+                // The end of the workout, and the recovery after it shaded apart (James, 24 Dec).
+                recoveryMarks(joined, lo: lo, hi: hi)
                 ForEach(segments(points)) { seg in
                     ForEach(seg.points, id: \.date) { p in
                         LineMark(x: .value("Time", p.date), y: .value("bpm", p.bpm), series: .value("Segment", "\(seg.id)"))
@@ -273,9 +316,34 @@ struct HeartRateChart: View {
             .frame(height: 180)
             .sensoryFeedback(.selection, trigger: span?.id)
             .sensoryFeedback(.selection, trigger: band?.id)
+            if !after.isEmpty {
+                HStack(spacing: 4) {
+                    RoundedRectangle(cornerRadius: 2).fill(.pink.opacity(0.35)).frame(width: 10, height: 10)
+                    Text("Recovery after the end, not in the average, peak or zones")
+                }
+                .font(.caption2).foregroundStyle(.secondary)
+            }
             if !bands.isEmpty { swimKey(bands) }
         }
         .padding(.vertical, 4)
+    }
+
+    @ChartContentBuilder
+    private func recoveryMarks(_ joined: [HeartRate.Reading], lo: Double, hi: Double) -> some ChartContent {
+        if let end, let last = joined.last {
+            RectangleMark(xStart: .value("End", end), xEnd: .value("Recovered", last.date),
+                          yStart: .value("Low", lo), yEnd: .value("High", hi))
+                .foregroundStyle(.pink.opacity(0.1))
+            RuleMark(x: .value("End", end)).foregroundStyle(.pink.opacity(0.7)).lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 3]))
+        }
+        ForEach(segments(joined)) { seg in
+            ForEach(seg.points, id: \.date) { p in
+                LineMark(x: .value("Time", p.date), y: .value("bpm", p.bpm), series: .value("Segment", "after \(seg.id)"))
+                    .foregroundStyle(HeartZones.colour(seg.zone))
+                    .lineStyle(StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round))
+                    .interpolationMethod(.monotone)
+            }
+        }
     }
 
     // MARK: Speed, SWOLF and strokes with a swim's heart rate (James, 24 Dec)
@@ -487,60 +555,72 @@ struct LiveHeartSheet: View {
     }
 }
 
-/// Heart rate for the 3 minutes after a workout, as Fitness shows it (James, 20 Dec): the readings, and how far
-/// it fell in the first and second minute. Shown only when Health has readings then: the Workout app keeps
-/// measuring after a run or swim; after a gym workout only if the Watch did.
-struct PostWorkoutHeartRate: View {
+/// The heart rate readings around a workout's end: Apple Health's, or the ones kept live from the Watch while Health
+/// on the iPhone is still waiting for them.
+@MainActor enum RecoveryReadings {
+    static func load(end: Date, workout: Workout?) async -> [HeartRate.Reading] {
+        let health = await HealthWorkout.heartRates(from: end.addingTimeInterval(-10), to: end.addingTimeInterval(HeartRateRecovery.seconds + 5))
+            .sorted { $0.date < $1.date }
+        let live = workout?.recoveryRaw.map { HeartRateRecovery.decode($0, end: end) } ?? []
+        // Whichever goes on longer after the end: Health may only have the first few yet.
+        return (health.last?.date ?? .distantPast) >= (live.last?.date ?? .distantPast).addingTimeInterval(-15) ? health : live
+    }
+}
+
+/// How far heart rate fell in the first and second minute after a workout, then the readings, as Fitness shows it
+/// (James, 20 Dec): under the heart rate chart. The Workout app keeps measuring after a run or swim; after a gym
+/// workout the Watch does, and they show here as they come in (James, 24 Dec).
+struct RecoveryDetails: View {
+    let readings: [HeartRate.Reading]
     let end: Date
-    @State private var readings: [HeartRate.Reading]?
+    var recording = false
 
     var body: some View {
-        Group {
-            if let readings, readings.count >= 2 {
-                Section("Post-workout heart rate") {
-                    Chart(readings, id: \.date) { r in
-                        PointMark(x: .value("Time", r.date), y: .value("bpm", r.bpm)).foregroundStyle(.red).symbolSize(18)
-                    }
-                    .chartXAxis {
-                        AxisMarks(values: [end, end.addingTimeInterval(60), end.addingTimeInterval(120), end.addingTimeInterval(180)]) { v in
-                            AxisGridLine()
-                            AxisValueLabel {
-                                if let d = v.as(Date.self) {
-                                    let m = Int((d.timeIntervalSince(end) / 60).rounded())
-                                    Text(m == 0 ? end.formatted(date: .omitted, time: .shortened) : "\(m) min")
-                                }
-                            }
-                        }
-                    }
-                    .chartXScale(domain: end...end.addingTimeInterval(180))
-                    .frame(height: 120)
-                    HStack {
-                        ForEach([0, 1, 2], id: \.self) { m in
-                            if let bpm = Self.at(readings, end.addingTimeInterval(Double(m) * 60)) {
-                                VStack(alignment: .leading, spacing: 0) {
-                                    Text(m == 0 ? "At the end" : "\(m) min").font(.caption).foregroundStyle(.secondary)
-                                    Text("\(Int(bpm.rounded())) bpm").font(.subheadline.bold().monospacedDigit()).foregroundStyle(.red)
-                                }
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                            }
-                        }
-                    }
-                    if let a = Self.at(readings, end), let b = Self.at(readings, end.addingTimeInterval(120)) {
-                        Text("Down \(Int((a - b).rounded())) bpm in 2 minutes").font(.footnote).foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Recovery").font(.headline)
+            if let r = HeartRateRecovery(readings, end: end) {
+                HStack(alignment: .top) {
+                    figure("At the end", r.atEnd, nil)
+                    figure("After 1 min", r.after1, r.drop1)
+                    figure("After 2 min", r.after2, r.drop2)
+                }
+            }
+            if readings.count >= 2 { chart(readings) }
+            if recording {
+                Label("Recording recovery heart rate on your Watch", systemImage: "applewatch").font(.footnote).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private func figure(_ title: String, _ bpm: Double?, _ drop: Int?) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text(title).font(.caption).foregroundStyle(.secondary)
+            Text(bpm.map { "\(Int($0.rounded())) bpm" } ?? "–").font(.title3.bold().monospacedDigit())
+                .foregroundStyle(bpm.map { HeartZones.colour(HeartZones.mine.zone(for: $0)) } ?? .secondary)
+            if let drop {
+                Text(drop >= 0 ? "Down \(drop)" : "Up \(-drop)").font(.caption.weight(.semibold).monospacedDigit()).foregroundStyle(.secondary)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func chart(_ readings: [HeartRate.Reading]) -> some View {
+        Chart(readings, id: \.date) { r in
+            PointMark(x: .value("Time", r.date), y: .value("bpm", r.bpm)).foregroundStyle(.red).symbolSize(18)
+        }
+        .chartXAxis {
+            AxisMarks(values: [end, end.addingTimeInterval(60), end.addingTimeInterval(120), end.addingTimeInterval(180)]) { v in
+                AxisGridLine()
+                AxisValueLabel {
+                    if let d = v.as(Date.self) {
+                        let m = Int((d.timeIntervalSince(end) / 60).rounded())
+                        Text(m == 0 ? end.formatted(date: .omitted, time: .shortened) : "\(m) min")
                     }
                 }
             }
         }
-        .task(id: end) {
-            // Health may still be writing the last readings just after the end.
-            if Date.now < end.addingTimeInterval(200) { try? await Task.sleep(for: .seconds(max(0, end.addingTimeInterval(200).timeIntervalSinceNow))) }
-            readings = await HealthWorkout.heartRates(from: end.addingTimeInterval(-5), to: end.addingTimeInterval(185)).sorted { $0.date < $1.date }
-        }
-    }
-
-    /// The reading nearest a moment, within 20 s.
-    static func at(_ readings: [HeartRate.Reading], _ t: Date) -> Double? {
-        readings.min { abs($0.date.timeIntervalSince(t)) < abs($1.date.timeIntervalSince(t)) }
-            .flatMap { abs($0.date.timeIntervalSince(t)) <= 20 ? $0.bpm : nil }
+        .chartXScale(domain: end.addingTimeInterval(-10)...end.addingTimeInterval(HeartRateRecovery.seconds))
+        .chartYScale(domain: .automatic(includesZero: false))
+        .frame(height: 120)
     }
 }

@@ -14,6 +14,8 @@ enum WatchMessage: Codable, Sendable {
     case resume
     case end(rpe: Double?)
     case heartRate(Double)
+    /// Active calories so far, from the Watch (James, 24 Dec).
+    case calories(Double)
     /// iPhone to Watch: a tap on the wrist for an AirPods nod (or shake) when the voice is off (James, 15 Dec).
     case haptic(success: Bool)
     /// A timed set's countdown, from either side (James, 15 Dec: a timer started on one shows on the other).
@@ -47,6 +49,9 @@ struct WatchSnapshot: Codable, Equatable, Sendable {
     var countdown: WatchCountdown? = nil
     /// An exercise just finished that has no RIR yet: the Watch asks for it, as the iPhone's bar does.
     var rir: WatchRIR? = nil
+    /// The exercise just finished once it has its RIR: the Watch keeps its quick notes up if the RIR was picked there
+    /// (James, 24 Dec). Apart from `rir`, which an older Watch app takes as still to be asked.
+    var rated: WatchRIR? = nil
     /// When it should finish at his usual pace, as the iPhone's bar shows it (James, 20 Dec).
     var finishAt: Date? = nil
 
@@ -60,6 +65,8 @@ struct WatchRIR: Codable, Equatable, Sendable {
     var exercise: String
     var tags: [String]
     var chosenTags: [String]
+    /// The RIR picked, 4 for 4 or more.
+    var value: Int? = nil
 }
 
 struct WatchCountdown: Codable, Equatable, Sendable {

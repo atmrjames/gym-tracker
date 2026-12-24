@@ -184,11 +184,13 @@ func legacyRows(_ store: GymStore, sessionOrder: [String]) throws -> [FitBodRow]
         let x = try store.context.fetch(FetchDescriptor<Exercise>())
         for (i, e) in x.enumerated() {
             let use = WorkoutExercise(order: i, exerciseName: e.name); store.context.insert(use); use.exercise = e
+            let photo = ExerciseSetupPhoto(data: Data([UInt8(i)]), order: 0); store.context.insert(photo); photo.exercise = e
         }
         try store.context.save()
         try store.reworkLibrary()
         #expect(try store.reworkLibrary().isEmpty)
         let bench = try #require(try store.context.fetch(FetchDescriptor<Exercise>()).first { $0.name == "Bench Press" })
+        #expect(bench.orderedSetupPhotos.map(\.order) == [0, 1])   // both exercises' setup photos come along
         #expect(bench.uses?.count == 2)
         #expect(Set((bench.uses ?? []).compactMap(\.equipment)) == ["Press station", "Dumbbell pairs + Adjustable bench"])
         #expect(Set((bench.uses ?? []).compactMap(\.weightModeRaw)) == ["stack", "perSide"])

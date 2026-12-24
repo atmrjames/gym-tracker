@@ -9,8 +9,13 @@ import WatchKit
 final class WatchWorkout: NSObject {
     static let shared = WatchWorkout()
 
-    private(set) var snapshot: WatchSnapshot?
+    private(set) var snapshot: WatchSnapshot? { didSet { timerTaps() } }
     private(set) var heartRate: Double?
+    /// Active calories so far (James, 24 Dec).
+    private(set) var calories: Double?
+    /// The exercise whose RIR was picked here: its quick notes stay up until Done, or until its rest is over (James,
+    /// 24 Dec: they went as soon as the RIR was in).
+    private(set) var ratedHere: UUID?
     private(set) var running = false
     private(set) var problem: String?
     private(set) var pending: [WatchMessage] = []
@@ -23,6 +28,7 @@ final class WatchWorkout: NSObject {
     private var session: HKWorkoutSession?
     private var builder: HKLiveWorkoutBuilder?
     private var lastHeartRateSent = Date.distantPast
+    private var lastCaloriesSent = Date.distantPast
     private var isTest = false
     private let pendingURL = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
         .appendingPathComponent("pending.json")
@@ -111,8 +117,21 @@ final class WatchWorkout: NSObject {
         queue(.skip(set: set.id))
     }
 
-    func setRIR(_ set: UUID, _ value: Int?) { queue(.rir(set: set, value: value)) }
+    func setRIR(_ set: UUID, _ value: Int?) {
+        ratedHere = value == nil ? nil : set
+        // Shown at once; the iPhone's next snapshot confirms it.
+        if var s = snapshot, var r = s.rir ?? s.rated, r.set == set {
+            r.value = value
+            if value == nil { s.rir = r; s.rated = nil } else { s.rir = nil; s.rated = r }
+            snapshot = s
+        }
+        queue(.rir(set: set, value: value))
+    }
+
     func toggleTag(_ set: UUID, _ tag: String) { queue(.tag(set: set, tag: tag)) }
+
+    /// Done with the quick notes: on to the rest or the next set.
+    func closeNotes() { ratedHere = nil }
 
     func addRest() {
         if var s = snapshot { s.restEnds = max(s.restEnds ?? .now, .now).addingTimeInterval(10); snapshot = s }
@@ -162,6 +181,45 @@ final class WatchWorkout: NSObject {
         cooldownUntil = nil
         WKInterfaceDevice.current().play(.stop)
         session?.end()
+    }
+
+    // MARK: Timer taps
+
+    @ObservationIgnored private var tapping: WatchCountdown?
+    @ObservationIgnored private var tapTask: Task<Void, Never>?
+    @ObservationIgnored private var lastTap = Date.distantPast
+
+    /// Taps the wrist through a timed set: 3, 2, 1, a start tap, and a stop tap at zero (James, 24 Dec), whichever
+    /// device started it and whatever page is showing.
+    private func timerTaps() {
+        let now = snapshot.flatMap { $0.paused == true || $0.ended ? nil : $0.countdown }
+        guard now != tapping else { return }
+        let before = tapping
+        tapping = now
+        tapTask?.cancel()
+        tapTask = nil
+        guard let c = now else {
+            // The iPhone logs the set at zero, and its word can get here just before this Watch's own zero.
+            if let before, snapshot?.paused != true, (0..<1.5).contains(before.ends.timeIntervalSinceNow) { tap(.stop) }
+            return
+        }
+        tapTask = Task { [weak self] in
+            var taps: [(at: Date, type: WKHapticType)] = [3.0, 2, 1].map { (at: c.starts.addingTimeInterval(-$0), type: .click) }
+            taps += [(at: c.starts, type: .start), (at: c.ends, type: .stop)]
+            // A timer carried on after an undo or a pause has begun already: no start tap then.
+            for t in taps where t.at.timeIntervalSinceNow > -0.4 {
+                try? await Task.sleep(for: .seconds(max(0, t.at.timeIntervalSinceNow)))
+                guard !Task.isCancelled else { return }
+                self?.tap(t.type)
+            }
+        }
+    }
+
+    /// Not twice for one moment: the times shift a little when the iPhone's own arrive.
+    private func tap(_ type: WKHapticType) {
+        guard Date.now.timeIntervalSince(lastTap) > 0.6 else { return }
+        lastTap = .now
+        WKInterfaceDevice.current().play(type)
     }
 
     // MARK: Plumbing
@@ -218,6 +276,8 @@ final class WatchWorkout: NSObject {
             }
         }
         snapshot = s
+        // Moved on to another exercise: its notes page goes with it.
+        if let r = ratedHere, s.rated?.set != r, s.rir?.set != r { ratedHere = nil }
         // Recording starts before the iPhone says which workout it is; a test one isn't kept (James, 17 Dec).
         if s.test == true, !isTest { isTest = true; MotionRecorder.shared.discard() }
         if let session, !s.ended {
@@ -258,7 +318,7 @@ final class WatchWorkout: NSObject {
             if isTest { builder.discardWorkout() } else { _ = try? await builder.finishWorkout() }
         }
         isTest = false
-        session = nil; builder = nil; running = false; heartRate = nil
+        session = nil; builder = nil; running = false; heartRate = nil; calories = nil; ratedHere = nil
         snapshot = nil; pending = []; persist()
     }
 
@@ -268,6 +328,15 @@ final class WatchWorkout: NSObject {
         if Date.now.timeIntervalSince(lastHeartRateSent) >= 5 {
             lastHeartRateSent = .now
             send(.heartRate(bpm))
+        }
+    }
+
+    fileprivate func burnt(_ kcal: Double) {
+        guard cooldownUntil == nil else { return }   // the workout's own, not the cool-down's
+        calories = kcal
+        if Date.now.timeIntervalSince(lastCaloriesSent) >= 10 {
+            lastCaloriesSent = .now
+            send(.calories(kcal))
         }
     }
 
@@ -300,6 +369,9 @@ extension WatchWorkout: HKLiveWorkoutBuilderDelegate {
     nonisolated func workoutBuilderDidCollectEvent(_ workoutBuilder: HKLiveWorkoutBuilder) {}
 
     nonisolated func workoutBuilder(_ workoutBuilder: HKLiveWorkoutBuilder, didCollectDataOf collectedTypes: Set<HKSampleType>) {
+        if let kcal = workoutBuilder.statistics(for: HKQuantityType(.activeEnergyBurned))?.sumQuantity()?.doubleValue(for: .kilocalorie()) {
+            Task { @MainActor in WatchWorkout.shared.burnt(kcal) }
+        }
         let bpm = HKUnit.count().unitDivided(by: .minute())
         guard let hr = workoutBuilder.statistics(for: HKQuantityType(.heartRate))?.mostRecentQuantity()?.doubleValue(for: bpm) else { return }
         Task { @MainActor in WatchWorkout.shared.collected(hr) }

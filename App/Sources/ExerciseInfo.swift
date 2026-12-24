@@ -42,6 +42,7 @@ struct ExerciseInfoSheet: View {
                             Label("Exercise history", systemImage: "clock.arrow.circlepath")
                         }
                     }
+                    SetupSection(exercise: e)
                     ExercisePreferenceSection(exercise: e)
                     CoachingSection(exercise: e)
                 }
@@ -374,8 +375,8 @@ extension WorkoutBlock {
 }
 
 
-/// Where an exercise stands and what comes next (Claude, 20 Dec): progression, the next plan's must-do, its setup,
-/// and a stall flag with options the gym allows. Claude sets the first two; he can edit next time and setup.
+/// Where an exercise stands and what comes next (Claude, 20 Dec): progression, the next plan's must-do, and a
+/// stall flag with options the gym allows. Claude sets the first two; he can edit next time.
 struct CoachingSection: View {
     let exercise: Exercise
     @Environment(\.modelContext) private var context
@@ -394,7 +395,6 @@ struct CoachingSection: View {
                 }
             }
             TextField("Next time (e.g. go up to 9 kg)", text: text(\.nextTime), axis: .vertical)
-            TextField("Setup (seat, pin, handle)", text: text(\.setup), axis: .vertical)
             // Pain 0-10 asked during it and the next morning, without tagging it each time (Claude, 20 Dec).
             Toggle("Track pain", isOn: Binding(get: { exercise.painTracked == true }, set: {
                 exercise.painTracked = $0 ? true : nil
