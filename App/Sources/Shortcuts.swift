@@ -127,6 +127,7 @@ enum GymActions {
         s.streak = status.streak
         s.summary = status.summary.prefix(1).uppercased() + status.summary.dropFirst()
         s.nextName = nextPlanned(context)?.title
+        s.plan = live == nil ? NextPlanSection.widget(context) : nil
         s.liveName = live?.title
         s.liveStarted = live?.clockStart
         s.livePaused = live.flatMap { $0.pausedAt == nil ? nil : $0.elapsed() }

@@ -19,6 +19,7 @@ struct HomeView: View {
 
     @State private var added: UUID?
     @State private var showingSettings = false
+    @State private var showingLibrary = false
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -66,6 +67,10 @@ struct HomeView: View {
                     .accessibilityElement(children: .combine)
                 }
                 .sharedBackgroundVisibility(.hidden)
+                // The exercises and equipment, by Settings (James, 18 Dec).
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Library", systemImage: "books.vertical") { showingLibrary = true }
+                }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Settings", systemImage: "gearshape") { showingSettings = true }
                 }
@@ -114,6 +119,7 @@ struct HomeView: View {
         }
         // Outside the stack: presented from inside it, Settings' own stack pushed its pages twice (James, 12 Dec).
         .sheet(isPresented: $showingSettings) { DataView() }
+        .sheet(isPresented: $showingLibrary) { LibraryHome() }
     }
 
     /// Resume what's under way; else Claude's plan for today; else the plan on the clipboard (straight in when nothing needs deciding); else

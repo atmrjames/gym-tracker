@@ -4,8 +4,8 @@ import UIKit
 import GymCore
 import GymStore
 
-/// An exercise's tips, instructions, muscles and equipment in a sheet (James, 18 Dec: a modal view, not a popover).
-/// The exercise's menu opens it at one of them.
+/// Everything about an exercise in one sheet, from the ⓘ by its name (James, 18 Dec): its history, priority, tips,
+/// notes, instructions, muscles and equipment.
 struct ExerciseInfoSheet: View {
     enum Part: String, Identifiable {
         case all, instructions, muscles, equipment
@@ -33,6 +33,15 @@ struct ExerciseInfoSheet: View {
                         }
                     }
                 }
+                if part == .all, let e {
+                    // Everything about the exercise is here now, not in its ⋯ menu (James, 18 Dec).
+                    Section {
+                        NavigationLink { ExerciseDetailView(exercise: e) } label: {
+                            Label("Exercise history", systemImage: "clock.arrow.circlepath")
+                        }
+                    }
+                    ExercisePreferenceSection(exercise: e)
+                }
                 if part == .all {
                     if let p = e?.precautions {
                         Section("Take care") { Label(p, systemImage: "exclamationmark.triangle").foregroundStyle(.orange) }
@@ -48,15 +57,14 @@ struct ExerciseInfoSheet: View {
                 }
                 if part == .all || part == .instructions {
                     let steps = HowTo.text(for: entry.exerciseName)
-                    let notes = e?.notes == steps ? nil : e?.notes
                     Section("Instructions") {
                         if let steps { Text(steps) }
-                        if steps == nil && notes == nil && e?.link == nil {
+                        if steps == nil && e?.link == nil {
                             Text("No instructions for this one yet.").foregroundStyle(.secondary)
                         }
                         if let link = e?.link, let url = URL(string: link) { Link("Video or guide", destination: url) }
                     }
-                    if let notes { Section("Your notes") { Text(notes) } }
+                    if let e { ExerciseNotesSection(exercise: e) }
                 }
                 if part == .all || part == .muscles {
                     Section("Target muscles") {
@@ -78,6 +86,7 @@ struct ExerciseInfoSheet: View {
             .navigationTitle(entry.exerciseName)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+            .navigationDestination(for: Workout.self) { WorkoutDetailView(workout: $0) }
         }
         .presentationDetents(part == .instructions || part == .equipment ? [.medium, .large] : [.large])
     }
@@ -126,22 +135,74 @@ struct EquipmentPhotos: View {
     }
 }
 
-/// An exercise's history over the workout, with its sessions to open.
-struct ExerciseHistorySheet: View {
+/// His own say on an exercise, on its page and under a workout's ⓘ (James, 18 Dec): how much he wants it in plans,
+/// and notes of his own.
+struct ExercisePreferenceSection: View {
     let exercise: Exercise
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.modelContext) private var context
 
     var body: some View {
-        NavigationStack {
-            ExerciseDetailView(exercise: exercise)
-                .navigationDestination(for: Workout.self) { WorkoutDetailView(workout: $0) }
-                .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+        Section {
+            Picker("Priority", selection: Binding(get: { exercise.priority }, set: {
+                exercise.priority = $0
+                try? context.save()
+                Exporter.shared.schedule()
+            })) {
+                Text("Preferred").tag(ExercisePreference.preferred.rawValue)
+                Text("Normal").tag("")
+                Text("Low").tag(ExercisePreference.low.rawValue)
+                Text("Avoid").tag(ExercisePreference.avoid.rawValue)
+            }
+            .pickerStyle(.segmented)
+            .listRowSeparator(.hidden)
+        } header: {
+            Text("Priority")
+        } footer: {
+            Text(Self.explain(exercise.priority))
+        }
+    }
+
+    static func explain(_ priority: String) -> String {
+        switch priority {
+        case ExercisePreference.preferred.rawValue: "Claude picks this one first when it fits the day."
+        case ExercisePreference.low.rawValue: "Claude uses this one only when there's nothing better."
+        case ExercisePreference.avoid.rawValue: "Claude leaves this one out of plans."
+        default: "Claude uses this one as normal."
         }
     }
 }
 
+/// Notes of his own on an exercise, typed straight in (James, 18 Dec). Kept with the exercise, so they show
+/// wherever it does.
+struct ExerciseNotesSection: View {
+    let exercise: Exercise
+    @Environment(\.modelContext) private var context
+    @State private var text = ""
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        Section("Your notes") {
+            TextField("Seat height, grip, what to watch for…", text: $text, axis: .vertical)
+                .lineLimit(2...10)
+                .focused($focused)
+                .onChange(of: focused) { _, now in if !now { save() } }
+        }
+        .onAppear { text = exercise.notes == HowTo.text(for: exercise.name) ? "" : exercise.notes ?? "" }
+        .onDisappear(perform: save)
+    }
+
+    private func save() {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let old = exercise.notes == HowTo.text(for: exercise.name) ? nil : exercise.notes
+        guard (t.isEmpty ? nil : t) != old else { return }
+        exercise.notes = t.isEmpty ? nil : t
+        try? context.save()
+        Exporter.shared.schedule()
+    }
+}
+
 extension Exercise {
-    /// The exercise menu's three choices; "occasional" counts as normal.
+    /// The priority choices; "occasional" counts as normal.
     var priority: String {
         get { preferenceRaw == nil || preferenceRaw == ExercisePreference.occasional.rawValue ? "" : preferenceRaw! }
         set { preferenceRaw = newValue.isEmpty ? nil : newValue }

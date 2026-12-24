@@ -48,11 +48,32 @@ struct NextPlanSection: View {
     @Environment(\.modelContext) private var context
     @Query private var library: [Exercise]
 
+    /// The planned workout that comes first: on the same day, the one already opened here is the one being worked on.
+    /// Nil when Claude's offer comes sooner.
+    static func soonest(_ planned: [Workout], offer: SyncPlanOffer?) -> Workout? {
+        let soonest = planned.min { PlanDay($0.plannedFor) < PlanDay($1.plannedFor) }
+        return soonest.flatMap { w in offer.map { PlanDay(w.plannedFor) <= PlanDay($0.workoutDate) } ?? true ? w : nil }
+    }
+
+    /// The card's workout for the widget.
+    @MainActor static func widget(_ context: ModelContext) -> WidgetSnapshot.NextWorkout? {
+        let planned = (try? context.fetch(FetchDescriptor<Workout>(predicate: #Predicate { $0.statusRaw == "planned" }))) ?? []
+        let offer = CloudSync.shared.nextPlan()
+        let glance: PlanGlance, day: PlanDay, claude: Bool
+        if let w = soonest(planned, offer: offer) {
+            (glance, day, claude) = (PlanGlance(w), PlanDay(w.plannedFor), ClaudeNotes.note(for: w.uid) != nil)
+        } else if let offer {
+            let library = (try? context.fetch(FetchDescriptor<Exercise>())) ?? []
+            (glance, day, claude) = (PlanGlance(offer, library: library), PlanDay(offer.workoutDate), true)
+        } else { return nil }
+        if case .past = day { return nil }
+        return .init(name: glance.name, day: day.label, fromClaude: claude, minutes: glance.minutes,
+                     exercises: glance.exercises, sets: glance.sets, names: glance.items.map(\.name))
+    }
+
     var body: some View {
         let offer = sync.nextPlan()
-        let soonest = planned.min { PlanDay($0.plannedFor) < PlanDay($1.plannedFor) }
-        // On the same day, the one already opened here is the one being worked on.
-        let mine = soonest.flatMap { w in offer.map { PlanDay(w.plannedFor) <= PlanDay($0.workoutDate) } ?? true ? w : nil }
+        let mine = Self.soonest(planned, offer: offer)
         if let w = mine {
             let note = ClaudeNotes.note(for: w.uid)
             Section {
@@ -198,7 +219,8 @@ struct PlanCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
             Text(summary.name).font(.title2.bold())
-            HStack(spacing: 0) {
+            // Three tiles across the whole card (James, 18 Dec: the right side was empty).
+            HStack(spacing: 8) {
                 if let m = summary.minutes { stat("\(m)", "min") }
                 stat("\(summary.exercises)", summary.exercises == 1 ? "exercise" : "exercises")
                 stat("\(summary.sets)", summary.sets == 1 ? "set" : "sets")
@@ -253,23 +275,35 @@ struct PlanCard: View {
         return out
     }
 
+    /// The name on the left and its sets on the right of the same line, across the card; under the name when
+    /// the two don't fit side by side (James, 18 Dec).
     private func row(icon: AnyView, name: String, detail: String) -> some View {
         HStack(spacing: 12) {
             icon.frame(width: 28)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(name).font(.subheadline.weight(.semibold)).lineLimit(1)
-                Text(detail).font(.footnote.monospacedDigit()).foregroundStyle(.secondary).lineLimit(1)
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Text(name).font(.subheadline.weight(.semibold)).lineLimit(1).fixedSize()
+                    Spacer(minLength: 8)
+                    Text(detail).font(.subheadline.monospacedDigit()).foregroundStyle(.secondary).lineLimit(1).fixedSize()
+                }
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(name).font(.subheadline.weight(.semibold)).lineLimit(1)
+                    Text(detail).font(.footnote.monospacedDigit()).foregroundStyle(.secondary).lineLimit(1)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
         .accessibilityElement(children: .combine)
     }
 
     private func stat(_ value: String, _ label: String) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
+        VStack(spacing: 0) {
             Text(value).font(.system(.title, design: .rounded, weight: .bold)).monospacedDigit()
             Text(label).font(.footnote).foregroundStyle(.secondary)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 10)
+        .background(Color.accentColor.opacity(0.1), in: .rect(cornerRadius: 14))
         .accessibilityElement(children: .combine)
     }
 
