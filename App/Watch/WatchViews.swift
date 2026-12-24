@@ -4,6 +4,9 @@ import WatchKit
 struct WatchRootView: View {
     @State private var workout = WatchWorkout.shared
     @State private var page = 1
+    private static let built = Bundle.main.executableURL.flatMap {
+        try? $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+    }
 
     var body: some View {
         if let snapshot = workout.snapshot, !snapshot.ended {
@@ -21,6 +24,10 @@ struct WatchRootView: View {
                 Text(workout.running ? "Connecting to your iPhone…" : "Start a workout on your iPhone and it opens here.")
                     .multilineTextAlignment(.center).font(.footnote)
                 if let problem = workout.problem { Text(problem).font(.caption2).foregroundStyle(.orange) }
+                // Which build is on the Watch, as Settings shows it on the iPhone (James, 17 Dec).
+                if let built = Self.built {
+                    Text("Build " + built.formatted(date: .abbreviated, time: .shortened)).font(.caption2).foregroundStyle(.secondary)
+                }
             }
         }
     }

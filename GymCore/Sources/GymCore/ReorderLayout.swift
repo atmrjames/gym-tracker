@@ -66,21 +66,15 @@ public struct ReorderLayout: Equatable, Sendable {
         }
     }
 
-    /// A lone exercise the drag is over, which it can join as a superset after a moment's hover (James, 17 Dec).
-    public func joinable(at y: Double, moving m: Moving) -> Int? {
+    /// Over a lone exercise it offers a superset with it at once (James, 17 Dec): its upper half goes first, its
+    /// lower half second. A margin at its top and foot stays for dropping above or below it instead.
+    public func joined(at y: Double, moving m: Moving) -> Slot? {
         guard case .exercise(let b, _) = m, !blocks[b].warmUp else { return nil }
-        return cards.indices.first { i in
-            i != b && blocks[i].count == 1 && !blocks[i].warmUp && y >= cards[i].y && y <= cards[i].y + cards[i].height
-        }
-    }
-
-    /// Once hovering has offered a superset: a little up from where it was offered goes first in it, down goes
-    /// second. Nil once the drag has left the exercise.
-    public func joined(_ block: Int, offeredAt anchor: Double, y: Double) -> Slot? {
-        let c = cards[block], slack = Self.gap * scale
-        guard y >= c.y - slack, y <= c.y + c.height + slack else { return nil }
-        let first = abs(y - anchor) < 5 ? y < c.y + c.height / 2 : y < anchor
-        return .into(block: block, index: first ? 0 : 1)
+        let margin = Self.row * scale / 6
+        guard let i = cards.indices.first(where: { i in
+            i != b && blocks[i].count == 1 && !blocks[i].warmUp && y >= cards[i].y + margin && y <= cards[i].y + cards[i].height - margin
+        }) else { return nil }
+        return .into(block: i, index: y < cards[i].y + cards[i].height / 2 ? 0 : 1)
     }
 
     /// A drop that would leave everything as it is.
@@ -95,6 +89,7 @@ public struct ReorderLayout: Equatable, Sendable {
 
     /// The nearest place for what's dragged; nil where nothing would change.
     public func slot(at y: Double, moving m: Moving) -> Slot? {
+        if let join = joined(at: y, moving: m) { return join }
         var slots: [Slot] = (0...blocks.count).map { .before($0) }
         if case .exercise(let b, _) = m, !blocks[b].warmUp {
             for (i, block) in blocks.enumerated() where block.count > 1 { slots += (0...block.count).map { .into(block: i, index: $0) } }

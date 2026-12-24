@@ -114,11 +114,11 @@ struct SummarySections<Exercises: View>: View {
             }
         }
         Section("Heart rate") { HeartRateChart(workout: workout) }
-        WatchRestSection(workout: workout)
-        // The whole row in a light shade of the chosen effort's colour (James, 15 Dec).
+        // Straight under the chart (James, 17 Dec). The whole row in a light shade of the chosen effort's colour (James, 15 Dec).
         Section("Effort") {
             effort.listRowBackground(workout.sessionRPE.map { EffortScale.colour(Int($0)).opacity(0.15) })
         }
+        WatchRestSection(workout: workout)
         Section("Notes") {
             // Bound straight to the workout: a List drops and rebuilds rows as they scroll, and a copy in @State
             // was reset from the saved value when the top section came back, losing what was typed (14 Dec).

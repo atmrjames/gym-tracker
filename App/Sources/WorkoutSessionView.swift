@@ -72,7 +72,7 @@ struct WorkoutSessionView: View {
             // The warm-up and mobility singles at the start share one card, like a superset (James, 15 Dec).
             if timeline {
                 // Every set in the order it's done, supersets interleaved (James, 15 and 17 Dec: timeline order).
-                TimelineRows(workout: workout, next: next, active: active, rests: rests)
+                TimelineRows(workout: workout, next: next, active: active, rests: rests, compact: compact)
             } else {
             ForEach(Self.sections(workout.orderedBlocks.filter { !ramps.hidden.contains($0.persistentModelID) }),
                     id: \.first!.persistentModelID) { blocks in
@@ -136,6 +136,7 @@ struct WorkoutSessionView: View {
                         CountdownBanner(set: set, workout: workout)
                     } else {
                         WorkoutBar(workout: workout, open: { scrollRequest += 1 }, end: { Session.end(workout, context) }, endReminder: endReminder)
+                            .id(focusing)   // an RIR finished in full screen isn't asked again here
                     }
                 }
                 .overlay(alignment: .top) { Capsule().fill(.white.opacity(0.5)).frame(width: 36, height: 5).padding(.top, 6).allowsHitTesting(false) }
@@ -206,7 +207,8 @@ struct WorkoutSessionView: View {
                 }
                 ToolbarItem(placement: .confirmationAction) {
                     // The confirmation is attached to the button so it opens from it, not at the foot of the screen.
-                    Button("End") { confirmEnd = true }
+                    // Cleared first: tapping away from the dialog can leave this true, and then End did nothing.
+                    Button("End") { confirmEnd = false; Task { confirmEnd = true } }
                         .confirmationDialog("End workout?", isPresented: $confirmEnd, titleVisibility: .visible) {
                             Button("End workout", role: .destructive) { Session.end(workout, context) }
                             Button("Go back and fill in", role: .cancel) {}
@@ -400,6 +402,9 @@ struct WorkoutBar: View {
                         barButton("Skip") { Session.skipRest(workout, context) }
                     }
                 }
+                if rirEntry == nil, let done = Session.justRated(workout) {
+                    FeedbackLine(entry: done) { heldID = done.persistentModelID }
+                }
                 if let entry = rirEntry {
                     RIRPanel(entry: entry, workout: workout) { heldID = nil }
                 } else if let next {
@@ -438,7 +443,7 @@ struct WorkoutBar: View {
                         Text("All sets done").font(.title3.bold())
                         Spacer()
                         // The confirmation opens from this button, not the top bar's End (James, 15 Dec).
-                        Button { confirmEnd = true } label: {
+                        Button { confirmEnd = false; Task { confirmEnd = true } } label: {
                             Label("End workout", systemImage: "flag.checkered").font(.headline).padding(.horizontal, 14).padding(.vertical, 10)
                         }
                         .buttonStyle(BarButtonStyle(colour: .green))
@@ -451,7 +456,7 @@ struct WorkoutBar: View {
                     Text("All sets done. Tap End when you're ready.").font(.headline)
                 }
             }
-            .onChange(of: Session.awaitingRIR(workout)?.persistentModelID) { _, id in
+            .onChange(of: Session.awaitingRIR(workout)?.persistentModelID, initial: true) { _, id in
                 if id != nil { heldID = id }
             }
             .onChange(of: workout.nextSet?.uid, initial: true) { _, _ in
@@ -480,6 +485,25 @@ struct WorkoutBar: View {
     }
 }
 
+/// The RIR and quick notes just given for the exercise before, so he can see what he picked (James, 17 Dec). Tap it
+/// to change them.
+struct FeedbackLine: View {
+    let entry: WorkoutExercise
+    let edit: () -> Void
+
+    var body: some View {
+        Button(action: edit) {
+            HStack(spacing: 6) {
+                Image(systemName: "checkmark.circle.fill")
+                Text(([entry.exerciseName] + Session.feedbackText(entry)).joined(separator: " · ")).lineLimit(2).multilineTextAlignment(.leading)
+                Image(systemName: "pencil").opacity(0.7)
+            }
+            .font(.subheadline.weight(.semibold)).opacity(0.9).contentShape(.rect)
+        }
+        .buttonStyle(.plain).accessibilityHint("Tap to change")
+    }
+}
+
 /// RIR as five even buttons, the quick notes, then Done once it's picked: in the floating bar and full screen.
 struct RIRPanel: View {
     let entry: WorkoutExercise
@@ -497,8 +521,21 @@ struct RIRPanel: View {
             ExerciseIcon(exercise: entry.exercise, name: entry.exerciseName, size: .headline, tint: .white)
             Text("RIR · \(entry.exerciseName)").font(.headline).lineLimit(1)
         }
-        // Once picked, the RIR leaves the bar (it shows in the list); picking a quick note closes the bar
-        // (James, 16 Dec). More notes can be added in the list.
+        // Once picked, the buttons fold to the choice, so he can see what he picked; tap it to change (James,
+        // 17 Dec). Picking a quick note closes the panel (James, 16 Dec); FeedbackLine then shows both.
+        let picked = [(false, entry.effortRPE), (true, entry.logsEachSide ? entry.effortRPERight : nil)].filter { $0.1 != nil }
+        if !picked.isEmpty {
+            HStack(spacing: 8) {
+                ForEach(picked, id: \.0) { right, rpe in
+                    Button { Session.setEffort(rir: nil, right: right, entry, context) } label: {
+                        Label(Session.rirText(rpe ?? 10) + (entry.logsEachSide ? right ? " R" : " L" : ""), systemImage: "checkmark")
+                            .font(.headline).padding(.horizontal, 14).padding(.vertical, 8)
+                            .foregroundStyle(Color.green).background(Color.white, in: .capsule)
+                    }
+                    .accessibilityHint("Tap to change")
+                }
+            }
+        }
         if entry.logsEachSide {
             if entry.effortRPE == nil { rirButtons(entry, right: false, label: "L") }
             if entry.effortRPERight == nil { rirButtons(entry, right: true, label: "R") }
@@ -630,9 +667,7 @@ struct ExerciseRows: View {
         if compact && !opened {
             // Just the header, with its sets summed up in it; tap it to open the sets (James, 17 Dec).
             ExerciseHeader(entry: entry, workout: workout,
-                           summary: Self.groups(extraSets + entry.orderedSets).map { g in
-                               g.done == g.count && g.count > 0 ? "✓ " + g.text : g.done > 0 ? g.text + " (\(g.done)/\(g.count))" : g.text
-                           }.joined(separator: " · "))
+                           summary: Self.summary(extraSets + entry.orderedSets))
                 .contentShape(.rect)
                 .onTapGesture { withAnimation(.smooth(duration: 0.25)) { opened = true } }
         } else {
@@ -648,11 +683,20 @@ struct ExerciseRows: View {
         }
     }
 
+    /// The sets summed up for a folded header: "✓ 2 ramp sets · 3 × 10 × 125 kg (1/3)".
+    static func summary(_ sets: [WorkoutSet]) -> String {
+        groups(sets).map { g in
+            // A tick only for sets done, not ones passed over.
+            g.skipped == g.count && g.count > 0 ? g.text + " skipped" : g.done == g.count && g.count > 0 ? "✓ " + g.text : g.done > 0 ? g.text + " (\(g.done)/\(g.count))" : g.text
+        }.joined(separator: " · ")
+    }
+
     struct SetGroup: Identifiable {
         var id: UUID
         var ramp: Bool
         var count: Int
         var done: Int
+        var skipped = 0
         var text: String
     }
 
@@ -675,16 +719,17 @@ struct ExerciseRows: View {
         let ramps = work ? sets.filter { $0.kind == .ramp || $0.kind == .warmup } : []
         if let first = ramps.first {
             out.append(SetGroup(id: first.uid, ramp: true, count: ramps.count, done: ramps.filter { $0.status != .planned }.count,
+                             skipped: ramps.filter { $0.status == .skipped }.count,
                              text: "\(ramps.count) ramp set\(ramps.count == 1 ? "" : "s")"))
         }
         var last = ""
         for s in sets where !work || (s.kind != .ramp && s.kind != .warmup) {
             let shape = shape(s)
-            let done = s.status != .planned ? 1 : 0
+            let done = s.status != .planned ? 1 : 0, skipped = s.status == .skipped ? 1 : 0
             if let i = out.indices.last, !out[i].ramp, shape == last {
-                out[i].count += 1; out[i].done += done
+                out[i].count += 1; out[i].done += done; out[i].skipped += skipped
             } else {
-                out.append(SetGroup(id: s.uid, ramp: false, count: 1, done: done, text: shape))
+                out.append(SetGroup(id: s.uid, ramp: false, count: 1, done: done, skipped: skipped, text: shape))
             }
             last = shape
         }
@@ -1365,32 +1410,41 @@ struct LoggedSetEditor: View {
 }
 
 /// Timeline order: every set in the order it's done, each run of one exercise under its header (a repeat of an
-/// exercise in a superset gets just its name), so a superset reads A, B, A, B (James, 15 and 17 Dec).
+/// exercise in a superset gets just its name), so a superset reads A, B, A, B (James, 15 and 17 Dec). In the
+/// compact view each run folds to its header with those sets summed up, a superset's in one card (James, 17 Dec).
 struct TimelineRows: View {
     let workout: Workout
     let next: WorkoutSet?
     let active: Bool
     let rests: [UUID: Int]
+    var compact = false
 
     struct Chunk: Identifiable {
         var id: UUID
         var entry: WorkoutExercise
         var sets: [WorkoutSet]
         var first: Bool
+        var last = true
+    }
+
+    struct Card: Identifiable {
+        var id: UUID
+        var chunks: [Chunk]
     }
 
     var body: some View {
-        let chunks = Self.chunks(workout.executionOrder)
-        ForEach(chunks) { c in
+        ForEach(Self.cards(Self.chunks(workout.executionOrder), compact: compact)) { card in
             Section {
-                if c.first {
-                    ExerciseHeader(entry: c.entry, workout: workout)
-                } else {
-                    Label(c.entry.exerciseName, systemImage: "arrow.turn.down.right").font(.headline).foregroundStyle(.tint)
+                ForEach(card.chunks) { c in
+                    TimelineChunk(chunk: c, workout: workout, next: next, active: active, rests: rests, compact: compact)
                 }
-                ForEach(c.sets) { set in
-                    SetRow(set: set, workout: workout, isNext: set === next, active: active, rest: rests[set.uid] ?? set.restSeconds)
-                        .id(set.uid)
+            } header: {
+                if compact, let block = card.chunks.first?.entry.block {
+                    if block.kindRaw != BlockType.single.rawValue {
+                        Text("\(block.kindRaw.capitalized) · \(block.rounds) round\(block.rounds == 1 ? "" : "s")")
+                    } else if card.chunks.count > 1 {
+                        Text("Warm-up")
+                    }
                 }
             }
         }
@@ -1398,13 +1452,76 @@ struct TimelineRows: View {
 
     static func chunks(_ sets: [WorkoutSet]) -> [Chunk] {
         var out: [Chunk] = []
-        var seen = Set<ObjectIdentifier>()
+        var seen: [ObjectIdentifier: Int] = [:]
         for s in sets {
             guard let e = s.workoutExercise else { continue }
             if let last = out.last, last.entry === e { out[out.count - 1].sets.append(s); continue }
-            let first = seen.insert(ObjectIdentifier(e)).inserted
-            out.append(Chunk(id: s.uid, entry: e, sets: [s], first: first))
+            let before = seen.updateValue(out.count, forKey: ObjectIdentifier(e))
+            if let before { out[before].last = false }
+            out.append(Chunk(id: s.uid, entry: e, sets: [s], first: before == nil))
         }
         return out
+    }
+
+    /// A card for each run; in the compact view one for each block, and one for the warm-ups in a row.
+    static func cards(_ chunks: [Chunk], compact: Bool) -> [Card] {
+        var out: [Card] = []
+        for c in chunks {
+            if compact, let before = out.last?.chunks.last,
+               before.entry.block === c.entry.block || WorkoutEdit.isWarmUp(before.entry) && WorkoutEdit.isWarmUp(c.entry) {
+                out[out.count - 1].chunks.append(c)
+            } else {
+                out.append(Card(id: c.id, chunks: [c]))
+            }
+        }
+        return out
+    }
+}
+
+/// One exercise's sets done in a row, in timeline order.
+private struct TimelineChunk: View {
+    let chunk: TimelineRows.Chunk
+    let workout: Workout
+    let next: WorkoutSet?
+    let active: Bool
+    let rests: [UUID: Int]
+    let compact: Bool
+    @State private var opened = false
+
+    var body: some View {
+        // As in the compact view, the one you're on stays open.
+        let current = chunk.sets.contains { $0 === next } && !WorkoutEdit.isWarmUp(chunk.entry)
+        if compact && !opened && !current {
+            header(ExerciseRows.summary(chunk.sets))
+                .contentShape(.rect)
+                .onTapGesture { withAnimation(.smooth(duration: 0.25)) { opened = true } }
+        } else {
+            header(nil)
+            ForEach(chunk.sets) { set in
+                SetRow(set: set, workout: workout, isNext: set === next, active: active, rest: rests[set.uid] ?? set.restSeconds)
+                    .id(set.uid)
+            }
+            // RIR and quick notes, as in the plan's order.
+            if chunk.last, active, chunk.entry.orderedSets.allSatisfy({ $0.status != .planned }),
+               chunk.entry.orderedSets.contains(where: { $0.status == .completed }) {
+                ExerciseFeedback(entry: chunk.entry)
+            }
+            if compact && opened {
+                Button("Show less", systemImage: "chevron.up") { withAnimation(.smooth(duration: 0.25)) { opened = false } }
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    @ViewBuilder private func header(_ summary: String?) -> some View {
+        if chunk.first {
+            ExerciseHeader(entry: chunk.entry, workout: workout, summary: summary)
+        } else {
+            HStack(alignment: .firstTextBaseline) {
+                Label(chunk.entry.exerciseName, systemImage: "arrow.turn.down.right").font(.headline).foregroundStyle(.tint)
+                Spacer()
+                if let summary { Text(summary).font(.subheadline.monospacedDigit()) }
+            }
+        }
     }
 }

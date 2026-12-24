@@ -23,21 +23,21 @@ import Testing
         #expect(l.slot(at: l.y(of: .before(3)), moving: .exercise(block: 2, index: 1)) == .before(3))
     }
 
-    @Test func hoveringOffersASuperset() {
+    @Test func beingOverAnExerciseOffersASuperset() {
         let bench = ReorderLayout.Moving.exercise(block: 1, index: 0)
         let mid = l.middle(of: .block(3))
-        #expect(l.joinable(at: mid, moving: bench) == 3)
-        // Up from where it was offered goes first, down second, and leaving it takes the offer back.
-        #expect(l.joined(3, offeredAt: mid, y: mid - 8) == .into(block: 3, index: 0))
-        #expect(l.joined(3, offeredAt: mid, y: mid + 8) == .into(block: 3, index: 1))
-        #expect(l.joined(3, offeredAt: mid + 15, y: mid + 5) == .into(block: 3, index: 0))
-        #expect(l.joined(3, offeredAt: mid, y: mid + 60) == nil)
+        // At once: the upper half goes first, the lower half second.
+        #expect(l.slot(at: mid - 8, moving: bench) == .into(block: 3, index: 0))
+        #expect(l.slot(at: mid + 8, moving: bench) == .into(block: 3, index: 1))
+        // Its very top and foot still drop above or below it.
+        #expect(l.slot(at: l.cards[3].y + 2, moving: bench) == .before(3))
+        #expect(l.slot(at: l.cards[3].y + l.cards[3].height - 2, moving: bench) == .before(4))
         // Never itself, a stretch, an existing superset (that has places of its own) or a whole superset.
-        #expect(l.joinable(at: l.middle(of: bench), moving: bench) == nil)
-        #expect(l.joinable(at: l.middle(of: .block(0)), moving: bench) == nil)
-        #expect(l.joinable(at: l.middle(of: .block(2)), moving: bench) == nil)
-        #expect(l.joinable(at: mid, moving: .block(2)) == nil)
-        #expect(l.joinable(at: mid, moving: .exercise(block: 0, index: 0)) == nil)
+        #expect(l.joined(at: l.middle(of: bench), moving: bench) == nil)
+        #expect(l.joined(at: l.middle(of: .block(0)), moving: bench) == nil)
+        #expect(l.joined(at: l.middle(of: .block(2)), moving: bench) == nil)
+        #expect(l.joined(at: mid, moving: .block(2)) == nil)
+        #expect(l.joined(at: mid, moving: .exercise(block: 0, index: 0)) == nil)
     }
 
     @Test func warmUpsAndWholeSupersetsStayOut() {
