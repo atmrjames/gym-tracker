@@ -73,7 +73,8 @@ struct SummarySections<Exercises: View>: View {
                 ProgressView().frame(maxWidth: .infinity)
             }
             if let km = health?.km, km > 0 { info("Distance", "point.topleft.down.to.point.bottomright.curvepath", String(format: "%.2f km", km)) }
-            if let kcal = calories ?? workout.activeCalories ?? health?.calories {
+            // With the heart rate below instead, when there is one (James, 24 Dec).
+            if workout.avgHeartRate == nil, let kcal = calories ?? workout.activeCalories ?? health?.calories {
                 info("Active calories", "flame.fill", "\(Int(kcal.rounded())) kcal")
             }
             if let t = workout.temperatureC {
@@ -117,23 +118,21 @@ struct SummarySections<Exercises: View>: View {
                 ForEach(records.map(\.text), id: \.self) { Label($0, systemImage: "trophy.fill").foregroundStyle(.orange) }
             }
         }
-        Section("Heart rate") { HeartRateChart(workout: workout) }
-        if let end = workout.endedAt { PostWorkoutHeartRate(end: end) }
+        // Calories by the average and peak; the recovery after the end is on the chart (James, 24 Dec).
+        Section("Heart rate") {
+            HeartRateChart(workout: workout, calories: workout.avgHeartRate == nil ? nil : calories ?? workout.activeCalories ?? matchingHealth?.calories)
+        }
         // Straight under the chart (James, 17 Dec). The whole row in a light shade of the chosen effort's colour (James, 15 Dec).
         Section("Effort") {
             effort.listRowBackground(workout.sessionRPE.map { EffortScale.colour(Int($0)).opacity(0.15) })
         }
-        WatchRestSection(workout: workout)
         if !workout.nowPlaying.isEmpty {
-            Section {
-                // A line on top: how many tracks and who mostly (James, 20 Dec).
-                Text(NowPlayingLog.summary(workout.nowPlaying)).font(.subheadline.weight(.semibold))
-                ForEach(Array(workout.nowPlaying.enumerated()), id: \.offset) { _, line in
-                    Label(line, systemImage: "music.note").font(.subheadline)
-                }
-            } header: { Text("Played") } footer: { Text("From the Music app. Other apps, such as Spotify and Podcasts, don't share what they play.") }
+            PlayedSection(workout: workout)
         }
         exercises
+        // Recovery, then the Watch's motion, after the last exercise (James, 24 Dec).
+        HeartRecoverySection(workout: workout)
+        WatchRestSection(workout: workout)
         // Overall notes below the exercise list; each exercise's notes sit under it in the list (James, 20 Dec).
         Section("Notes") {
             // Bound straight to the workout: a List drops and rebuilds rows as they scroll, and a copy in @State

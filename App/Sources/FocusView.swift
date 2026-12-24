@@ -5,7 +5,7 @@ import GymStore
 
 /// The floating bar full screen (James, 14 and 17 Dec): the set you're on in the biggest type, the rest counting
 /// down, what's after it, and the workout's time and heart rate large enough to read from the floor. It grows out
-/// of the bar and shrinks back into it; swipe down or tap the chevron to leave, at any point in the workout.
+/// of the bar and shrinks back into it; swipe down or tap the handle to leave, at any point in the workout.
 struct FocusView: View {
     let workout: Workout
     /// The floating bar's place on screen, its margins included.
@@ -27,9 +27,8 @@ struct FocusView: View {
     @State private var rests: [UUID: Int] = [:]
     @State private var pull: CGFloat = 0
     @State private var confirmEnd = false
-    @State private var finish: Date?
-    /// The exercise whose RIR is being asked for, until its notes are done too (as in the bar).
-    @State private var heldID: PersistentIdentifier?
+    /// The RIR being asked for and the finish time, as the bar has them.
+    @State private var state = BarState.shared
 
     /// The ⓘ sheet and Swap for the exercise on screen (James, 18 Dec).
     @State private var infoEntry: WorkoutExercise?
@@ -37,16 +36,7 @@ struct FocusView: View {
     @State private var showingHeart = false
     @State private var library = ExerciseLibrary()
 
-    /// Exercises whose RIR was passed over here.
-    @State private var passed: Set<PersistentIdentifier> = []
-
-    private var asking: WorkoutExercise? {
-        (Session.awaitingRIR(workout) ?? held).flatMap { passed.contains($0.persistentModelID) ? nil : $0 }
-    }
-
-    private var held: WorkoutExercise? {
-        heldID.flatMap { id in workout.orderedBlocks.flatMap(\.orderedExercises).first { $0.persistentModelID == id } }
-    }
+    private var asking: WorkoutExercise? { state.asking(workout) }
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 0.5)) { t in
@@ -95,18 +85,8 @@ struct FocusView: View {
         }
         // Ended from the Watch or elsewhere.
         .onChange(of: workout.statusRaw) { if workout.status != .active && workout.status != .planned { close() } }
-        .onChange(of: Session.awaitingRIR(workout)?.persistentModelID, initial: true) { _, id in if id != nil { heldID = id } }
-        .onChange(of: workout.nextSet?.uid, initial: true) {
-            if Session.awaitingRIR(workout) == nil { heldID = nil }
-            rests = workout.restsAfter()
-            finish = Estimates.shared.finish(workout)
-        }
-        .task(id: workout.nextSet?.uid) {
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(20))
-                finish = Estimates.shared.finish(workout)
-            }
-        }
+        .onChange(of: workout.nextSet?.uid, initial: true) { rests = workout.restsAfter() }
+        .followsBar(workout)
     }
 
     /// The bar's contents fade as it springs up to fill the screen, and the full screen's fade in on the way.
@@ -142,7 +122,8 @@ struct FocusView: View {
         VStack(spacing: 12) {
             // Centred at the top, as on a sheet (James, 18 Dec).
             Button(action: shrink) {
-                Image(systemName: "chevron.compact.down").font(.system(size: 34, weight: .bold)).frame(width: 80, height: 30).contentShape(.rect)
+                // The bar's own handle, not a bright chevron (James, 24 Dec).
+                Capsule().fill(.white.opacity(0.5)).frame(width: 36, height: 5).frame(width: 80, height: 30).contentShape(.rect)
             }
             .accessibilityLabel("Leave full screen")
             .padding(.top, -14)
@@ -169,7 +150,7 @@ struct FocusView: View {
                 timed(timing).frame(maxWidth: .infinity)
             } else if let entry = asking {
                 if resting { card { self.resting(now, size: 72) } }
-                card { RIRPanel(entry: entry, workout: workout) { heldID = nil } }
+                card { RIRPanel(entry: entry, workout: workout) { state.release() } }
             } else if let next {
                 if resting { card { self.resting(now, size: 76) } }
                 // Ahead of the space above and below it, which squeezed its numbers. No box round it (James, 18 Dec).
@@ -214,7 +195,7 @@ struct FocusView: View {
                         Image(systemName: workout.pausedAt == nil ? "stopwatch" : "pause.fill").font(.title3.bold())
                         Text(Fmt.duration(workout.elapsed())).font(.system(size: 36, weight: .bold, design: .rounded).monospacedDigit())
                     }
-                    if let finish, workout.nextSet != nil {
+                    if let finish = state.finish, workout.nextSet != nil {
                         Text("Done ~" + finish.formatted(date: .omitted, time: .shortened)).font(.headline).opacity(0.85)
                     }
                 }
@@ -223,13 +204,19 @@ struct FocusView: View {
             Spacer(minLength: 4)
             if let hr = WatchLink.shared.heartRate {
                 let zone = HeartZones.mine.zone(for: hr)
-                Button { showingHeart = true } label: { HStack(spacing: 8) {
-                    Image(systemName: "heart.fill").font(.title3)
-                    Text("\(Int(hr))").font(.system(size: 36, weight: .bold, design: .rounded).monospacedDigit())
-                    Text("Z\(zone)").font(.title3.bold()).foregroundStyle(.black).padding(.horizontal, 8).padding(.vertical, 2)
-                        .background(HeartZones.colour(zone), in: .rect(cornerRadius: 7))
+                let kcal = WatchLink.shared.calories.map { Int($0.rounded()) }
+                Button { showingHeart = true } label: { VStack(alignment: .trailing, spacing: -2) {
+                    HStack(spacing: 8) {
+                        Image(systemName: "heart.fill").font(.title3)
+                        Text("\(Int(hr))").font(.system(size: 36, weight: .bold, design: .rounded).monospacedDigit())
+                        Text("Z\(zone)").font(.title3.bold()).foregroundStyle(.black).padding(.horizontal, 8).padding(.vertical, 2)
+                            .background(HeartZones.colour(zone), in: .rect(cornerRadius: 7))
+                    }
+                    // Under it, as the finish is under the time (James, 24 Dec).
+                    if let kcal { Label("\(kcal) kcal", systemImage: "flame.fill").font(.headline.monospacedDigit()).opacity(0.85) }
                 } }
-                .accessibilityElement(children: .ignore).accessibilityLabel("Heart rate \(Int(hr)), zone \(zone)")
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("Heart rate \(Int(hr)), zone \(zone)" + (kcal.map { ", \($0) active calories" } ?? ""))
                 .accessibilityAddTraits(.isButton)
             }
         }
@@ -256,7 +243,8 @@ struct FocusView: View {
 
     private func which(_ s: WorkoutSet) -> some View {
         let superset = s.workoutExercise?.block.map { $0.kindRaw != BlockType.single.rawValue } ?? false
-        return Text([superset ? "Superset" : nil, s.setLabel, s.targetRIR.map { "RIR \($0)" }].compactMap { $0 }.joined(separator: " · "))
+        return Text([superset ? "Superset" : nil, s.setLabel, s.targetRIR.map { "RIR \($0)" }, s.firstSideAt != nil ? "Side 2" : nil]
+                .compactMap { $0 }.joined(separator: " · "))
             .font(.title3.bold()).opacity(0.85).lineLimit(1).minimumScaleFactor(0.7)
     }
 
@@ -302,7 +290,7 @@ struct FocusView: View {
                 stepper(Fmt.duration(s.nowSeconds), "", size) { Session.change(s, seconds: max(5, s.nowSeconds + 5 * Double($0)), context) }
             } else {
                 let reps = s.nowReps(right: right)
-                stepper(reps.map(String.init) ?? "–", "reps", size) { Session.change(s, right: right, reps: max(0, (reps ?? 0) + $0), context) }
+                stepper(reps.map(String.init) ?? "–", s.repsLabel, size) { Session.change(s, right: right, reps: max(0, (reps ?? 0) + $0), context) }
             }
             if let kg = s.nowKg(right: right) {
                 stepper(kg.formatted(.number.precision(.fractionLength(0...2)).grouping(.never)), s.perHand ? "kg per hand" : "kg", size) { Session.change(s, right: right, kg: s.load(from: kg, by: $0), context) }
@@ -311,15 +299,16 @@ struct FocusView: View {
     }
 
     private func stepper(_ value: String, _ unit: String, _ size: CGFloat, change: @escaping (Int) -> Void) -> some View {
-        HStack(spacing: 6) {
-            round("minus", "Less \(unit)") { change(-1) }
+        let name = unit.hasSuffix("reps") ? "reps" : unit
+        return HStack(spacing: 6) {
+            round("minus", "Less \(name)") { change(-1) }
             VStack(spacing: -4) {
                 Text(value).font(.system(size: size, weight: .heavy, design: .rounded).monospacedDigit()).lineLimit(1).minimumScaleFactor(0.5)
                     .contentTransition(.numericText())
                 if !unit.isEmpty { Text(unit).font(.subheadline.bold()).opacity(0.8) }
             }
             .frame(maxWidth: .infinity)
-            round("plus", "More \(unit)") { change(1) }
+            round("plus", "More \(name)") { change(1) }
         }
     }
 
@@ -410,7 +399,7 @@ struct FocusView: View {
             } else if let next {
                 HStack(spacing: 12) {
                     side("Skip set") { Session.skip(next, true, context) }.frame(width: 110)
-                    main(next.hasCountdown ? "Start" : Session.sideLabel(next) ?? "Log", next.hasCountdown ? "stopwatch.fill" : "checkmark", tint) { Session.logNext(workout, context) }
+                    main(Session.sideLabel(next) ?? (next.hasCountdown ? "Start" : "Log"), next.hasCountdown ? "stopwatch.fill" : "checkmark", tint) { Session.logNext(workout, context) }
                 }
             } else {
                 main("End workout", "flag.checkered", .green) { confirmEnd = false; Task { confirmEnd = true } }
@@ -450,8 +439,21 @@ extension WorkoutSet {
     func nowReps(right: Bool) -> Int? { (right ? repsRight : nil) ?? reps ?? targetRepsTop }
     func nowKg(right: Bool) -> Double? { (right ? weightKgRight : nil) ?? weightKg ?? targetWeightKg }
     var nowText: String {
-        [isTimed ? Fmt.duration(nowSeconds) : nowReps(right: false).map { "\($0) reps" }, nowKg(right: false).map { Fmt.kg($0) }]
+        // The plan's range until the reps are changed from it (James, 24 Dec).
+        let range = reps == nil || reps == targetRepsTop ? repRange : nil
+        return [isTimed ? Fmt.duration(nowSeconds) : range.map { "\($0) reps" } ?? nowReps(right: false).map { "\($0) reps" }, nowKg(right: false).map { Fmt.kg($0) }]
             .compactMap { $0 }.joined(separator: " · ")
+    }
+    /// "10-12", for a planned range.
+    var repRange: String? {
+        guard let lo = targetRepsMin, let hi = targetRepsMax, hi != lo else { return nil }
+        return "\(lo)-\(hi)"
+    }
+    /// Under the reps on full screen: "target 10-12 reps" (James, 24 Dec), or "reps" when the number says it all.
+    var repsLabel: String {
+        if let repRange { return "target \(repRange) reps" }
+        if let lo = targetRepsMin, let now = reps, now != lo { return "target \(lo) reps" }
+        return "reps"
     }
     var nowSeconds: Double { durationS ?? targetDurationS ?? 60 }
 

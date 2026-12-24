@@ -116,7 +116,6 @@ struct EquipmentDetailView: View {
     @Environment(\.modelContext) private var context
     @Environment(\.dismiss) private var dismiss
     @Query(sort: [SortDescriptor(\Gym.order), SortDescriptor(\Gym.name)]) private var gyms: [Gym]
-    @State private var picked: [PhotosPickerItem] = []
     @State private var editing = false
     @State private var setup: GymEquipmentSetup?
     @State private var addingSetup = false
@@ -238,22 +237,6 @@ struct EquipmentDetailView: View {
         } message: {
             Text("Its setups and photos go too. Exercises and history stay; they just no longer link to it.")
         }
-        .onChange(of: picked) { _, new in
-            guard !new.isEmpty else { return }
-            Task {
-                var order = (item.orderedPhotos.last?.order ?? -1) + 1
-                for p in new {
-                    if let data = try? await p.loadTransferable(type: Data.self), let jpeg = Self.shrink(data) {
-                        let photo = GymEquipmentPhoto(data: jpeg, order: order)
-                        order += 1
-                        context.insert(photo)
-                        photo.equipment = item
-                    }
-                }
-                try? context.save()
-                picked = []
-            }
-        }
     }
 
     /// Several photos (James, 19 Dec): a row of them, tap one for it full size, its setup and caption.
@@ -282,8 +265,15 @@ struct EquipmentDetailView: View {
                 }
                 .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
             }
-            PhotosPicker(selection: $picked, maxSelectionCount: 10, matching: .images) {
-                Label(list.isEmpty ? "Add photos" : "Add more photos", systemImage: "photo.badge.plus")
+            AddPhotos { images in
+                var order = (item.orderedPhotos.last?.order ?? -1) + 1
+                for jpeg in images {
+                    let photo = GymEquipmentPhoto(data: jpeg, order: order)
+                    order += 1
+                    context.insert(photo)
+                    photo.equipment = item
+                }
+                try? context.save()
             }
         } header: { Text("Photos") }
     }

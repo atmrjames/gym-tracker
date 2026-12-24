@@ -85,6 +85,17 @@ import GymCore
     public init(data: Data, order: Int) { self.data = data; self.order = order; self.takenAt = .now }
 }
 
+/// A photo of how he sets an exercise up, such as a seated row on the mid pulley (James, 24 Dec).
+@Model public final class ExerciseSetupPhoto {
+    public var uid: UUID = UUID()
+    public var order: Int = 0
+    @Attribute(.externalStorage) public var data: Data?
+    public var takenAt: Date?
+    public var exercise: Exercise?
+
+    public init(data: Data, order: Int) { self.data = data; self.order = order; self.takenAt = .now }
+}
+
 @Model public final class Exercise {
     public var uid: UUID = UUID()
     public var name: String = ""
@@ -124,6 +135,15 @@ import GymCore
     /// merged from (James, 19 Dec: equipment out of exercise names).
     public var variantsJSON: String?
     @Relationship(inverse: \WorkoutExercise.exercise) public var uses: [WorkoutExercise]? = []
+    @Relationship(deleteRule: .cascade, inverse: \ExerciseSetupPhoto.exercise) public var setupPhotos: [ExerciseSetupPhoto]? = []
+
+    public var orderedSetupPhotos: [ExerciseSetupPhoto] { (setupPhotos ?? []).sorted { $0.order < $1.order } }
+
+    /// Takes another exercise's setup photos, before that one is merged into this and deleted.
+    func takeSetupPhotos(from other: Exercise) {
+        var next = (orderedSetupPhotos.last?.order ?? -1) + 1
+        for p in other.orderedSetupPhotos { p.exercise = self; p.order = next; next += 1 }
+    }
 
     public init(name: String) { self.name = name }
 }
@@ -142,6 +162,10 @@ import GymCore
     public var notes: String?
     /// What played from the Music app during it (James, 20 Dec), one "18:41 Title · Artist" a track, in order.
     public var nowPlaying: [String] = []
+    /// The one of those he starred, shown while the list is folded (James, 24 Dec).
+    public var starredTrack: String?
+    /// Heart rate in the 3 minutes after it, live from the Watch (HeartRateRecovery.encode), for when Health has none yet.
+    public var recoveryRaw: String?
     /// FitBod's session timestamp exactly as written (identity and legacy export).
     public var legacyDate: String?
     public var healthKitWorkoutID: UUID?
@@ -285,7 +309,7 @@ import GymCore
 
 public enum GymSchema {
     public static var models: [any PersistentModel.Type] {
-        [Gym.self, GymEquipment.self, GymEquipmentSetup.self, GymEquipmentPhoto.self, Exercise.self, Workout.self, WorkoutBlock.self, WorkoutExercise.self, WorkoutSet.self]
+        [Gym.self, GymEquipment.self, GymEquipmentSetup.self, GymEquipmentPhoto.self, ExerciseSetupPhoto.self, Exercise.self, Workout.self, WorkoutBlock.self, WorkoutExercise.self, WorkoutSet.self]
     }
 
     /// `cloudKitContainer` nil keeps the store local (tests, previews); the app passes its iCloud container.

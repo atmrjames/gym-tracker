@@ -23,3 +23,26 @@ import Testing
         #expect([100, 130, 131, 143, 144, 156, 157, 168, 169, 190].map { z.zone(for: Double($0)) } == [1, 1, 2, 2, 3, 3, 4, 4, 5, 5])
     }
 }
+
+@Suite struct AfterWorkout {
+    let end = Date(timeIntervalSince1970: 1_000_000)
+
+    @Test func dropsAfterOneAndTwoMinutes() {
+        let readings = stride(from: -5, through: 180, by: 5).map { HeartRate.Reading(date: end.addingTimeInterval(Double($0)), bpm: 150 - Double(max(0, $0)) / 4) }
+        let r = HeartRateRecovery(readings, end: end)
+        #expect(r?.atEnd == 150 && r?.drop1 == 15 && r?.drop2 == 30)
+        // Done tapped after a minute and a half: one minute still counts.
+        let short = HeartRateRecovery(readings.filter { $0.date < end.addingTimeInterval(90) }, end: end)
+        #expect(short?.drop1 == 15 && short?.drop2 == nil)
+        #expect(HeartRateRecovery(readings.filter { $0.date < end.addingTimeInterval(30) }, end: end) == nil)
+        #expect(HeartRateRecovery([], end: end) == nil)
+    }
+
+    @Test func keptAsTextAndReadBack() {
+        let readings = [HeartRate.Reading(date: end, bpm: 152.4), .init(date: end.addingTimeInterval(5), bpm: 149)]
+        let text = HeartRateRecovery.encode(readings, end: end)
+        #expect(text == "0:152,5:149")
+        #expect(HeartRateRecovery.decode(text, end: end).map(\.bpm) == [152, 149])
+        #expect(HeartRateRecovery.decode("", end: end).isEmpty)
+    }
+}

@@ -25,6 +25,8 @@ struct WorkoutSessionView: View {
     @AppStorage("workout.timeline") private var timeline = false
     @State private var connectingMachine = false
     @State private var focusing = false
+    /// Full screen has shrunk back to the bar's place: the real one shows under it before it goes, so there's no gap.
+    @State private var landing = false
     /// Where the floating bar is, for full screen to grow out of.
     @State private var barFrame = CGRect.zero
     @State private var reorder = Reorder()
@@ -153,7 +155,7 @@ struct WorkoutSessionView: View {
                     PlannedBar(workout: workout)
                         .modifier(GlassBubble(swipeUp: expand))
                         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { barFrame = $0 }
-                        .opacity(focusing ? 0 : 1)
+                        .opacity(focusing && !landing ? 0 : 1)
                 }
             } else if active, !keyboardUp || workout.pausedAt != nil || countdown.running(in: workout) != nil {
                 // Whatever the bar shows (paused, a timed set, a rest, a set), swiping it up grows it to fill the
@@ -169,7 +171,7 @@ struct WorkoutSessionView: View {
                 }
                 .modifier(GlassBubble(swipeUp: expand))
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { barFrame = $0 }
-                .opacity(focusing ? 0 : 1)
+                .opacity(focusing && !landing ? 0 : 1)
             }
         }
         // After the bar, so it covers that too and has the whole screen.
@@ -233,8 +235,13 @@ struct WorkoutSessionView: View {
                         }
                         .accessibilityLabel(workout.pausedAt == nil ? "Workout time, tap to pause" : "Paused, tap to resume")
                         if let hr = WatchLink.shared.heartRate {
-                            Button { showingHeart = true } label: { HeartRateBadge(bpm: hr, small: true) }
-                                .buttonStyle(.plain).fixedSize().layoutPriority(1).accessibilityHint("Shows the heart rate chart")
+                            Button { showingHeart = true } label: {
+                                HStack(spacing: 6) {
+                                    HeartRateBadge(bpm: hr, small: true)
+                                    if let kcal = WatchLink.shared.calories { CaloriesBadge(kcal: kcal) }
+                                }
+                            }
+                            .buttonStyle(.plain).fixedSize().layoutPriority(1).accessibilityHint("Shows the heart rate chart")
                         }
                     }
                 }
@@ -255,7 +262,10 @@ struct WorkoutSessionView: View {
         .fullScreenCover(isPresented: $focusing) {
             FocusView(workout: workout, bar: barFrame,
                       small: workout.status == .planned ? AnyView(PlannedBar(workout: workout)) : AnyView(bar), endReminder: endReminder,
-                      close: { instantly { focusing = false } },
+                      close: {
+                          instantly { landing = true }
+                          Task { try? await Task.sleep(for: .milliseconds(60)); instantly { focusing = false; landing = false } }
+                      },
                       end: { instantly { focusing = false }; Session.end(workout, context) })
                 .presentationBackground(.clear)
         }
@@ -298,7 +308,6 @@ struct WorkoutSessionView: View {
             } else {
                 // Already looking at what's next, a tap grows the bar to full screen (James, 18 Dec).
                 WorkoutBar(workout: workout, open: { if NextRow.visible { expand() } else { scrollRequest += 1 } }, end: { Session.end(workout, context) }, endReminder: endReminder)
-                    .id(focusing)   // an RIR finished in full screen isn't asked again here
             }
         }
         .overlay(alignment: .top) { Capsule().fill(.white.opacity(0.5)).frame(width: 36, height: 5).padding(.top, 6).allowsHitTesting(false) }
@@ -450,6 +459,49 @@ struct BarButtonStyle: ButtonStyle {
     }
 }
 
+/// What the floating bar is showing beyond the workout itself, shared by the bar, the copy of it that full screen
+/// grows out of, and full screen. Each kept its own, so after a set or an RIR done in full screen the bar came back
+/// showing something else, at another height, then jumped (James, 24 Dec).
+@MainActor @Observable
+final class BarState {
+    static let shared = BarState()
+    /// The exercise whose RIR is being asked for: kept after the RIR is picked, so quick notes can follow, until Done
+    /// (15 Dec) or until the workout moves on from the set that was next then.
+    private var held: (exercise: PersistentIdentifier, next: UUID?)?
+    private(set) var finish: Date?
+
+    func hold(_ entry: WorkoutExercise, _ workout: Workout) { held = (entry.persistentModelID, workout.nextSet?.uid) }
+    func release() { held = nil }
+
+    /// Looked up in the workout each time, so a deleted exercise just drops out.
+    func asking(_ workout: Workout) -> WorkoutExercise? {
+        if let entry = Session.awaitingRIR(workout) { return entry }
+        guard let held, held.next == workout.nextSet?.uid else { return nil }
+        return workout.orderedBlocks.flatMap(\.orderedExercises).first { $0.persistentModelID == held.exercise }
+    }
+
+    func updateFinish(_ workout: Workout) {
+        let new = Estimates.shared.finish(workout)
+        if new != finish { finish = new }
+    }
+}
+
+extension View {
+    /// Keeps BarState up with the workout.
+    func followsBar(_ workout: Workout) -> some View {
+        onChange(of: Session.awaitingRIR(workout)?.persistentModelID, initial: true) { _, id in
+            if id != nil, let entry = Session.awaitingRIR(workout) { BarState.shared.hold(entry, workout) }
+        }
+        // And again every 20 s, so it follows how the session is really going (James, 18 Dec).
+        .task(id: workout.nextSet?.uid) {
+            while !Task.isCancelled {
+                BarState.shared.updateFinish(workout)
+                try? await Task.sleep(for: .seconds(20))
+            }
+        }
+    }
+}
+
 /// The floating bar (James, 14 Dec): rest, then what's up next with a Log button, and the RIR once an exercise
 /// is done, so a workout that goes to plan can be run from the bar alone. Home shows it too while a workout is
 /// under way (tap it to go back).
@@ -462,16 +514,8 @@ struct WorkoutBar: View {
     /// What's still missing, shown in the End confirmation (which opens from the bar's own button).
     var endReminder: String = ""
     @Environment(\.modelContext) private var context
-    /// The exercise whose RIR the bar is asking for: kept after the RIR is picked, so quick notes can follow,
-    /// until Done (15 Dec).
-    @State private var heldID: PersistentIdentifier?
     @State private var confirmEnd = false
-    /// Looked up in the workout each time, so a deleted exercise just drops out.
-    private var held: WorkoutExercise? {
-        heldID.flatMap { id in workout.orderedBlocks.flatMap(\.orderedExercises).first { $0.persistentModelID == id } }
-    }
-
-    @State private var finish: Date?
+    @State private var state = BarState.shared
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { timeline in
@@ -479,7 +523,7 @@ struct WorkoutBar: View {
             let resting = remaining > 0
             let next = workout.nextSet
             let colour = resting ? Color.indigo : Color.green
-            let rirEntry = Session.awaitingRIR(workout) ?? held
+            let rirEntry = state.asking(workout)
             VStack(alignment: .leading, spacing: 12) {
                 if resting {
                     HStack(alignment: .center) {
@@ -495,10 +539,10 @@ struct WorkoutBar: View {
                     }
                 }
                 if rirEntry == nil, let done = Session.justRated(workout) {
-                    FeedbackLine(entry: done) { heldID = done.persistentModelID }
+                    FeedbackLine(entry: done) { state.hold(done, workout) }
                 }
                 if let entry = rirEntry {
-                    RIRPanel(entry: entry, workout: workout) { heldID = nil }
+                    RIRPanel(entry: entry, workout: workout) { state.release() }
                 } else if let next {
                     // Icon and name, the numbers big on their own line, and Log: readable from the bench (James, 15 Dec).
                     HStack(alignment: .center, spacing: 12) {
@@ -520,13 +564,13 @@ struct WorkoutBar: View {
                             .monospacedDigit()
                             // When it should finish at his usual pace (James, 15 Dec: predict the session's length).
                             // "Per hand" down here, so the numbers keep their room (James, 18 Dec).
-                            Text([next.setLabel, next.perHand && next.targetWeightKg != nil ? "per hand" : nil, finish.map { "done ~" + $0.formatted(date: .omitted, time: .shortened) }]
+                            Text([next.setLabel, next.perHand && (next.weightKg ?? next.targetWeightKg) != nil ? "per hand" : nil, state.finish.map { "done ~" + $0.formatted(date: .omitted, time: .shortened) }]
                                 .compactMap { $0 }.joined(separator: " · "))
                                 .font(.caption.bold()).opacity(0.8)
                         }
                         Spacer(minLength: 4)
                         Button { Session.logNext(workout, context) } label: {
-                            Label(next.hasCountdown ? "Start" : Session.sideLabel(next) ?? "Log", systemImage: next.hasCountdown ? "stopwatch.fill" : "checkmark")
+                            Label(Session.sideLabel(next) ?? (next.hasCountdown ? "Start" : "Log"), systemImage: next.hasCountdown ? "stopwatch.fill" : "checkmark")
                                 .font(.title3.bold()).padding(.horizontal, 18).padding(.vertical, 14)
                         }
                         .buttonStyle(BarButtonStyle(colour: colour))
@@ -549,20 +593,7 @@ struct WorkoutBar: View {
                     Text("All sets done. Tap End when you're ready.").font(.headline)
                 }
             }
-            .onChange(of: Session.awaitingRIR(workout)?.persistentModelID, initial: true) { _, id in
-                if id != nil { heldID = id }
-            }
-            .onChange(of: workout.nextSet?.uid, initial: true) { _, _ in
-                if Session.awaitingRIR(workout) == nil { heldID = nil }
-                finish = Estimates.shared.finish(workout)
-            }
-            // And again every 20 s, so it follows how the session is really going (James, 18 Dec).
-            .task(id: workout.nextSet?.uid) {
-                while !Task.isCancelled {
-                    try? await Task.sleep(for: .seconds(20))
-                    finish = Estimates.shared.finish(workout)
-                }
-            }
+            .followsBar(workout)
             .frame(maxWidth: .infinity, alignment: .leading)
             .foregroundStyle(.white)
             .padding(.horizontal, 18).padding(.vertical, 16)
@@ -766,6 +797,18 @@ struct HeartRateBadge: View {
     }
 }
 
+/// Active calories so far, beside the heart rate (James, 24 Dec).
+struct CaloriesBadge: View {
+    let kcal: Double
+    var body: some View {
+        HStack(spacing: 2) {
+            Image(systemName: "flame.fill").font(.caption2).foregroundStyle(.orange)
+            Text("\(Int(kcal.rounded()))").font(.caption.bold().monospacedDigit())
+        }
+        .accessibilityElement(children: .ignore).accessibilityLabel("\(Int(kcal.rounded())) active calories")
+    }
+}
+
 /// One exercise as rows of the session list (header, a row per set, footer), so a set can be swiped away.
 /// Warnings and tips sit behind one info button; last time is always shown under the name (James, 14 Dec).
 struct ExerciseRows: View {
@@ -913,6 +956,7 @@ struct ExerciseHeader: View {
     @State private var swapping = false
     @State private var pickingRest = false
     @State private var pickingSideRest = false
+    @State private var settingUp = false
     @State private var library = ExerciseLibrary()
     @Environment(\.reorder) private var reorder
     /// Last time's working sets: looked up once when the row appears, not on every redraw while scrolling.
@@ -951,6 +995,10 @@ struct ExerciseHeader: View {
                     Button("Add set", systemImage: "plus") { WorkoutEdit.addSet(to: entry, kind: .working, context); LiveWorkout.update(workout) }
                     // A note for this exercise, shown under it and gathered in the summary (James, 15 Dec).
                     Button(entry.notes == nil ? "Add note" : "Edit note", systemImage: "note.text") { NotePrompt.ask(entry, context) }
+                    // How he sets it up, with photos: kept with the exercise, not this workout (James, 24 Dec).
+                    if entry.exercise != nil {
+                        Button("Setup and photos", systemImage: "camera") { settingUp = true }
+                    }
                     if workout.status != .completed && entry.orderedSets.contains(where: { $0.status == .planned }) {
                         // Swap for another exercise (James, 12 Dec), e.g. when the machine is taken.
                         Button("Swap exercise", systemImage: "arrow.triangle.2.circlepath") { swapping = true }
@@ -1009,11 +1057,18 @@ struct ExerciseHeader: View {
                     .background(Color.secondary.opacity(0.1), in: .capsule)
             }
             // Claude's must-do for this exercise and its setup, as it starts (Claude, 20 Dec).
+            // In the compact view his setup shows only for the exercise that's up next.
+            let upNext = workout.nextSet?.workoutExercise === entry
+            if compact, upNext, let x = entry.exercise {
+                if let s = x.setup, !s.isEmpty { Label(s, systemImage: "slider.horizontal.3").font(.footnote).foregroundStyle(.secondary) }
+                SetupPhotoStrip(exercise: x)
+            }
             if !compact, let x = entry.exercise {
                 if let n = x.nextTime, !n.isEmpty { Label(n, systemImage: "arrow.up.forward.circle").font(.footnote).foregroundStyle(.tint) }
                 if let s = x.setup, !s.isEmpty { Label(s, systemImage: "slider.horizontal.3").font(.footnote).foregroundStyle(.secondary) }
                 // Its setup's photo while it's the exercise up next (Claude, 20 Dec).
-                if x.setupName != nil, workout.nextSet?.workoutExercise === entry { EquipmentPhotos(exercise: x, setupOnly: true, height: 70) }
+                if upNext { SetupPhotoStrip(exercise: x) }
+                if x.setupName != nil, upNext { EquipmentPhotos(exercise: x, setupOnly: true, height: 70) }
                 // What the stack number feels like at the handle or plate (James, 20 Dec: chest fly, leg press).
                 if let felt = Self.feltLine(entry) { Label(felt, systemImage: "scalemass").font(.footnote).foregroundStyle(.secondary) }
             }
@@ -1043,6 +1098,7 @@ struct ExerciseHeader: View {
                 Session.setRest($0, entry: entry, ramps: false, context); LiveWorkout.update(workout)
             }
         }
+        .sheet(isPresented: $settingUp) { if let x = entry.exercise { SetupSheet(exercise: x) } }
         .sheet(isPresented: $swapping) {
             NavigationStack { SwapExercisePicker(entry: entry, library: library) }
                 .task { library = (try? GymStore(context).library()) ?? ExerciseLibrary() }
@@ -1226,6 +1282,7 @@ struct SetRow: View {
                                     following = laterTwins
                                     seconds = String($0)
                                     keep()
+                                    shareChange()
                                 }
                             }
                             // A loaded hold (isometric leg extension) shows its weight, as the Watch does.
@@ -1276,39 +1333,22 @@ struct SetRow: View {
                 .padding(.leading, 22)
             }
             // Only what the boxes don't already show: a rep range, the RIR, or a target you've moved away from.
-            if self.set.status == .planned && workout.status != .completed, let extra = extraTarget {
-                Text(extra).font(.caption2).foregroundStyle(.secondary).padding(.leading, 22).lineLimit(2)
+            // The rest after it sits on the same line (James, 24 Dec).
+            if self.set.status == .planned {
+                let extra = workout.status != .completed ? extraTarget : nil
+                if extra != nil || rest > 0 {
+                    HStack(spacing: 8) {
+                        if let extra { Text(extra).font(.caption2).foregroundStyle(.secondary).lineLimit(2) }
+                        if rest > 0 { restButton }
+                    }
+                    .padding(.leading, 22)
+                }
             }
             // More than the equipment has (James, 18 Dec: 35 kg logged on a dumbbell exercise; they stop at 15).
             if let entry = self.set.workoutExercise, let note = entry.overloadNote(
                 self.set.status == .planned ? Double(weight.replacingOccurrences(of: ",", with: ".")) ?? self.set.targetWeightKg : self.set.weightKg) {
                 Label(note, systemImage: "exclamationmark.triangle.fill")
                     .font(.caption.weight(.semibold)).foregroundStyle(.orange).padding(.leading, 22)
-            }
-            // Rest after this set, so the plan's pacing is visible at a glance.
-            // Tap to change: every working set of the exercise together, or every ramp together (James, 14 Dec).
-            if self.set.status == .planned, rest > 0 {
-                Button { pickingRest = true } label: {
-                    // Icon right beside its time (James, 15 Dec: they sat far apart as a Label).
-                    // A tinted capsule, easier to spot and to tap (James, 17 Dec: more prominent).
-                    HStack(spacing: 4) {
-                        Image(systemName: "timer")
-                        Text(Fmt.duration(Double(rest)) + " rest").monospacedDigit()
-                    }
-                    .font(quiet ? .caption : .subheadline.weight(.semibold)).foregroundStyle(quiet ? Color.secondary : Color.indigo)
-                    .padding(.horizontal, quiet ? 8 : 10).padding(.vertical, quiet ? 2 : 4)
-                    .background(quiet ? Color.secondary.opacity(0.1) : Color.indigo.opacity(0.14), in: .capsule)
-                }
-                // A small picker beside what it changes, not a sheet from the bottom (James, 15 Dec).
-                .popover(isPresented: $pickingRest) {
-                    DurationPickerSheet(title: self.set.kind == .working ? "Rest after working sets" : "Rest after ramp sets", seconds: rest, maxSeconds: Limits.restS) { sec in
-                        if let entry = self.set.workoutExercise {
-                            Session.setRest(sec, entry: entry, ramps: self.set.kind != .working, context)
-                            LiveWorkout.update(workout)
-                        }
-                    }
-                }
-                .padding(.leading, 22)
             }
         }
         .buttonStyle(.borderless)
@@ -1324,7 +1364,7 @@ struct SetRow: View {
         // Only what's typed here is kept: writing back a number that came from another row undid that row's change.
         .onChange(of: [reps, weight, seconds, repsRight, weightRight]) { _, _ in if editing != nil { keep() } }
         .onChange(of: editing) { _, box in
-            if box != nil { following = laterTwins } else { keep(); prefill() }
+            if box != nil { following = laterTwins } else { keep(); prefill(); shareChange() }
         }
         .onChange(of: self.set.statusRaw) { editing = nil }
         // Another set's change reached this one (change one, change all): show it, unless it's being typed in.
@@ -1333,6 +1373,31 @@ struct SetRow: View {
         }
         // Outermost: further in, the list drew the plain cell instead.
         .quietCell(quiet)
+    }
+
+    /// Rest after this set, so the plan's pacing is visible at a glance.
+    /// Tap to change: every working set of the exercise together, or every ramp together (James, 14 Dec).
+    private var restButton: some View {
+        Button { pickingRest = true } label: {
+            // Icon right beside its time (James, 15 Dec: they sat far apart as a Label).
+            // A tinted capsule, easier to spot and to tap (James, 17 Dec: more prominent).
+            HStack(spacing: 4) {
+                Image(systemName: "timer")
+                Text(Fmt.duration(Double(rest)) + " rest").monospacedDigit()
+            }
+            .font(quiet ? .caption : .subheadline.weight(.semibold)).foregroundStyle(quiet ? Color.secondary : Color.indigo)
+            .padding(.horizontal, quiet ? 8 : 10).padding(.vertical, quiet ? 2 : 4)
+            .background(quiet ? Color.secondary.opacity(0.1) : Color.indigo.opacity(0.14), in: .capsule)
+        }
+        // A small picker beside what it changes, not a sheet from the bottom (James, 15 Dec).
+        .popover(isPresented: $pickingRest) {
+            DurationPickerSheet(title: self.set.kind == .working ? "Rest after working sets" : "Rest after ramp sets", seconds: rest, maxSeconds: Limits.restS) { sec in
+                if let entry = self.set.workoutExercise {
+                    Session.setRest(sec, entry: entry, ramps: self.set.kind != .working, context)
+                    LiveWorkout.update(workout)
+                }
+            }
+        }
     }
 
     /// What's typed is kept on the planned set, so the floating bar's Log (and the Watch, and the Live
@@ -1365,6 +1430,11 @@ struct SetRow: View {
             if let r = Int(repsRight), r != (s.repsRight ?? s.reps ?? s.targetRepsTop) { s.repsRight = r }
             if let kg = number(weightRight), kg != (s.weightKgRight ?? s.weightKg ?? s.targetWeightKg) { s.weightKgRight = kg }
         }
+    }
+
+    /// The Watch and Lock Screen show a changed set's new numbers too.
+    private func shareChange() {
+        if active, self.set.status == .planned { LiveWorkout.update(workout) }
     }
 
     /// Planned sets after this one in its exercise, of the same kind, set up the same (reps, weight, time).
@@ -1438,15 +1508,20 @@ struct SetRow: View {
             }
         }
         if let rir = s.targetRIR { parts.append("RIR \(rir)") }
+        // Which side its Start (or Log) is for, once the first is done.
+        if active, s.firstSideAt != nil { parts.append("side 2") }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
+    /// What a set is to be done at: the plan's numbers, or what they've been changed to (James, 24 Dec: the floating bar
+    /// kept the planned reps). The bar, Watch, Lock Screen and AirPods voice all say this.
     static func target(_ s: WorkoutSet, rir: Bool = true, hand: Bool = true) -> String {
         var parts: [String] = []
-        if let lo = s.targetRepsMin { parts.append(lo == (s.targetRepsMax ?? lo) ? "\(lo) reps" : "\(lo)-\(s.targetRepsMax!) reps") }
-        if let kg = s.targetWeightKg { parts.append(Fmt.kg(kg) + (s.perHand && hand ? " per hand" : "")) }
+        if let now = s.reps, now != s.targetRepsTop { parts.append("\(now) reps") }
+        else if let lo = s.targetRepsMin { parts.append(lo == (s.targetRepsMax ?? lo) ? "\(lo) reps" : "\(lo)-\(s.targetRepsMax!) reps") }
+        if let kg = s.weightKg ?? s.targetWeightKg { parts.append(Fmt.kg(kg) + (s.perHand && hand ? " per hand" : "")) }
         // A stretch is a hold, not a timer (James, 20 Dec): "Hold 30 s", not a clock.
-        if let d = s.targetDurationS { parts.append(s.isStretch ? "Hold \(Int(d.rounded())) s" : Fmt.duration(d)) }
+        if let d = s.isTimed ? s.durationS ?? s.targetDurationS : s.targetDurationS { parts.append(s.isStretch ? "Hold \(Int(d.rounded())) s" : Fmt.duration(d)) }
         if let l = s.targetLevel { parts.append("level " + PlanParser.format(l)) }
         if let c = s.targetCadenceRpm { parts.append("\(Int(c.rounded())) rpm") }
         if rir, let r = s.targetRIR { parts.append("RIR \(r)") }
@@ -1607,7 +1682,35 @@ struct DurationPickerSheet: View {
     }
 }
 
-/// Corrects a logged set's reps, weight or time, nothing else: when it was logged, the rest and what's next stay.
+extension WorkoutSet {
+    /// What it was logged at, or will be if nothing more is changed; nil if skipped.
+    var shape: SetShape? {
+        guard status != .skipped else { return nil }
+        let sides = workoutExercise?.logsEachSide == true || repsRight != nil || weightKgRight != nil
+        return SetShape(kind: kind, reps: isTimed ? nil : nowReps(right: false), weightKg: nowKg(right: false),
+                        durationS: isTimed ? nowSeconds : nil,
+                        repsRight: sides && !isTimed ? nowReps(right: true) : nil, weightKgRight: sides && !isTimed ? nowKg(right: true) : nil)
+    }
+
+    /// The sets of its exercise after it that are identical to it, logged or still to do.
+    var laterTwins: [WorkoutSet] {
+        guard let sets = workoutExercise?.orderedSets, let i = sets.firstIndex(where: { $0 === self }), let shape else { return [] }
+        return SetShape.laterTwins(of: shape, after: i, in: sets.map(\.shape)).map { sets[$0] }
+    }
+
+    /// Takes on a corrected set's reps, weight and time.
+    func follow(_ s: WorkoutSet) {
+        if s.isTimed { durationS = s.durationS } else { reps = s.reps }
+        if let kg = s.weightKg {
+            weightKg = kg
+            if status == .planned { targetWeightKg = kg }   // the bar and the Lock Screen show the target
+        }
+        if s.repsRight != nil { repsRight = s.repsRight }
+        if s.weightKgRight != nil { weightKgRight = s.weightKgRight }
+    }
+}
+
+/// Corrects a logged set's reps, weight or time, and the identical sets after it: when it was logged, the rest and what's next stay.
 /// Kept when the popover closes by tapping away; a timed set gets the time wheels (James, 16 Dec).
 struct LoggedSetEditor: View {
     let set: WorkoutSet
@@ -1622,13 +1725,6 @@ struct LoggedSetEditor: View {
     @State private var level = ""
     @State private var rpm = ""
     @State private var km = ""
-    /// The same reps, weight or time for the sets of this exercise still to do (James, 18 Dec).
-    @State private var applyLater = false
-
-    /// The sets of the same exercise and kind still to do.
-    private var later: [WorkoutSet] {
-        (set.workoutExercise?.orderedSets ?? []).filter { $0.status == .planned && $0.kind == set.kind && $0.order > set.order }
-    }
 
     /// Logged left and right separately: both can be corrected (James, 17 Dec).
     private var bySide: Bool { !self.set.isTimed && (self.set.repsRight != nil || self.set.weightKgRight != nil) }
@@ -1662,11 +1758,6 @@ struct LoggedSetEditor: View {
                     if showsWeight { NumberEntry(unit: "kg", text: $weightRight, decimals: true) }
                 }
             }
-            if !later.isEmpty, workout.status == .active {
-                Toggle(isOn: $applyLater) {
-                    Text("Same for the \(later.count) set\(later.count == 1 ? "" : "s") still to do").font(.subheadline)
-                }
-            }
         }
         .padding(16)
         .frame(width: 280)
@@ -1689,6 +1780,8 @@ struct LoggedSetEditor: View {
 
     private func save() {
         var changed = false
+        // The sets after it that were the same as this one, logged or not, follow it (James, 24 Dec).
+        let twins = set.laterTwins
         if let r = Int(reps), r != set.reps { set.reps = r; changed = true }
         func number(_ s: String) -> Double? { Double(s.replacingOccurrences(of: ",", with: ".")) }
         // The right side first: where it was left to follow the left's weight, it keeps what it was logged at.
@@ -1697,20 +1790,14 @@ struct LoggedSetEditor: View {
             if let kg = number(weightRight), kg != set.weightKgRight { set.weightKgRight = kg; changed = true }
         }
         if let kg = number(weight), kg != set.weightKg { set.weightKg = kg; changed = true }
-        if set.isTimed, seconds > 0, Double(seconds) != set.durationS { set.durationS = Double(seconds); changed = true }
+        // A set logged at 44.6 s shows 44 on the wheels: only a real change counts.
+        if set.isTimed, seconds > 0, seconds != Int(set.durationS ?? 0) { set.durationS = Double(seconds); changed = true }
+        if changed { for t in twins { t.follow(set) } }
         if cardio {
             let l = number(level), r = number(rpm), d = number(km).map { $0 * 1000 }
             if l != set.resistanceLevel { set.resistanceLevel = l; changed = true }
             if r != set.cadenceRpm { set.cadenceRpm = r; changed = true }
             if d != set.distanceM { set.distanceM = d; changed = true }
-        }
-        if applyLater {
-            for s in later {
-                if set.isTimed { s.durationS = set.durationS } else { s.reps = set.reps }
-                if set.weightKg != nil { s.weightKg = set.weightKg; s.targetWeightKg = set.weightKg }
-                if bySide { s.repsRight = set.repsRight; s.weightKgRight = set.weightKgRight }
-            }
-            changed = true
         }
         guard changed else { return }
         try? context.save()

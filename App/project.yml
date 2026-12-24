@@ -47,6 +47,7 @@ targets:
         NSHealthUpdateUsageDescription: Saves each gym workout to Apple Health with its effort score.
         NSAppleMusicUsageDescription: Notes which songs from the Music app play during a workout, for its summary.
         NSMotionUsageDescription: Reads your head movement from AirPods during a workout, so a double nod logs a set and a shake undoes it.
+        NSCameraUsageDescription: Takes photos of your equipment and how you set an exercise up.
         NSBluetoothAlwaysUsageDescription: Connects to treadmills, bikes and rowers that use Bluetooth, to show their speed and distance and log the distance on your sets.
         NSLocationWhenInUseUsageDescription: Notes where each workout is and looks up the outside temperature and humidity there when it starts, for its summary.
         LSSupportsOpeningDocumentsInPlace: true

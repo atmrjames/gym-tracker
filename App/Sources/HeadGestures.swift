@@ -158,6 +158,7 @@ final class HeadGestures: NSObject {
         let exercise = set.workoutExercise?.exerciseName ?? ""
         let timed = set.isTimed
         if Session.firstSide(set, in: w, context) {
+            lastLogged = (set.uid, .now)
             say("First side done. \(Fmt.duration(Double(set.workoutExercise?.sideRestS ?? 0))) rest, then the other side.")
             return
         }
@@ -179,14 +180,21 @@ final class HeadGestures: NSObject {
     private func undoLast() {
         guard let last = lastLogged, Date.now.timeIntervalSince(last.at) < 10,
               let context = AppStore.container?.mainContext, let w = workout(context),
-              let set = w.executionOrder.first(where: { $0.uid == last.set }), set.status == .completed else { return }
-        Session.undo(set, in: w, context)
+              let set = w.executionOrder.first(where: { $0.uid == last.set }),
+              set.status == .completed || Session.undoPoint?.set == set.uid else { return }
+        let timed = Session.undo(set, in: w, context)
         lastLogged = nil
         lastEvent = "Shook: undid \(set.workoutExercise?.exerciseName ?? "the set") at \(Date.now.formatted(date: .omitted, time: .shortened))"
-        say("Undone.")
+        // Back where it was (James, 24 Dec): a timer goes on from the time it had left.
+        let left = timed ? Countdown.shared.remaining() : nil
+        say(left.map { "Undone. \(Spoken.duration($0)) left." } ?? "Undone.")
     }
 
-    /// Speaks over any music (ducking it), then hands the audio back.
+    static let volumeKey = "voice.volume"
+    /// Quieter than full, as the music dips under it (James, 24 Dec: full was very loud). Set in Settings.
+    static let defaultVolume = 0.5
+
+    /// Speaks over any music (which dips while it does), then hands the audio back at its own volume.
     private func say(_ text: String) {
         // Vibration only, if the voice is off in Settings (James, 15 Dec).
         if UserDefaults.standard.bool(forKey: "voice.off") {
@@ -202,12 +210,13 @@ final class HeadGestures: NSObject {
         // then on again with ducking; the keep-alive restarts after speaking.
         keepAlive?.stop()
         try? session.setActive(false)
-        try? session.setCategory(.playback, mode: .voicePrompt, options: [.duckOthers, .interruptSpokenAudioAndMixWithOthers])
+        // The plain mode, as the music itself uses, not .voicePrompt (James, 24 Dec: the voice was very loud).
+        try? session.setCategory(.playback, mode: .default, options: [.duckOthers, .interruptSpokenAudioAndMixWithOthers])
         try? session.setActive(true)
         speech.stopSpeaking(at: .immediate)
         let utterance = AVSpeechUtterance(string: text)
         utterance.voice = Self.voice
-        utterance.volume = 1
+        utterance.volume = Float(UserDefaults.standard.object(forKey: Self.volumeKey) as? Double ?? Self.defaultVolume)
         utterance.preUtteranceDelay = 0.15   // lets the music duck first
         speech.speak(utterance)
     }
@@ -250,15 +259,18 @@ extension HeadGestures: AVSpeechSynthesizerDelegate {
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
         Task { @MainActor in
             guard !self.speech.isSpeaking else { return }
-            // Still listening in a workout: back to mixing quietly, not off.
-            if let engine = self.keepAlive {
-                // The change of category for speaking can stop the silence: start it again.
-                engine.stop()
-                self.keepAlive = nil
-                self.startKeepAlive()
-            } else {
-                try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+            // Music only comes back up once the ducking session is off. It used to stay on while listening in a
+            // workout, which left the music quieter (James, 24 Dec). Turning it off is refused while the last of the
+            // speech is still playing out, so try a few times.
+            self.keepAlive?.stop()
+            self.keepAlive = nil
+            for _ in 0..<10 {
+                do { try AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation); break }
+                catch { try? await Task.sleep(for: .milliseconds(100)) }
+                if self.speech.isSpeaking { break }
             }
+            // Speaking again already: its own end does this. Else, still in a workout, back to mixing silently.
+            if !self.speech.isSpeaking, self.listening, !self.testing { self.startKeepAlive() }
         }
     }
 }

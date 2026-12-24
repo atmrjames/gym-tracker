@@ -239,6 +239,7 @@ struct ExerciseDetailView: View {
             if let p = exercise.precautions {
                 Section { Label(p, systemImage: "exclamationmark.triangle").foregroundStyle(.orange) }
             }
+            SetupSection(exercise: exercise)
             CoachingSection(exercise: exercise)
             PainTrend(exercise: exercise)
             // His priority near the top, where it's seen, and changeable here (James, 18 Dec).
@@ -270,7 +271,7 @@ struct ExerciseDetailView: View {
                     MuscleRows(exercise: exercise)
                 }
             }
-            Section("Setup") {
+            Section("Equipment") {
                 EquipmentPhotos(exercise: exercise)
                 let options = exercise.options
                 if options.count > 1 {
