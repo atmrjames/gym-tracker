@@ -9,12 +9,13 @@ import GymStore
 @MainActor
 enum GymActions {
     enum Failure: Error, CustomLocalizedStringResourceConvertible {
-        case noStore, noActiveWorkout, noWorkouts, notAPlan(String)
+        case noStore, noActiveWorkout, noWorkouts, noExercise, notAPlan(String)
         var localizedStringResource: LocalizedStringResource {
             switch self {
             case .noStore: "Couldn't open your workouts."
             case .noActiveWorkout: "No workout is in progress."
             case .noWorkouts: "No finished workouts yet."
+            case .noExercise: "That exercise isn't in your library any more."
             case .notAPlan(let kind): "That text is \(kind), not a plan."
             }
         }
@@ -78,7 +79,7 @@ enum GymActions {
             Session.log(set, reps: nil, weightKg: nil, durationS: seconds, distanceM: nil, in: w, context)
             return "\(name): \(seconds.map { Fmt.duration($0) } ?? "done") logged."
         }
-        let r = reps ?? set.reps ?? set.targetRepsMin
+        let r = reps ?? set.reps ?? set.targetRepsTop   // the top of the range, as Log everywhere else
         let kg = weightKg ?? set.weightKg ?? set.targetWeightKg
         let bySide = set.workoutExercise?.logsEachSide == true
         Session.log(set, reps: r, weightKg: kg, durationS: nil, distanceM: nil,
@@ -86,6 +87,45 @@ enum GymActions {
         let what = [r.map { "\($0) reps" }, kg.flatMap { $0 > 0 ? Fmt.kg($0) : nil }].compactMap { $0 }.joined(separator: " at ")
         let next = w.nextSet.flatMap { $0.workoutExercise?.exerciseName }.map { " Next: \($0)." } ?? " That's the last set."
         return "\(name): \(what.isEmpty ? "done" : what) logged." + next
+    }
+
+    /// What's up next in the workout in progress and any rest left, for Siri to say. Changes nothing.
+    static func describeNext() throws -> String {
+        let context = try context
+        guard let w = active(context) else {
+            guard let plan = nextPlanned(context) else { throw Failure.noActiveWorkout }
+            let first = plan.nextSet?.workoutExercise.map { ", starting with \($0.exerciseName)" } ?? ""
+            return "No workout is in progress. Your next plan is \(plan.title)\(first)."
+        }
+        guard let set = w.nextSet, let entry = set.workoutExercise else {
+            return "Every set is done. Say finish my Gym workout when you're ready."
+        }
+        // Counted among its own sort, so ramps don't make the first working set "set 3 of 5".
+        let warm: [SetType] = [.ramp, .warmup]
+        let same = entry.orderedSets.filter { $0.status != .skipped && warm.contains($0.kind) == warm.contains(set.kind) }
+        var said = Spoken.next(entry.exerciseName, set: set.record, number: (same.firstIndex { $0 === set } ?? 0) + 1, of: same.count,
+                               perHand: set.perHand,
+                               eachSide: (entry.sideModeRaw ?? entry.exercise?.sideModeRaw) == SideMode.eachSide.rawValue)
+        if set.firstSideAt != nil { said += " First side done, now the other." }
+        if w.pausedAt != nil { return said + " The workout is paused." }
+        if let left = w.restEndsAt?.timeIntervalSinceNow, left >= 1 { said += " \(Spoken.duration(left)) of rest left." }
+        return said
+    }
+
+    /// When he last did an exercise and what: working sets, or whatever was done if there were none.
+    static func lastDone(_ uid: UUID) throws -> String {
+        let context = try context
+        guard let x = SearchCatalogue.exercise(uid, context) else { throw Failure.noExercise }
+        for session in GymStore.sessions(of: x) {
+            let done = session.entry.sets.filter { $0.status == .completed }
+            guard !done.isEmpty else { continue }
+            let working = done.filter { $0.kind == .working }
+            let perHand = (session.entry.weightMode?.rawValue ?? x.weightModeRaw) == WeightMode.perSide.rawValue
+            let with = x.options.count > 1 ? session.entry.equipment.map { " with \($0.lowercased())" } ?? "" : ""
+            return "\(x.name)\(with), \(Spoken.day(session.date, now: .now, calendar: .current)). "
+                + Spoken.done(working.isEmpty ? done : working, perHand: perHand) + "."
+        }
+        return "You haven't logged \(x.name) yet."
     }
 
     static func skipRest() throws {
@@ -276,6 +316,31 @@ struct LogNextSetIntent: AppIntent {
     }
 }
 
+struct NextSetIntent: AppIntent {
+    static let title: LocalizedStringResource = "Get next set"
+    static let description = IntentDescription("Says the next set of the workout in progress, with its target and any rest left. Doesn't log anything.")
+
+    @MainActor
+    func perform() async throws -> some IntentResult & ReturnsValue<String> & ProvidesDialog {
+        let said = try GymActions.describeNext()
+        return .result(value: said, dialog: "\(said)")
+    }
+}
+
+struct LastTimeIntent: AppIntent {
+    static let title: LocalizedStringResource = "Get last time for an exercise"
+    static let description = IntentDescription("When you last did an exercise, and the sets, reps and weight.")
+    static var parameterSummary: some ParameterSummary { Summary("Get last time for \(\.$exercise)") }
+
+    @Parameter(title: "Exercise", requestValueDialog: "Which exercise?") var exercise: ExerciseEntity
+
+    @MainActor
+    func perform() async throws -> some IntentResult & ReturnsValue<String> & ProvidesDialog {
+        let said = try GymActions.lastDone(exercise.id)
+        return .result(value: said, dialog: "\(said)")
+    }
+}
+
 struct SkipRestIntent: AppIntent {
     static let title: LocalizedStringResource = "Skip rest"
     static let description = IntentDescription("Ends the rest timer of the workout in progress.")
@@ -331,6 +396,12 @@ struct GymShortcuts: AppShortcutsProvider {
                     shortTitle: "End workout", systemImageName: "stop.fill")
         AppShortcut(intent: LogNextSetIntent(), phrases: ["Log set in \(.applicationName)", "Log my set in \(.applicationName)"],
                     shortTitle: "Log next set", systemImageName: "checkmark.circle")
+        AppShortcut(intent: NextSetIntent(), phrases: ["What's my next set in \(.applicationName)", "What's next in \(.applicationName)", "Next set in \(.applicationName)"],
+                    shortTitle: "Next set", systemImageName: "text.bubble")
+        // One spoken phrase per exercise is made of each of these, and iOS allows 1,000 in all: keep them few.
+        AppShortcut(intent: LastTimeIntent(), phrases: ["What did I last do for \(\.$exercise) in \(.applicationName)", "Last \(\.$exercise) in \(.applicationName)",
+                                                        "Last time in \(.applicationName)"],
+                    shortTitle: "Last time", systemImageName: "clock.arrow.circlepath")
         AppShortcut(intent: SkipRestIntent(), phrases: ["Skip rest in \(.applicationName)"],
                     shortTitle: "Skip rest", systemImageName: "forward.end")
         AppShortcut(intent: CycleStatusIntent(), phrases: ["Where am I in my \(.applicationName) cycle", "\(.applicationName) cycle status"],

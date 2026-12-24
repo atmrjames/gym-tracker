@@ -90,6 +90,7 @@ struct RootView: View {
             await MotionFiles.analyse()   // Watch recordings that arrived while the app was closed
             Exporter.shared.catchUp()   // anything changed since the last export
             CloudSync.shared.schedule(after: 1)   // Claude's edits and plans since last time, then anything new
+            SearchIndex.shared.schedule()   // Spotlight and Siri: whatever changed since the last time
         }
         .onOpenURL { router.open($0) }
         // On opening too, so an update's new widget layout shows without waiting for a change (James, 12 Dec).

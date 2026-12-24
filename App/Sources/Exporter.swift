@@ -156,6 +156,7 @@ final class Exporter {
     func schedule() {
         defaults.set(true, forKey: "export.dirty")   // so a change is still exported if the app is closed first
         CloudSync.shared.schedule()
+        SearchIndex.shared.schedule()
         pending?.cancel()
         pending = Task {
             try? await Task.sleep(for: .seconds(3))

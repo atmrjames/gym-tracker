@@ -69,6 +69,9 @@ struct HomeView: View {
                     .accessibilityElement(children: .combine)
                 }
                 .sharedBackgroundVisibility(.hidden)
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Search", systemImage: "magnifyingglass") { router.search = SearchRequest() }
+                }
                 // The exercises and equipment, by Settings (James, 18 Dec).
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Library", systemImage: "square.grid.2x2") { showingLibrary = true }
@@ -117,11 +120,15 @@ struct HomeView: View {
             }
             // A plan started straight from its preview, or a workout started from the widget or Shortcuts.
             .onChange(of: router.openWorkout) { openRequested() }
+            .onChange(of: router.openExercise) { openRequested() }
+            // Siri can ask for a search with Settings or the Library open: those make way for it.
+            .onChange(of: router.search?.id) { _, id in if id != nil { showingSettings = false; showingLibrary = false } }
             .onAppear(perform: openRequested)
         }
         // Outside the stack: presented from inside it, Settings' own stack pushed its pages twice (James, 12 Dec).
         .sheet(isPresented: $showingSettings) { DataView() }
         .sheet(isPresented: $showingLibrary) { LibraryHome() }
+        .sheet(item: Binding(get: { router.search }, set: { router.search = $0 })) { SearchView(request: $0) }
     }
 
     /// Resume what's under way; else Claude's plan for today; else the plan on the clipboard (straight in when nothing needs deciding); else
@@ -167,9 +174,24 @@ struct HomeView: View {
     }
 
     private func openRequested() {
+        if let uid = router.openExercise {
+            router.openExercise = nil
+            guard let x = SearchCatalogue.exercise(uid, context) else { return }
+            closeSheets()
+            path = NavigationPath([x])
+            return
+        }
         guard let uid = router.openWorkout, let w = try? GymStore(context).workout(uid: uid) else { return }
         router.openWorkout = nil
+        closeSheets()
         path = NavigationPath([w])
+    }
+
+    /// Something asked for from outside the app (Siri, Spotlight, the widget) opens on Home, not under a sheet.
+    private func closeSheets() {
+        showingSettings = false
+        showingLibrary = false
+        router.search = nil
     }
 }
 

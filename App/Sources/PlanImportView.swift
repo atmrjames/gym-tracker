@@ -27,6 +27,9 @@ final class AppRouter {
     var notice: String?
     /// A workout for Home to open (a plan started straight from its preview).
     var openWorkout: UUID?
+    /// An exercise for Home to open, and a search to show (Siri and Spotlight).
+    var openExercise: UUID?
+    var search: SearchRequest?
 
     /// Routes a file opened from another app or the share sheet.
     func open(_ url: URL) {
