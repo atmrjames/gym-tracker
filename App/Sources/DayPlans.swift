@@ -54,6 +54,42 @@ final class PlanStore {
         PlanReminder.reschedule()
     }
 
+    // What he did on a past day, set by hand (James, 23 Dec). Kept for good, unlike plans: the streak and calendar
+    // are worked out from these every time.
+    nonisolated private static let editsKey = "days.edited"
+    private(set) var edits: [String: DayPlan] = PlanStore.loadEdits()
+
+    nonisolated static func loadEdits() -> [String: DayPlan] {
+        guard let data = defaults?.data(forKey: editsKey), let raw = try? JSONDecoder().decode([String: String].self, from: data) else { return [:] }
+        return raw.compactMapValues(DayPlan.init(rawValue:))
+    }
+
+    static func isPast(_ day: Date) -> Bool { day < Calendar.current.startOfDay(for: .now) }
+
+    /// What's chosen for a day: what he did on a past one, what's planned on today or later.
+    func choice(for day: Date) -> DayPlan? { Self.isPast(day) ? edits[DayPlan.key(day)] : plan(for: day) }
+
+    func choose(_ plan: DayPlan?, for day: Date) {
+        guard Self.isPast(day) else { set(plan, for: day); return }
+        edits[DayPlan.key(day)] = plan
+        saveEdits()
+    }
+
+    /// A backup's days, except any already set here.
+    func restoreEdits(_ saved: [String: String]) {
+        let missing = saved.compactMapValues(DayPlan.init(rawValue:)).filter { edits[$0.key] == nil }
+        guard !missing.isEmpty else { return }
+        edits.merge(missing) { mine, _ in mine }
+        saveEdits()
+    }
+
+    private func saveEdits() {
+        if let data = try? JSONEncoder().encode(edits.mapValues(\.rawValue)) { Self.defaults?.set(data, forKey: Self.editsKey) }
+        ActivityLog.shared.daysEdited()   // redraws the streak, calendar and widgets
+        Exporter.shared.schedule()
+        PlanReminder.reschedule()
+    }
+
     /// Plans that would break the rolling cycle, for the calendar to warn about.
     func warnings(_ log: ActivityLog) -> [String] {
         var done: [Date: Bool] = [:]
@@ -95,6 +131,7 @@ struct DayPlanRow: View {
     @State private var noteText = ""
 
     var body: some View {
+        let _ = DayClock.shared.today   // redrawn when the day changes
         let plan = store.plan(for: day)
         Menu {
             DayPlanMenuItems(day: day)
@@ -130,6 +167,47 @@ struct DayPlanRow: View {
             Button("Save") { store.setNote(noteText, for: day) }
             if store.note(for: day) != nil { Button("Remove", role: .destructive) { store.setNote(nil, for: day) } }
             Button("Cancel", role: .cancel) {}
+        }
+    }
+}
+
+/// A past day picked on the calendar: what it counts as, changed from the same menu as a plan (James, 23 Dec).
+struct DayEditRow: View {
+    let day: Date
+    @State private var store = PlanStore.shared
+    @State private var log = ActivityLog.shared
+
+    var body: some View {
+        let _ = DayClock.shared.today   // redrawn when the day changes
+        let edit = store.choice(for: day)
+        let style = edit?.style ?? log.style(on: day)
+        Menu {
+            DayPlanMenuItems(day: day)
+        } label: {
+            HStack(spacing: 12) {
+                ActivityBadge(style: style ?? .rest)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(edit != nil ? "Set by you" : style != nil ? "From your log" : "Nothing logged").font(.caption).foregroundStyle(.secondary)
+                    Text(edit?.label ?? style?.tag ?? "Rest").font(.body.weight(.semibold)).foregroundStyle(.primary)
+                }
+                Spacer()
+                Text("Change").font(.subheadline).foregroundStyle(.tint)
+                Image(systemName: "chevron.up.chevron.down").font(.footnote).foregroundStyle(.tertiary)
+            }
+        }
+        .sensoryFeedback(.selection, trigger: edit)
+        .accessibilityHint("Changes what this day counts as in the calendar and streak")
+    }
+}
+
+extension ActivityLog {
+    /// A day's main activity as the calendar shows it, a light one included; nil when there was nothing.
+    func style(on day: Date) -> ActivityStyle? {
+        switch marks[day] {
+        case .gym: .gym
+        case .other: dayStyles[day] ?? .other
+        case .notCounted: lightStyles[day] ?? .other
+        case nil: nil
         }
     }
 }
@@ -181,7 +259,7 @@ enum PlanReminder {
             let ahead = (1...4).map { cal.date(byAdding: .day, value: i == 0 ? $0 - 1 : $0, to: day)! }
             let nothingAhead = ahead.allSatisfy { plans[DayPlan.key($0)] == nil }
             let before = cal.date(byAdding: .day, value: -1, to: day)!
-            let beforeEmpty = plans[DayPlan.key(before)] == nil && (before >= today || marks[before] == nil)
+            let beforeEmpty = plans[DayPlan.key(before)] == nil && PlanStore.shared.edits[DayPlan.key(before)] == nil && (before >= today || marks[before] == nil)
             guard nothingAhead || beforeEmpty else { continue }
             let body = nothingAhead ? "Nothing's planned for the next four days." : "Yesterday has nothing logged or planned. Set it, then plan ahead."
             let when = cal.dateComponents([.year, .month, .day, .hour, .minute], from: fire)

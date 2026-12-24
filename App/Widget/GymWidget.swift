@@ -56,7 +56,7 @@ struct CycleProvider: TimelineProvider {
     func getTimeline(in context: Context, completion: @escaping (Timeline<CycleEntry>) -> Void) {
         // The app redraws it on every change; a new day can also move the cycle on, so look again after midnight.
         let tomorrow = Calendar.current.startOfDay(for: .now.addingTimeInterval(86_400)).addingTimeInterval(60)
-        completion(Timeline(entries: [CycleEntry(date: .now, snapshot: .load())], policy: .after(tomorrow)))
+        completion(Timeline(entries: WidgetSnapshot.timeline().map { CycleEntry(date: $0.date, snapshot: $0.snapshot) }, policy: .after(tomorrow)))
     }
 }
 
@@ -197,7 +197,7 @@ struct CycleWidgetView: View {
                     Text("Next").font(.caption2).opacity(0.8)
                     Image(systemName: symbol).font(.caption.bold())
                     Text(d.label ?? "").font(.caption.bold()).lineLimit(1)
-                    Text(Calendar.current.isDateInTomorrow(d.date) ? "tomorrow" : d.date.formatted(.dateTime.weekday(.wide)))
+                    Text(Calendar.current.date(byAdding: .day, value: 1, to: s.today) == d.date ? "tomorrow" : d.date.formatted(.dateTime.weekday(.wide)))
                         .font(.caption).opacity(0.85).lineLimit(1)
                 }
             }
@@ -257,7 +257,7 @@ struct CycleWidgetView: View {
     }
 
     private func lastLabel(_ last: WidgetSnapshot.LastWorkout) -> String {
-        Calendar.current.isDateInToday(last.date) ? "Today" : "Yesterday"
+        last.date >= s.today ? "Today" : "Yesterday"
     }
 
 }

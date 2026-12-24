@@ -62,6 +62,8 @@ struct HealthDetails {
         let route = await route(w)
         if w.workoutActivityType == .swimming {
             out.swim = await swim(w)
+            // Read again now that strokes may be read, if they weren't when the swim first came in.
+            if SwimStore.shared.log(w.uuid)?.lengths.contains(where: { $0.strokes != nil }) != true { await SwimStore.shared.read([w], force: true) }
         } else if !route.isEmpty {
             // Off the main thread: a long walk has tens of thousands of points.
             out.track = await Task.detached {
@@ -156,6 +158,8 @@ struct HealthDetails {
 /// A swim's pool, lengths and sets, under its numbers (James, 16 Dec).
 struct SwimSections: View {
     let swim: HealthDetails.Swim
+    /// The Watch's own sets, when the swim has no sections of its own.
+    var showsSets = true
 
     var body: some View {
         Section("Swim") {
@@ -169,7 +173,7 @@ struct SwimSections: View {
             }
             if let s = swim.strokes, s > 0 { row("Strokes", "figure.pool.swim", "\(Int(s))") }
         }
-        if !swim.sets.isEmpty {
+        if showsSets, !swim.sets.isEmpty {
             Section("Sets") {
                 ForEach(Array(swim.sets.enumerated()), id: \.element.id) { i, set in
                     HStack {

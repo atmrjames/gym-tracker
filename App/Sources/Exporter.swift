@@ -23,7 +23,8 @@ enum ExportBuilder {
             return ContextPack.markdown(.init(exportedAt: .now, equipment: try store.equipmentList(), library: try store.library(),
                                               workouts: try store.records(), contextLog: contextLog, cardio: cardio,
                                               planned: PlanStore.load(), dayNotes: PlanStore.loadNotes(),
-                                              setTargets: WeeklySets.targets(json: UserDefaults.standard.string(forKey: "weeklySetTargets"))))
+                                              setTargets: WeeklySets.targets(json: UserDefaults.standard.string(forKey: "weeklySetTargets")),
+                                              dayEdits: PlanStore.loadEdits(), swims: SwimStore.load()))
         }
     }
 
@@ -34,13 +35,17 @@ enum ExportBuilder {
         let library = try store.library()
         return [
             .backup: try { var b = Backup(exportedAt: exportedAt, library: library.exercises, workouts: records)
-                b.equipment = try store.equipmentList(); return try b.json() }(),
+                b.equipment = try store.equipmentList()
+                b.dayEdits = PlanStore.loadEdits().mapValues(\.rawValue)
+                b.swims = SwimStore.load()
+                return try b.json() }(),
             .legacy: FitBod.legacyExport(records, library: library),
             .history: HistoryCSV.write(records, exportedAt: exportedAt),
             .context: ContextPack.markdown(.init(exportedAt: exportedAt, equipment: try store.equipmentList(), library: library,
                                                  workouts: records, contextLog: contextLog, cardio: cardio,
                                                  planned: PlanStore.load(), dayNotes: PlanStore.loadNotes(),
-                                              setTargets: WeeklySets.targets(json: UserDefaults.standard.string(forKey: "weeklySetTargets")))),
+                                              setTargets: WeeklySets.targets(json: UserDefaults.standard.string(forKey: "weeklySetTargets")),
+                                              dayEdits: PlanStore.loadEdits(), swims: SwimStore.load())),
         ]
     }
 }

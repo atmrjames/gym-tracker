@@ -14,11 +14,13 @@ struct HistorySections: View {
     @State private var filter: String?
     @State private var exporter = Exporter.shared
     @State private var plans = PlanStore.shared
+    @State private var swims = SwimStore.shared
 
     var body: some View {
+        let _ = DayClock.shared.today   // redrawn when the day changes
         Section {
             MonthCalendar(month: $month, selected: $selectedDay, marks: activity.marks, light: activity.lightDays, styles: activity.dayStyles,
-                          lightStyles: activity.lightStyles, planned: plans.plans)
+                          lightStyles: activity.lightStyles, planned: plans.plans, edits: plans.edits)
         } header: {
             Text("History")
         }
@@ -28,7 +30,18 @@ struct HistorySections: View {
         Section {
             // Today or a later day: what's planned for it (James, 12 Dec).
             if let day = selectedDay, day >= Calendar.current.startOfDay(for: .now) {
-                DayPlanRow(day: day)
+                // Once it's done, the workout below stands for it (James, 23 Dec); only the day's note stays.
+                if plans.plan(for: day)?.isDone(on: day, in: activity.all) == true {
+                    if let note = plans.note(for: day) { Label(note, systemImage: "note.text").font(.subheadline).foregroundStyle(.secondary) }
+                } else {
+                    DayPlanRow(day: day)
+                }
+                if plans.plan(for: day) == .swim || swims.plan(for: day) != nil, !DayPlan.swim.isDone(on: day, in: activity.all) {
+                    SwimPlanRow(day: day, full: true)
+                }
+            } else if let day = selectedDay {
+                // An earlier day: what it counts as, to correct (James, 23 Dec).
+                DayEditRow(day: day)
             }
             if !futureMonth && !(selectedDay.map { $0 > Calendar.current.startOfDay(for: .now) } ?? false) {
                 WorkoutListRows(range: range, health: activity.health, filter: filter, deleting: $deleting)
@@ -89,6 +102,10 @@ struct HistorySections: View {
         Section { Color.clear.frame(height: 480).listRowBackground(Color.clear).listRowSeparator(.hidden) }
         .task { await activity.refresh(context.container) }
         .onChange(of: filter) { recentDays = 14 }
+        // Into a new month while showing the old one as the current: move on with it.
+        .onChange(of: DayClock.shared.today) { old, _ in
+            if selectedDay == nil, month == Calendar.current.dateInterval(of: .month, for: old)?.start { month = Self.thisMonth }
+        }
     }
 
     private var filters: [(label: String, style: ActivityStyle)] { ActivityStyle.filters(health: activity.health, keeping: filter) }
@@ -273,6 +290,7 @@ struct ActivityRowLayout: View {
     var pr = false
 
     var body: some View {
+        let _ = DayClock.shared.today   // redrawn when the day changes
         HStack(spacing: 10) {
             ActivityBadge(style: style)
             VStack(alignment: .leading, spacing: 3) {
@@ -359,9 +377,12 @@ struct HealthActivityView: View {
     @State private var details: HealthDetails?
     @Environment(\.modelContext) private var context
     @State private var madeWorkout = false
+    @State private var swims = SwimStore.shared
+    @State private var swimSheet: SwimSheet?
 
     var body: some View {
         let style = ActivityStyle(activity: activity)
+        let swimLog = activity.kind == .swim ? swims.log(activity.healthID) : nil
         List {
             Section {
                 HStack(spacing: 14) {
@@ -377,7 +398,9 @@ struct HealthActivityView: View {
             Section {
                 stat("Duration", "clock", Fmt.minutes(activity.minutes * 60))
                 if activity.km > 0 {
-                    stat("Distance", "point.topleft.down.to.point.bottomright.curvepath", String(format: "%.2f km", activity.km))
+                    // A swim with a length split has its corrected distance; Health keeps the Watch's.
+                    let km = swimLog.flatMap { $0.splits == nil ? nil : $0.total.distanceM / 1000 } ?? activity.km
+                    stat("Distance", "point.topleft.down.to.point.bottomright.curvepath", String(format: "%.2f km", km))
                     if activity.kind == .run || activity.kind == .walk {
                         let pace = activity.minutes / activity.km
                         stat("Pace", "speedometer", String(format: "%d:%02d /km", Int(pace), Int((pace - pace.rounded(.down)) * 60)))
@@ -406,7 +429,7 @@ struct HealthActivityView: View {
                     } label: { Label("Location", systemImage: "mappin.and.ellipse") }
                 }
             }
-            Section("Heart rate") { HeartRateChart(start: activity.date, end: activity.end) }
+            Section("Heart rate") { HeartRateChart(start: activity.date, end: activity.end, swim: swimLog) }
             PostWorkoutHeartRate(end: activity.end)
             // The same effort row as a gym workout's, in the same place: below the heart rate (James, 16 and 18 Dec).
             if let e = activity.effort {
@@ -418,7 +441,9 @@ struct HealthActivityView: View {
                 }
             }
             // A swim's pool and lengths after the heart rate and effort, as other summaries have their details (James, 18 Dec).
-            if let swim = details?.swim { SwimSections(swim: swim) }
+            if let swim = details?.swim { SwimSections(swim: swim, showsSets: swimLog == nil) }
+            // Its sections from start to end, against the plan (James, 23 Dec).
+            if let swimLog { SwimLogSections(log: swimLog, sheet: $swimSheet) }
             if activity.kind != .swim {
                 RunSections(track: details?.track, metrics: details?.metrics ?? activity.measured, onFoot: activity.kind == .run || activity.kind == .walk)
             }
@@ -433,6 +458,7 @@ struct HealthActivityView: View {
                 } footer: { Text("Makes a workout in the app from this session: one timed set with its time, distance and heart rate. Edit it there to add the level and cadence.") }
             }
         }
+        .swimSheets($swimSheet, log: swimLog)
         .navigationTitle(activity.date.formatted(.dateTime.day().month().year()))
         .navigationBarTitleDisplayMode(.inline)
         .task(id: activity.healthID) {
@@ -460,18 +486,29 @@ struct MonthCalendar: View {
     var lightStyles: [Date: ActivityStyle] = [:]
     /// Planned days by day key: a dashed ring in the plan's colour on today and later days.
     var planned: [String: DayPlan] = [:]
+    /// Past days set by hand, by day key: a rest or day off is shaded, as today's is.
+    var edits: [String: DayPlan] = [:]
     private let cal = Calendar.current
     /// The month the pager shows: follows swipes, and is moved by the chevrons.
     @State private var visible: Date?
     /// Each month's grid height (4 to 6 rows), so the card's bottom edge moves to fit the month (James, 14 Dec).
     @State private var heights: [Date: CGFloat] = [:]
 
+    /// Watched, so the highlight moves on with the day (James, 24 Dec).
+    private var today: Date { DayClock.shared.today }
+
     var body: some View {
         VStack(spacing: 8) {
             HStack {
                 Button { shift(-1) } label: { Image(systemName: "chevron.left") }
                 Spacer()
-                Text(month, format: .dateTime.month(.wide).year()).font(.headline)
+                // Tap the month to come back to today (James, 23 Dec).
+                Button { go(to: HistorySections.thisMonth) } label: {
+                    Text(month, format: .dateTime.month(.wide).year()).font(.headline).foregroundStyle(Color.primary)
+                        .padding(.horizontal, 12).padding(.vertical, 6)
+                        .contentShape(.rect)
+                }
+                .accessibilityHint("Goes back to this month")
                 Spacer()
                 Button { shift(1) } label: { Image(systemName: "chevron.right") }
             }
@@ -511,12 +548,12 @@ struct MonthCalendar: View {
     }
 
     private var hasLegend: Bool {
-        cells.contains { $0.map { marks[$0] != nil || light.contains($0) } ?? false }
+        days(of: month).contains { marks[$0] != nil || light.contains($0) }
     }
 
     /// The types this month has: filled for active days (gym first), rings for light ones.
     private var legendRow: some View {
-        let days = cells.compactMap { $0 }
+        let days = days(of: month)
         let active = Array(Set(days.compactMap { marks[$0] == .other ? styles[$0] ?? .other : nil })).sorted { $0.tag < $1.tag }
         let lights = Array(Set(days.compactMap { light.contains($0) ? lightStyles[$0] : nil })).sorted { $0.tag < $1.tag }
         let gym = days.contains { marks[$0] == .gym }
@@ -543,8 +580,9 @@ struct MonthCalendar: View {
     @ViewBuilder
     private func dayCell(_ day: Date) -> some View {
         let isSelected = selected.map { cal.isDate($0, inSameDayAs: day) } ?? false
-        if isSelected && day >= cal.startOfDay(for: .now) {
-            // Today or later, already selected: a second tap opens what to plan for it (James, 16 Dec).
+        if isSelected {
+            // Already selected: a second tap opens what to plan for it (James, 16 Dec), or on a past day what he
+            // did (James, 23 Dec).
             Menu {
                 DayPlanMenuItems(day: day)
                 Divider()
@@ -553,29 +591,40 @@ struct MonthCalendar: View {
             .buttonStyle(.plain)
         } else {
             Button {
-                selected = isSelected ? nil : day
-            } label: { dayLabel(day, isSelected: isSelected) }
+                selected = day
+            } label: { dayLabel(day, isSelected: false) }
             .buttonStyle(.plain)
-            // Today and later days can be picked to plan them.
-            .disabled(marks[day] == nil && day < cal.startOfDay(for: .now))
         }
+    }
+
+    /// A day of the month before or after, in this month's first or last week: greyed out; tap to go to its month
+    /// (James, 23 Dec).
+    private func neighbourCell(_ day: Date) -> some View {
+        Button { go(to: cal.dateInterval(of: .month, for: day)!.start) } label: {
+            dayLabel(day, isSelected: false).opacity(0.3).contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(day.formatted(.dateTime.day().month(.wide)))
+        .accessibilityHint("Goes to \(day.formatted(.dateTime.month(.wide)))")
     }
 
     private func dayLabel(_ day: Date, isSelected: Bool) -> some View {
         let mark = marks[day]
         return Group {
             Text("\(cal.component(.day, from: day))")
-                .font(cal.isDateInToday(day) ? .callout.monospacedDigit().weight(.heavy) : .callout.monospacedDigit())
+                .font(day == today ? .callout.monospacedDigit().weight(.heavy) : .callout.monospacedDigit())
                 .frame(maxWidth: .infinity, minHeight: 32)
-                .foregroundStyle(mark == .gym || mark == .other ? Color.white : cal.isDateInToday(day) ? Color.accentColor : Color.primary)
+                .foregroundStyle(mark == .gym || mark == .other ? Color.white : day == today ? Color.accentColor : Color.primary)
                 .background {
                     switch mark {
                     case .gym: Circle().fill(ActivityStyle.gym.colour)
                     case .other: Circle().fill((styles[day] ?? .other).colour)
                     case .notCounted: Circle().stroke(lightStyles[day]?.colour ?? Color.primary, lineWidth: 2)
                     case nil:
-                        if let plan = planned[DayPlan.key(day)], day >= cal.startOfDay(for: .now) {
-                            if plan.isRestLike && cal.isDateInToday(day) {
+                        if let edit = edits[DayPlan.key(day)], edit.isRestLike, day < today {
+                            Circle().fill(edit.style.colour.opacity(0.35))
+                        } else if let plan = planned[DayPlan.key(day)], day >= today {
+                            if plan.isRestLike && day == today {
                                 // Today's rest is confirmed, not just planned: solid.
                                 Circle().fill(plan.style.colour.opacity(0.35))
                             } else {
@@ -595,7 +644,7 @@ struct MonthCalendar: View {
                 // Today: the same square in the accent teal, stronger (James, 12 Dec: no outline), and stronger
                 // still when it's also the selected day.
                 .background {
-                    if cal.isDateInToday(day) {
+                    if day == today {
                         RoundedRectangle(cornerRadius: 10).fill(Color.accentColor.opacity(isSelected ? 0.55 : 0.32))
                             .padding(.horizontal, 2).padding(.vertical, -3)
                     } else if isSelected {
@@ -614,14 +663,17 @@ struct MonthCalendar: View {
         return Array(symbols[(cal.firstWeekday - 1)...] + symbols[..<(cal.firstWeekday - 1)])
     }
 
-    /// Leading blanks, then each day of the month at the start of the day.
-    private var cells: [Date?] { cells(month) }
+    /// Each day of the month, at the start of the day.
+    private func days(of month: Date) -> [Date] {
+        cal.range(of: .day, in: .month, for: month)!.map { cal.date(byAdding: .day, value: $0 - 1, to: month)! }
+    }
 
-    private func cells(_ month: Date) -> [Date?] {
-        let range = cal.range(of: .day, in: .month, for: month)!
+    /// The month's own rows as whole weeks: its first and last weeks filled out with the neighbouring months' days.
+    private func cells(_ month: Date) -> [Date] {
+        let count = days(of: month).count
         let lead = (cal.component(.weekday, from: month) - cal.firstWeekday + 7) % 7
-        let days: [Date?] = Array(repeating: nil, count: lead) + range.map { cal.date(byAdding: .day, value: $0 - 1, to: month)! }
-        return days + Array(repeating: nil, count: (7 - days.count % 7) % 7)   // just the month's own rows
+        let trail = (7 - (lead + count) % 7) % 7
+        return (-lead..<(count + trail)).map { cal.date(byAdding: .day, value: $0, to: month)! }
     }
 
     /// One month's days, for its own month so the one sliding out keeps its days.
@@ -632,7 +684,7 @@ struct MonthCalendar: View {
                 Text(weekdays[i]).font(.caption2).foregroundStyle(.secondary)
             }
             ForEach(cells.indices, id: \.self) { i in
-                if let day = cells[i] { dayCell(day) } else { Color.clear.frame(height: 32) }
+                if cal.isDate(cells[i], equalTo: month, toGranularity: .month) { dayCell(cells[i]) } else { neighbourCell(cells[i]) }
             }
         }
         .frame(maxWidth: .infinity)
@@ -640,8 +692,13 @@ struct MonthCalendar: View {
 
     /// Slides the strip one month over, then makes that month the middle one without moving anything on screen.
     private func shift(_ months: Int) {
-        month = cal.date(byAdding: .month, value: months, to: month)!
+        go(to: cal.date(byAdding: .month, value: months, to: month)!)
+    }
+
+    /// Shows another month with nothing selected; the pager slides to it. Not past the last month it has.
+    private func go(to target: Date) {
         selected = nil
+        if let last = months.last, target <= last { month = target }
     }
 
     /// Every month from the first with a workout (or two years back) to a year ahead, for the pager.
