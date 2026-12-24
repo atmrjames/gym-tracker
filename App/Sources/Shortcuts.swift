@@ -151,7 +151,7 @@ enum GymActions {
             return WidgetSnapshot.NextDay(symbol: style?.symbol, rgb: style.map(GymActions.rgb), date: day, label: plan?.label)
         }
         let todayPlan = PlanStore.shared.plan(for: .now)
-        let resting = status.restDue && todayPlan == nil || todayPlan == .rest
+        let resting = status.restDue && todayPlan == nil || todayPlan?.isRestLike == true
         s.hideStart = live == nil && (status.today || resting)
         s.todayLabel = live != nil ? "Workout under way" : status.today ? "Done today" : resting ? "Rest day"
             : todayPlan.map { "\($0.label) today" } ?? "Active day"

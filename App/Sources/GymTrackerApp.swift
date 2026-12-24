@@ -87,7 +87,7 @@ struct RootView: View {
         .onOpenURL { router.open($0) }
         // On opening too, so an update's new widget layout shows without waiting for a change (James, 12 Dec).
         .onChange(of: phase) { _, p in
-            if p == .background || p == .active { GymActions.syncWidget() }
+            if p == .background || p == .active { GymActions.syncWidget(); PlanReminder.reschedule() }
             if p == .active {
                 CloudSync.shared.schedule(after: 1)   // plans Claude sent while the app was closed
                 // Back from overnight: move the cycle and streak on to today without a manual reload (James, 15 Dec).
@@ -98,7 +98,14 @@ struct RootView: View {
                 }
             }
         }
-        .sheet(item: $router.pendingPlan) { PlanImportView(text: $0.text, appendTo: $0.appendTo, autoStart: $0.autoStart, cloudPlanID: $0.cloudPlanID).environment(router) }
+        // A plan goes straight into the workout page (James, 15 Dec: one workout screen); only one that can't be
+        // read opens the preview, to show why.
+        .onChange(of: router.pendingPlan?.id) { _, id in
+            guard id != nil, let plan = router.pendingPlan else { return }
+            if PlanLoader.handle(plan, router: router, context) { router.pendingPlan = nil }
+            else { router.previewPlan = plan; router.pendingPlan = nil }
+        }
+        .sheet(item: $router.previewPlan) { PlanImportView(text: $0.text, appendTo: $0.appendTo, autoStart: $0.autoStart, cloudPlanID: $0.cloudPlanID).environment(router) }
         .alert("Can't open that", isPresented: Binding(get: { router.notice != nil }, set: { if !$0 { router.notice = nil } })) {
             Button("OK") { router.notice = nil }
         } message: { Text(router.notice ?? "") }

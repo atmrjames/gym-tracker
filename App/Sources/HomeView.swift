@@ -208,7 +208,7 @@ struct CycleSection: View {
             VStack(alignment: .leading, spacing: 14) {
                 HStack(alignment: .top) {
                     VStack(alignment: .leading, spacing: 2) {
-                        let resting = status.restDue || (!status.today && PlanStore.shared.plan(for: .now) == .rest)
+                        let resting = status.restDue || (!status.today && PlanStore.shared.plan(for: .now)?.isRestLike == true)
                         Text(resting ? "Rest day" : status.today ? "Done for today" : "Active day")
                             .font(.title2.bold())
                             .foregroundStyle(resting ? ActivityStyle.rest.colour : Color.accentColor)
@@ -262,7 +262,7 @@ struct CycleSection: View {
                                 .frame(maxWidth: .infinity, minHeight: 52)
                                 .background(style.colour.opacity(0.16), in: .rect(cornerRadius: 12))
                                 .runBadge(style)
-                        } else if isToday, PlanStore.shared.plan(for: date) == .rest {
+                        } else if isToday, PlanStore.shared.plan(for: date)?.isRestLike == true {
                             // Rest planned for today is confirmed straight away: nothing to do for it.
                             Image(systemName: "moon.zzz.fill").foregroundStyle(ActivityStyle.rest.colour)
                                 .frame(maxWidth: .infinity, minHeight: 52)
@@ -485,6 +485,12 @@ struct DayPlanMenuItems: View {
     var body: some View {
         ForEach(DayPlan.offered, id: \.self) { p in
             Button { withAnimation { store.set(p, for: day) } } label: { Label(p.label, systemImage: p.style.symbol) }
+        }
+        // Days off for a reason, tucked into a submenu so the list stays short (James, 15 Dec).
+        Menu("Day off", systemImage: "moon.zzz") {
+            ForEach(DayPlan.reasons, id: \.self) { p in
+                Button { withAnimation { store.set(p, for: day) } } label: { Label(p.label, systemImage: p.style.symbol) }
+            }
         }
         if store.plan(for: day) != nil {
             Divider()

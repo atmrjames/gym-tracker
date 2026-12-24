@@ -533,7 +533,7 @@ struct MonthCalendar: View {
                     case .notCounted: Circle().stroke(lightStyles[day]?.colour ?? Color.primary, lineWidth: 2)
                     case nil:
                         if let plan = planned[DayPlan.key(day)], day >= cal.startOfDay(for: .now) {
-                            if plan == .rest && cal.isDateInToday(day) {
+                            if plan.isRestLike && cal.isDateInToday(day) {
                                 // Today's rest is confirmed, not just planned: solid.
                                 Circle().fill(plan.style.colour.opacity(0.35))
                             } else {

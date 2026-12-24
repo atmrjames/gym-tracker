@@ -209,6 +209,7 @@ final class WatchWorkout: NSObject {
 
     fileprivate func handle(_ message: WatchMessage) {
         if case let .snapshot(s) = message { received(s) }
+        if case let .haptic(ok) = message { WKInterfaceDevice.current().play(ok ? .success : .retry) }
     }
 
     fileprivate func ended(at date: Date) { Task { await finish(at: date) } }
