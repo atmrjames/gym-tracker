@@ -105,7 +105,9 @@ struct WorkoutSessionView: View {
             if !workout.orderedBlocks.isEmpty {
                 Section {
                     Button { addingExercise = true } label: {
-                        Label("Add exercise", systemImage: "plus.circle").font(.subheadline)
+                        // The + in the app's teal (James, 24 Dec), the words still grey.
+                        Label { Text("Add exercise") } icon: { Image(systemName: "plus.circle").foregroundStyle(Color.accentColor) }
+                            .font(.subheadline)
                             .frame(maxWidth: .infinity, minHeight: 44)
                             // Quieter than the exercises' cards (James, 20 Dec: lower contrast).
                             .background(Color(.secondarySystemGroupedBackground).opacity(0.5), in: .rect(cornerRadius: 16))
