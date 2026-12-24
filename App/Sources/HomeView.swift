@@ -22,6 +22,7 @@ struct HomeView: View {
     var body: some View {
         NavigationStack(path: $path) {
             List {
+                ClaudePlanSection()
                 CycleSection(log: activity)
                 RecoverySection(log: activity)
                 if !inProgress.isEmpty {
@@ -312,13 +313,7 @@ struct NextDaysPlanner: View {
                     let day = cal.date(byAdding: .day, value: i, to: today)!
                     let plan = store.plan(for: day)
                     Menu {
-                        ForEach(DayPlan.offered, id: \.self) { p in
-                            Button { withAnimation { store.set(p, for: day) } } label: { Label(p.label, systemImage: p.style.symbol) }
-                        }
-                        if plan != nil {
-                            Divider()
-                            Button("Clear plan", systemImage: "xmark", role: .destructive) { withAnimation { store.set(nil, for: day) } }
-                        }
+                        DayPlanMenuItems(day: day)
                     } label: {
                         VStack(spacing: 4) {
                             let colour = plan?.style.colour ?? .secondary
@@ -479,5 +474,89 @@ enum TestPlan {
             "4,superset,2,2,Dead Bug,,bodyweight,eachSide,working,2,10,,,1,0",
         ]
         return ([head] + rows.map { "1,\(id),Test workout,\(day),5,\($0),,," }).joined(separator: "\n")
+    }
+}
+
+/// What can be planned for a day, as menu items: from the next-days tiles and a second tap on a calendar day.
+struct DayPlanMenuItems: View {
+    let day: Date
+    @State private var store = PlanStore.shared
+
+    var body: some View {
+        ForEach(DayPlan.offered, id: \.self) { p in
+            Button { withAnimation { store.set(p, for: day) } } label: { Label(p.label, systemImage: p.style.symbol) }
+        }
+        if store.plan(for: day) != nil {
+            Divider()
+            Button("Clear plan", systemImage: "xmark", role: .destructive) { withAnimation { store.set(nil, for: day) } }
+        }
+    }
+}
+
+/// The next workout Claude has lined up (James, 16 Dec), above the streak: what it is at a glance, with View to
+/// see it all and change it before saving (the plan preview), and Start to go now.
+struct ClaudePlanSection: View {
+    @State private var sync = CloudSync.shared
+    @Environment(AppRouter.self) private var router
+
+    var body: some View {
+        if let offer = sync.nextPlan() {
+            let summary = Self.summary(offer)
+            Section {
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(alignment: .firstTextBaseline) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("FROM CLAUDE · " + Self.when(offer).uppercased())
+                                .font(.caption.weight(.heavy)).foregroundStyle(.tint)
+                            Text(summary.name ?? offer.name ?? "Next workout").font(.title3.bold())
+                        }
+                        Spacer()
+                        if let m = summary.minutes { Text("~\(m) min").font(.subheadline.monospacedDigit()).foregroundStyle(.secondary) }
+                    }
+                    if !summary.exercises.isEmpty {
+                        Text("\(summary.exercises.count) exercises · \(summary.workingSets) working sets").font(.subheadline.weight(.semibold))
+                        Text(summary.exercises.joined(separator: ", ")).font(.subheadline).foregroundStyle(.secondary).lineLimit(3)
+                    }
+                    if let note = offer.note, !note.isEmpty {
+                        Text(note).font(.footnote).foregroundStyle(.secondary).lineLimit(3)
+                    }
+                    HStack(spacing: 10) {
+                        Button {
+                            router.pendingPlan = PendingPlan(text: offer.csv, cloudPlanID: offer.planId)
+                        } label: {
+                            Label("View and edit", systemImage: "list.bullet.rectangle").frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.bordered)
+                        Button {
+                            router.pendingPlan = PendingPlan(text: offer.csv, autoStart: true, cloudPlanID: offer.planId)
+                        } label: {
+                            Label("Start now", systemImage: "play.fill").frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.borderedProminent)
+                    }
+                    .font(.headline)
+                }
+                .padding(.vertical, 4)
+            }
+        }
+    }
+
+    static func when(_ offer: SyncPlanOffer) -> String {
+        let cal = Calendar.current
+        let parts = (offer.workoutDate ?? "").split(separator: "-").compactMap { Int($0) }
+        guard parts.count == 3, let date = cal.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2])) else { return "Next" }
+        if cal.isDateInToday(date) { return "Today" }
+        if cal.isDateInTomorrow(date) { return "Tomorrow" }
+        return date.formatted(.dateTime.weekday(.wide).day().month())
+    }
+
+    /// Name, exercises in order (warm-ups left out), working sets and minutes, from the plan's CSV.
+    static func summary(_ offer: SyncPlanOffer) -> (name: String?, exercises: [String], workingSets: Int, minutes: Int?) {
+        guard let plan = PlanParser.parse(offer.csv).plan else { return (nil, [], 0, nil) }
+        var seen: [String] = []
+        for r in plan.rows where r.setType == .working || r.setType == .ramp {
+            if !seen.contains(r.exercise) { seen.append(r.exercise) }
+        }
+        return (plan.workoutName, seen, plan.rows.filter { $0.setType == .working }.count, plan.estMinutes)
     }
 }
