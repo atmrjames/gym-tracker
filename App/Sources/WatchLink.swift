@@ -12,7 +12,11 @@ import GymStore
 final class WatchLink: NSObject {
     static let shared = WatchLink()
 
-    private(set) var heartRate: Double?
+    private(set) var heartRate: Double? {
+        didSet { if let heartRate { readings.append(.init(date: .now, bpm: heartRate)); readings.removeAll { $0.date < .now.addingTimeInterval(-900) } } }
+    }
+    /// The last 15 minutes of live heart rate, for the rolling chart (James, 18 Dec).
+    private(set) var readings: [HeartRate.Reading] = []
     private(set) var connected = false
     private var session: HKWorkoutSession?
     /// Held strongly: the mirrored builder's delegate is weak and nothing else keeps the builder alive.
@@ -90,6 +94,8 @@ final class WatchLink: NSObject {
         case let .log(id, reps, kg, seconds, at):
             // Already logged, or paused (no changes while paused, James 15 Dec): resend the state instead.
             guard let s = set(id), s.status == .planned, workout.pausedAt == nil else { update(workout); return }
+            // The first side, when the sides have a rest between them (James, 18 Dec).
+            if workout.nextSet === s, Session.firstSide(s, in: workout, context) { update(workout); return }
             Session.log(s, reps: reps, weightKg: kg, durationS: seconds, distanceM: nil, in: workout, context)
             s.loggedAt = at
             try? context.save()
@@ -139,7 +145,7 @@ final class WatchLink: NSObject {
             let siblings = entry?.orderedSets ?? []
             let timed = s.isTimed
             let loads = Set((entry?.exercise?.equipment ?? []).flatMap(\.availableKg)).sorted()
-            return WatchSet(
+            var out = WatchSet(
                 id: s.uid, exercise: entry?.exerciseName ?? "",
                 label: (s.marker.isEmpty ? "Set" : s.kind.rawValue.capitalized + " set")
                     + " \((siblings.firstIndex { $0 === s } ?? 0) + 1) of \(siblings.count)",
@@ -150,6 +156,8 @@ final class WatchLink: NSObject {
                 status: WatchSet.Status(rawValue: s.statusRaw) ?? .planned,
                 precaution: entry?.exercise?.precautions, loads: loads,
                 symbol: entry?.exercise?.exerciseClass.symbol(name: entry?.exerciseName ?? ""))
+            out.countdown = s.hasCountdown
+            return out
         }
         return WatchSnapshot(workoutID: w.uid, name: w.title, startedAt: w.startedAt ?? .now, restEnds: w.restEndsAt,
                              ended: w.status == .completed, sets: sets, paused: w.pausedAt != nil,

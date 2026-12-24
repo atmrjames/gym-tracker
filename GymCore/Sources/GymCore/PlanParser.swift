@@ -107,6 +107,7 @@ public enum PlanParser {
             let weight = double("TargetWeightKg")
             let duration = double("TargetDurationS")
             let rest = int("RestS", required: false)
+            let sideRest = int("SideRestS", required: false)
             let weightMode = choice("WeightMode", WeightMode.self, required: false)
             let sideMode = choice("SideMode", SideMode.self, required: false)
             if reps == nil && duration == nil { warn(line, "\(exercise) has no TargetReps or TargetDurationS.") }
@@ -118,7 +119,8 @@ public enum PlanParser {
                                 exercise: exercise, exerciseID: v("ExerciseID").isEmpty ? nil : v("ExerciseID"),
                                 weightMode: weightMode, sideMode: sideMode, setType: setType, setNo: setNo,
                                 targetReps: reps, targetWeightKg: weight, targetDurationS: duration, targetRIR: rir,
-                                restS: rest, cue: text("Cue"), progression: text("Progression"), planNote: text("PlanNote")))
+                                restS: rest, cue: text("Cue"), progression: text("Progression"), planNote: text("PlanNote"),
+                                sideRestS: sideRest))
         }
         guard rows.count == table.rows.count else { return PlanImport(plan: nil, issues: issues) }
 

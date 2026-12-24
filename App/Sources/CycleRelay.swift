@@ -80,7 +80,8 @@ extension MotionFiles {
     /// A recording is done once its workout is finished; one older than a week is given up on.
     @MainActor static func analyse() async {
         guard let container else { return }
-        var done = Set(UserDefaults.standard.stringArray(forKey: "motion.analysed") ?? [])
+        // v2: the second detector (18 Dec) looks again at recordings the first one did.
+        var done = Set(UserDefaults.standard.stringArray(forKey: "motion.analysed.v2") ?? [])
         for f in files where !done.contains(f.lastPathComponent) {
             let parts = f.deletingPathExtension().lastPathComponent.split(separator: "_")
             let started = Double(parts.first ?? "") ?? 0
@@ -95,12 +96,12 @@ extension MotionFiles {
                 let sets = w.orderedBlocks.flatMap(\.orderedExercises).flatMap(\.orderedSets)
                     .filter { $0.statusRaw == SetStatus.completed.rawValue && $0.loggedAt != nil }
                 let spans = RestDetector.detect(rec, logged: sets.map { (id: $0.uid, at: $0.loggedAt!) })
-                for s in sets { if let sp = spans[s.uid] { s.motionStart = sp.start; s.motionEnd = sp.end } }
+                for s in sets { s.motionStart = spans[s.uid]?.start; s.motionEnd = spans[s.uid]?.end }
                 try ctx.save()
                 return true
             }) ?? false
-            if finished || Date.now.timeIntervalSince1970 - started > 7 * 86400 { done.insert(f.lastPathComponent) }
+            if finished || Date.now.timeIntervalSince1970 - started > 14 * 86400 { done.insert(f.lastPathComponent) }
         }
-        UserDefaults.standard.set(Array(done), forKey: "motion.analysed")
+        UserDefaults.standard.set(Array(done), forKey: "motion.analysed.v2")
     }
 }

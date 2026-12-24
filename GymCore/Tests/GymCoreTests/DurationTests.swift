@@ -26,6 +26,22 @@ import Foundation
         #expect(t > 150 && t < 300)
     }
 
+    /// Mid-workout, the set he's on counts only what's left of its rest, less what he's already spent on it.
+    @Test func countsTimeAlreadySpentOnTheNextSet() {
+        let m = DurationModel.learn([WorkoutRecord(id: UUID(), name: "A", status: .completed, source: .app, blocks: [
+            BlockRecord(kind: .single, rounds: 1, exercises: [ExerciseEntry(exercise: "Bench", sets: [set(0), set(100), set(200)])]),
+        ])])
+        let live = WorkoutRecord(id: UUID(), name: "B", status: .active, source: .app, blocks: [
+            BlockRecord(kind: .single, rounds: 1, exercises: [ExerciseEntry(exercise: "Bench", sets: [set(0, rest: 90), set(nil, status: .planned), set(nil, status: .planned)])]),
+        ])
+        let fresh = m.predict(live)                       // 90 rest + o, then 60 + o
+        let o = (fresh - 150) / 2
+        #expect(o > 20 && o < 120)
+        #expect(m.predict(live, restLeft: 30) == fresh - 60)               // 30 of the rest left
+        #expect(m.predict(live, restLeft: 0, spent: 15) == max(10, o - 15) + 60 + o)   // rest over, 15 s into the set
+        #expect(m.predict(live, restLeft: 0, spent: 600) == 10 + 60 + o)    // never less than 10 s for it
+    }
+
     @Test func ignoresFitBodAndLongGaps() {
         let w = WorkoutRecord(id: UUID(), name: "A", status: .completed, source: .fitbod, blocks: [
             BlockRecord(kind: .single, rounds: 1, exercises: [ExerciseEntry(exercise: "Bench", sets: [set(0), set(100)])]),

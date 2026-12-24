@@ -69,13 +69,16 @@ public struct DurationModel: Sendable, Equatable {
 
     /// Seconds for the sets still planned in a workout, in the order they'll be done. The first set counts
     /// as a change of exercise, so it includes getting set up.
-    public func predict(_ w: WorkoutRecord, onlyPlanned: Bool = true) -> Double {
+    /// `restLeft` is what's left of the rest before the next set, and `spent` the time already spent on it once
+    /// the rest is over (James, 18 Dec: the finish time drifted ~10 min though he kept to time).
+    public func predict(_ w: WorkoutRecord, onlyPlanned: Bool = true, restLeft: Double? = nil, spent: Double = 0) -> Double {
         let blocks = w.blocks.map { b in
             ExecutionOrder.Block(kind: b.kind, exercises: b.exercises.map { e in (name: e.exercise, sets: e.sets.map { (name: e.exercise, set: $0) }) })
         }
         let steps = ExecutionOrder.order(blocks, kind: { $0.set.kind }, round: { $0.set.roundNo })
         var total = 0.0
         var previous: (name: String, rest: Int?, endsRound: Bool)?
+        var first = true
         for step in steps {
             let name = Self.key(step.set.name)
             let s = step.set.set
@@ -91,7 +94,12 @@ public struct DurationModel: Sendable, Equatable {
                 let n = Double(samples[k] ?? 0)
                 return (o * n + fallback * 2) / (n + 2)
             } ?? fallback
-            total += rest + max(10, own)
+            if first {
+                total += (restLeft ?? rest) + max(10, own - spent)
+                first = false
+            } else {
+                total += rest + max(10, own)
+            }
         }
         return total
     }

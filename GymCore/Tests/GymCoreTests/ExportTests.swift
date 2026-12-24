@@ -79,7 +79,7 @@ import Testing
         #expect(md.contains("- **Cable Row** (Mid pulley; stack)"))
         #expect(md.contains("  - Recent: 2025-12-10 125 x 10, 115 x 12, 12 RIR 2"))
         #expect(md.contains("- Barbell Squat (never logged)"))
-        #expect(md.contains("**Warning: older than 14 days.**"))
+        #expect(md.contains("Context log: the Google Doc \"Health and Workout Context Log\"") && !md.contains("docx"))
         #expect(md.contains("Cable Row: ramps 85 x 6, 105 x 3 | 125 x 10, 115 x 12, 12 | RPE 8 (RIR 2) | good technique"))
         #expect(md.contains("- Now: active today, 1 of the last 4 days."))
         #expect(md.contains("Apple Health isn't connected"))

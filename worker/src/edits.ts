@@ -6,7 +6,7 @@ type Kind = "string" | "text" | "int" | "num" | "rpe" | "date" | "day" | "tags" 
 type LogTarget = "workout" | "exercise" | "set";
 const FIELDS: Record<LogTarget, Record<string, Kind>> = {
   workout: { name: "string", notes: "text", sessionRPE: "rpe", startedAt: "date", endedAt: "date", plannedFor: "day", deleted: "bool" },
-  exercise: { name: "string", effortRPE: "rpe", effortRPERight: "rpe", notes: "text", feedbackTags: "tags" },
+  exercise: { name: "string", effortRPE: "rpe", effortRPERight: "rpe", notes: "text", feedbackTags: "tags", sideRestS: "int" },
   set: {
     reps: "int", weightKg: "num", repsRight: "int", weightKgRight: "num", durationS: "num", distanceM: "num",
     note: "text", status: "status", kind: "setKind", roundNo: "int",
@@ -93,6 +93,36 @@ export function insertSetChange(doc: WorkoutDoc, blockOrder: number, exerciseOrd
   return { workoutUid: doc.uid, target: "set", targetKey: uid, op: "insert", before: null, after: { blockOrder, exerciseOrder, set }, reason };
 }
 
+/** Moves a set to another exercise in the same workout (James, 18 Dec: a 35 kg press-station set logged under a
+ * dumbbell calf raise). Recorded as an update of the set's place, so undo puts it back where it was. */
+export function moveSetChange(doc: WorkoutDoc, uid: string, toKey: string, reason?: string): Change {
+  const found = findSet(doc, uid);
+  if (!found) throw new InputError(`No set ${uid} in workout ${doc.uid}`);
+  const to = findExercise(doc, toKey);
+  if (!to) throw new InputError(`No exercise ${toKey} in workout ${doc.uid}`);
+  const from = exerciseKey(found.blockOrder, found.exercise.order);
+  if (from === toKey) throw new InputError(`That set is already under ${toKey}`);
+  const order = Math.max(0, ...to.sets.map((s) => s.order)) + 1;
+  return {
+    workoutUid: doc.uid, target: "set", targetKey: uid, op: "update",
+    before: { exercise: from, order: found.set.order }, after: { exercise: toKey, order }, reason,
+  };
+}
+
+/** Adds an exercise, with no sets yet, to a workout: into the same block, straight after `afterKey` (James, 18 Dec). */
+export function addExerciseChange(doc: WorkoutDoc, afterKey: string, exercise: Partial<ExerciseDoc> & { name: string }, reason?: string): Change {
+  const m = /^b(\d+)e(\d+)$/.exec(afterKey);
+  const anchor = findExercise(doc, afterKey);
+  if (!m || !anchor) throw new InputError(`No exercise ${afterKey} in workout ${doc.uid}`);
+  const name = exercise.name.trim();
+  if (!name) throw new InputError("name is required");
+  const doc2: ExerciseDoc = { feedbackTags: [], ...exercise, name, order: anchor.order + 1, sets: [] };
+  return {
+    workoutUid: doc.uid, target: "exercise", targetKey: exerciseKey(Number(m[1]), anchor.order + 1), op: "insert",
+    before: null, after: { blockOrder: Number(m[1]), exerciseOrder: anchor.order + 1, exercise: doc2 }, reason,
+  };
+}
+
 export function deleteSetChange(doc: WorkoutDoc, uid: string, reason?: string): Change {
   const found = findSet(doc, uid);
   if (!found) throw new InputError(`No set ${uid} in workout ${doc.uid}`);
@@ -127,7 +157,20 @@ export function applyChange(doc: WorkoutDoc, c: Change): boolean {
     let target: Record<string, unknown> | undefined;
     if (c.target === "workout") target = doc;
     else if (c.target === "exercise") target = findExercise(doc, c.targetKey);
-    else target = findSet(doc, c.targetKey)?.set;
+    else {
+      const found = findSet(doc, c.targetKey);
+      const place = c.after as { exercise?: string; order?: number } | null;
+      if (found && typeof place?.exercise === "string") {   // a set moved to another exercise
+        const to = findExercise(doc, place.exercise);
+        if (!to) return false;
+        found.exercise.sets = found.exercise.sets.filter((s) => s.uid !== c.targetKey);
+        found.set.order = place.order ?? Math.max(0, ...to.sets.map((s) => s.order)) + 1;
+        to.sets.push(found.set);
+        to.sets.sort((x, y) => x.order - y.order);
+        return true;
+      }
+      target = found?.set;
+    }
     if (!target) return false;
     Object.assign(target, c.after);
     return true;

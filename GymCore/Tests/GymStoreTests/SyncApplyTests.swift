@@ -46,6 +46,27 @@ import GymCore
 
     static func record(_ store: GymStore, _ w: Workout) -> WorkoutRecord { GymStore.record(w) }
 
+    /// A set logged under the wrong exercise moves to another, and back (James, 18 Dec); a side rest is set.
+    @Test func movesASetToAnotherExerciseAndBack() throws {
+        let (_, store) = try makeStore()
+        let w = try planned(store)
+        let block = try #require(w.orderedBlocks.first { $0.orderedExercises.count >= 2 })
+        let b = w.orderedBlocks.firstIndex { $0 === block }! + 1
+        let (first, second) = (block.orderedExercises[0], block.orderedExercises[1])
+        let set = try #require(first.orderedSets.last)
+        let (count1, count2) = (first.orderedSets.count, second.orderedSets.count)
+        let move = change(w.uid.uuidString, .set, set.uid.uuidString, .update,
+                          before: ["exercise": .string("b\(b)e1"), "order": .number(Double(count1))],
+                          after: ["exercise": .string("b\(b)e2"), "order": .number(Double(count2 + 1))])
+        #expect(try store.apply(move) == .applied)
+        #expect(set.workoutExercise === second && second.orderedSets.last === set && first.orderedSets.count == count1 - 1)
+        #expect(try store.apply(move.inverse) == .applied)
+        #expect(set.workoutExercise === first && first.orderedSets.last === set && second.orderedSets.count == count2)
+        #expect(try store.apply(change(w.uid.uuidString, .exercise, "b\(b)e1", .update, after: ["sideRestS": .number(60)])) == .applied)
+        #expect(first.sideRestS == 60)
+        #expect(GymStore.record(w).blocks[b - 1].exercises[0].sideRestS == 60)
+    }
+
     @Test func setsAnExerciseToAvoidAndBack() throws {
         let (_, store) = try makeStore()
         let e = Exercise(name: "Leg Press"); e.aliases = ["Machine Leg Press"]; e.notes = "Seat on 5"

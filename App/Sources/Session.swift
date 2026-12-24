@@ -84,6 +84,17 @@ extension WorkoutSet {
 
     /// Logged as a time: the exercise is measured by time, or the plan gave this set a duration and no reps
     /// (a 60 s mobility drill on an exercise the library measures in reps).
+    /// A stretch is ticked off, with no countdown (James, 18 Dec: "Remove timer from stretch exercises").
+    var isStretch: Bool {
+        let name = workoutExercise?.exerciseName ?? ""
+        // The wall sit is a held strength exercise from the physio: its time matters, so it keeps the timer.
+        if name.localizedCaseInsensitiveContains("wall sit") { return false }
+        return kind == .mobility || Stretches.named(name) != nil
+    }
+
+    /// Timed and counted down: timed sets other than stretches.
+    var hasCountdown: Bool { isTimed && !isStretch }
+
     var isTimed: Bool {
         let m = workoutExercise?.measurement
         return m == .duration || m == .durationDistance || (targetDurationS != nil && targetRepsMin == nil && reps == nil)
@@ -134,11 +145,40 @@ enum Session {
     static func logNext(_ workout: Workout, _ context: ModelContext) {
         if workout.status == .active, workout.pausedAt != nil { PauseNudge.shared.nudge(); return }
         guard workout.status == .active, let set = workout.nextSet else { return }
-        if set.isTimed {
+        if set.hasCountdown {
             Countdown.shared.start(set, seconds: set.durationS ?? set.targetDurationS ?? 60, in: workout, context)
             return
         }
+        if firstSide(set, in: workout, context) { return }
         logAtTarget(set, in: workout, context)
+    }
+
+    /// An each-side exercise with a rest between sides (James, 18 Dec: 1 min between sides on the RDLs): the first
+    /// Log only marks the first side done and starts that rest; the second logs the set.
+    static func restsBetweenSides(_ set: WorkoutSet) -> Bool {
+        guard let entry = set.workoutExercise, !set.isTimed, (entry.sideRestS ?? 0) > 0 else { return false }
+        return (entry.sideModeRaw ?? entry.exercise?.sideModeRaw) == SideMode.eachSide.rawValue
+    }
+
+    /// "Side 1" or "Side 2" on the Log button when the sides have a rest between them.
+    static func sideLabel(_ set: WorkoutSet) -> String? {
+        restsBetweenSides(set) ? (set.firstSideAt == nil ? "Side 1" : "Side 2") : nil
+    }
+
+    /// Marks the first side done and starts the rest between sides, if this set has one still to come.
+    static func firstSide(_ set: WorkoutSet, in workout: Workout, _ context: ModelContext) -> Bool {
+        guard restsBetweenSides(set), set.firstSideAt == nil, let rest = set.workoutExercise?.sideRestS else { return false }
+        set.firstSideAt = .now
+        startRest(seconds: rest, workout)
+        save(context)
+        LiveWorkout.update(workout)
+        return true
+    }
+
+    /// Sets the rest between sides for an exercise.
+    static func setSideRest(_ seconds: Int, entry: WorkoutExercise, _ context: ModelContext) {
+        entry.sideRestS = seconds > 0 ? seconds : nil
+        save(context)
     }
 
     static func logAtTarget(_ set: WorkoutSet, in workout: Workout, _ context: ModelContext) {
@@ -153,12 +193,14 @@ enum Session {
 
     /// The exercise just finished that has no RIR yet, for the floating bar to ask (James, 14 Dec).
     static func awaitingRIR(_ workout: Workout) -> WorkoutExercise? {
+        // Off in Settings, or passed over for this exercise (James, 18 Dec).
+        guard UserDefaults.standard.object(forKey: "workout.askRIR") as? Bool ?? true else { return nil }
         let done = workout.executionOrder.filter { $0.status == .completed }
         guard let last = done.max(by: { ($0.loggedAt ?? .distantPast) < ($1.loggedAt ?? .distantPast) }),
               let entry = last.workoutExercise,
               entry.orderedSets.allSatisfy({ $0.status != .planned }),
               entry.orderedSets.contains(where: { $0.status == .completed && $0.kind == .working }),
-              entry.effortRPE == nil else { return nil }
+              entry.effortRPE == nil, !RIRSkips.ids.contains(entry.persistentModelID) else { return nil }
         return entry
     }
 
@@ -221,6 +263,7 @@ enum Session {
 
     static func undo(_ set: WorkoutSet, in workout: Workout, _ context: ModelContext) {
         set.statusRaw = SetStatus.planned.rawValue
+        set.firstSideAt = nil
         set.loggedAt = nil
         startRest(seconds: 0, workout)
         save(context)
@@ -293,6 +336,8 @@ enum Session {
         let rpe = rir.map { Double(10 - $0) }   // RIR is shown; RPE is stored (spec section 6)
         if right { entry.effortRPERight = rpe } else { entry.effortRPE = rpe }
         save(context)
+        // The Watch drops its RIR page once it's given here (James, 18 Dec: it stayed up).
+        LiveWorkout.update(entry.block?.workout)
     }
 
     /// Log the two sides separately, or together again (each-side exercises only).
@@ -305,6 +350,7 @@ enum Session {
     static func toggle(tag: String, _ entry: WorkoutExercise, _ context: ModelContext) {
         if let i = entry.feedbackTags.firstIndex(of: tag) { entry.feedbackTags.remove(at: i) } else { entry.feedbackTags.append(tag) }
         save(context)
+        LiveWorkout.update(entry.block?.workout)
     }
 
     private static func startRest(seconds: Int, _ workout: Workout) {
@@ -419,7 +465,9 @@ final class Countdown {
 
     func finish(_ id: UUID? = nil) {
         guard let pending, let started, let ends, id == nil || id == setID else { return }
-        let seconds = max(0, min(heldAt ?? .now, ends).timeIntervalSince(started)).rounded()
+        // Log during the 3, 2, 1 logs it as planned, at its full time; it used to log nothing (James, 18 Dec).
+        let inLeadIn = started > (heldAt ?? .now)
+        let seconds = inLeadIn ? self.seconds.rounded() : max(0, min(heldAt ?? .now, ends).timeIntervalSince(started)).rounded()
         cancel()
         UINotificationFeedbackGenerator().notificationOccurred(.success)
         guard pending.set.status == .planned, seconds > 0 else { return }
@@ -471,3 +519,18 @@ enum Limits {
     static let durationS = 30 * 60
     static let restS = 10 * 60
 }
+
+
+extension WorkoutExercise {
+    /// A warning when a weight is more than the equipment has (James, 18 Dec). Never blocks the log.
+    func overloadNote(_ kg: Double?) -> String? {
+        guard let kg, let most = heaviestLoadKg, kg > most + 0.01 else { return nil }
+        let kit = (exercise?.equipment ?? []).filter { !$0.availableKg.isEmpty }
+        let perHand = kit.contains(where: \.perSide) && (weightModeRaw ?? exercise?.weightModeRaw) == WeightMode.perSide.rawValue
+        let names = kit.map(\.name).joined(separator: ", ")
+        return "\(Fmt.kg(kg)) is more than the \(names) go to (\(Fmt.kg(most))\(perHand ? " per hand" : "")). Different equipment? Swap the exercise."
+    }
+}
+
+/// Exercises whose RIR was passed over this session; they can still be rated in the list.
+@MainActor enum RIRSkips { static var ids: Set<PersistentIdentifier> = [] }
