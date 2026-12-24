@@ -70,6 +70,7 @@ struct RootView: View {
         HomeView()
         .environment(router)
         .task {
+            KeyboardDismisser.shared.install()
             _ = try? GymStore(context).seedGym()
             Exporter.shared.attach(context.container)
             CloudSync.shared.attach(context.container)

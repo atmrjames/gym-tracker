@@ -132,7 +132,8 @@ enum Session {
     /// The floating bar's Log: the next set at what's typed for it, else its target. A timed set starts its
     /// countdown instead. Also used by the Live Activity and AirPods.
     static func logNext(_ workout: Workout, _ context: ModelContext) {
-        guard workout.status == .active, workout.pausedAt == nil, let set = workout.nextSet else { return }
+        if workout.status == .active, workout.pausedAt != nil { PauseNudge.shared.nudge(); return }
+        guard workout.status == .active, let set = workout.nextSet else { return }
         if set.isTimed {
             Countdown.shared.start(set, seconds: set.durationS ?? set.targetDurationS ?? 60, in: workout, context)
             return
@@ -209,7 +210,7 @@ enum Session {
 
     static func addRest(_ seconds: Int, _ workout: Workout, _ context: ModelContext) {
         let remaining = max(0, (workout.restEndsAt ?? .now).timeIntervalSinceNow)
-        startRest(seconds: Int(remaining) + seconds, workout)
+        startRest(seconds: min(Limits.restS, Int(remaining) + seconds), workout)
         save(context)
         LiveWorkout.update(workout)
     }
@@ -304,6 +305,7 @@ final class Countdown {
     private(set) var ends: Date?
     @ObservationIgnored private var pending: (set: WorkoutSet, workout: Workout, context: ModelContext)?
     @ObservationIgnored private var task: Task<Void, Never>?
+    @ObservationIgnored private var leadInTask: Task<Void, Never>?
 
     func running(in workout: Workout) -> WorkoutSet? {
         guard let setID, let pending, pending.workout === workout, pending.set.status == .planned, pending.set.uid == setID else { return nil }
@@ -333,13 +335,17 @@ final class Countdown {
             identifier: "countdown", content: content,
             trigger: UNTimeIntervalNotificationTrigger(timeInterval: total, repeats: false)))
         if leadIn > 0 {
-            Task {
+            // Cancelled by startNow, so tapping the 3, 2, 1 doesn't leave its haptics ticking on.
+            leadInTask = Task {
                 for _ in 0..<Int(leadIn) {
                     UIImpactFeedbackGenerator(style: .medium).impactOccurred()
                     try? await Task.sleep(for: .seconds(1))
+                    if Task.isCancelled { return }
                 }
                 UINotificationFeedbackGenerator().notificationOccurred(.warning)
             }
+        } else {
+            UINotificationFeedbackGenerator().notificationOccurred(.warning)
         }
         task = Task { [weak self] in
             try? await Task.sleep(for: .seconds(total))
@@ -365,13 +371,42 @@ final class Countdown {
                     distanceM: nil, in: pending.workout, pending.context)
     }
 
+    /// Time left on the set itself: the full length during the 3, 2, 1, so a row never shows 3 s more than
+    /// was set (James, 16 Dec).
+    func remaining(at date: Date = .now) -> Double? {
+        guard let ends else { return nil }
+        return max(0, min(seconds, ends.timeIntervalSince(date)))
+    }
+
     func cancel() {
         task?.cancel()
         task = nil
+        leadInTask?.cancel()
+        leadInTask = nil
         setID = nil
         started = nil
         ends = nil
         pending = nil
         UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: ["countdown"])
     }
+}
+
+/// Trying to log while the workout is paused: a haptic, and the paused banner shakes to say why (James, 16 Dec).
+@MainActor @Observable
+final class PauseNudge {
+    static let shared = PauseNudge()
+    private(set) var count = 0
+
+    func nudge() {
+        UINotificationFeedbackGenerator().notificationOccurred(.error)
+        count += 1
+    }
+}
+
+/// Sensible ceilings for what can be typed or picked (James, 16 Dec).
+enum Limits {
+    static let reps = 100
+    static let weightKg = 500.0
+    static let durationS = 30 * 60
+    static let restS = 10 * 60
 }
