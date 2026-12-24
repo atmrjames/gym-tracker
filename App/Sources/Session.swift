@@ -89,6 +89,9 @@ extension WorkoutSet {
         return m == .duration || m == .durationDistance || (targetDurationS != nil && targetRepsMin == nil && reps == nil)
     }
 
+    /// The top of the planned rep range: what the reps box starts at and the bar logs (James, 15 Dec).
+    var targetRepsTop: Int? { targetRepsMax ?? targetRepsMin }
+
     /// RestS from the plan; blank uses the exercise's default, else 90 s working, 60 s otherwise; 0 means none.
     var restSeconds: Int { restS ?? defaultRestSeconds }
 
@@ -139,10 +142,10 @@ enum Session {
 
     static func logAtTarget(_ set: WorkoutSet, in workout: Workout, _ context: ModelContext) {
         let timed = set.isTimed
-        Session.log(set, reps: timed ? nil : (set.reps ?? set.targetRepsMin),
+        Session.log(set, reps: timed ? nil : (set.reps ?? set.targetRepsTop),
                     weightKg: set.weightKg ?? set.targetWeightKg,
                     durationS: timed ? (set.durationS ?? set.targetDurationS) : nil, distanceM: nil,
-                    repsRight: set.workoutExercise?.logsEachSide == true ? set.repsRight ?? set.reps ?? set.targetRepsMin : nil,
+                    repsRight: set.workoutExercise?.logsEachSide == true ? set.repsRight ?? set.reps ?? set.targetRepsTop : nil,
                     weightKgRight: set.workoutExercise?.logsEachSide == true ? set.weightKgRight ?? set.weightKg ?? set.targetWeightKg : nil,
                     in: workout, context)
     }
@@ -276,6 +279,8 @@ enum Session {
     private static func startRest(seconds: Int, _ workout: Workout) {
         let center = UNUserNotificationCenter.current()
         center.removePendingNotificationRequests(withIdentifiers: ["rest"])
+        // A rest or countdown alert already shown is out of date once the workout moves on (James, 15 Dec).
+        center.removeDeliveredNotifications(withIdentifiers: ["rest", "countdown"])
         guard seconds > 0 else { workout.restEndsAt = nil; return }
         workout.restEndsAt = Date.now.addingTimeInterval(TimeInterval(seconds))
         let content = UNMutableNotificationContent()

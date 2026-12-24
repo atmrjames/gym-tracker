@@ -131,7 +131,7 @@ struct HomeView: View {
             if alreadyStarted(offer.csv) {
                 CloudSync.shared.mark(planID: offer.planId, "imported")
             } else {
-                router.pendingPlan = PendingPlan(text: offer.csv, autoStart: true, cloudPlanID: offer.planId)
+                router.pendingPlan = PendingPlan(text: offer.csv, cloudPlanID: offer.planId)   // always via the preview (James, 15 Dec)
                 return
             }
         }
@@ -139,7 +139,7 @@ struct HomeView: View {
         // is set to Allow.
         if UIPasteboard.general.hasStrings, let text = UIPasteboard.general.string, CSVKind.detect(text) == .plan,
            !alreadyStarted(text) {
-            router.pendingPlan = PendingPlan(text: text, autoStart: true)
+            router.pendingPlan = PendingPlan(text: text)
             return
         }
         startEmpty()

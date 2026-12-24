@@ -120,9 +120,12 @@ struct HeartRateChart: View {
                         Text("\(Int(current.bpm.rounded())) bpm").font(.title3.bold().monospacedDigit())
                             .foregroundStyle(HeartZones.colour(zones.zone(for: current.bpm)))
                         // In a superset the set's own label already names its exercise: no need for the whole pairing too.
-                        Text((mark.map { m in (span.map { $0.marks.contains { $0.label.contains(" · ") } } ?? false) ? m.label : (span?.name ?? "") + " · " + m.label }
-                              ?? span?.name ?? "Between exercises") + " · "
-                             + current.date.formatted(date: .omitted, time: .shortened))
+                        let paused = pauses.contains { $0.contains(current.date) }
+                        // Paused first, with its icon (James, 15 Dec).
+                        ((paused ? Text("\(Image(systemName: "pause.fill")) Paused · ") : Text(""))
+                         + Text((mark.map { m in (span.map { $0.marks.contains { $0.label.contains(" · ") } } ?? false) ? m.label : (span?.name ?? "") + " · " + m.label }
+                              ?? span?.name ?? "Between exercises")
+                             + " · " + current.date.formatted(date: .omitted, time: .shortened)))
                             .font(.caption).foregroundStyle(.secondary).lineLimit(3)
                             .fixedSize(horizontal: false, vertical: true)   // wraps, not "…" (James, 15 Dec)
                     }
@@ -133,6 +136,8 @@ struct HeartRateChart: View {
                 }
             }
             .frame(minHeight: 56, alignment: .topLeading)
+            // Time in each zone just under the average and peak, above the line (James, 15 Dec).
+            zoneBar(counted.count > 2 ? counted : points)
 
             Chart {
                 ForEach(spans) { s in
@@ -144,9 +149,6 @@ struct HeartRateChart: View {
                     RectangleMark(xStart: .value("Paused", p.start), xEnd: .value("Resumed", p.end),
                                   yStart: .value("Low", lo), yEnd: .value("High", hi))
                         .foregroundStyle(.gray.opacity(0.3))
-                        .annotation(position: .top, alignment: .leading, spacing: 0) {
-                            Image(systemName: "pause.fill").font(.caption2).foregroundStyle(.secondary)
-                        }
                 }
                 ForEach(segments(points)) { seg in
                     ForEach(seg.points, id: \.date) { p in
@@ -178,7 +180,6 @@ struct HeartRateChart: View {
             .frame(height: 180)
             .sensoryFeedback(.selection, trigger: span?.id)
 
-            zoneBar(counted.count > 2 ? counted : points)
         }
         .padding(.vertical, 4)
     }

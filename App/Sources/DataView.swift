@@ -278,10 +278,14 @@ struct EquipmentListView: View {
 /// AirPods head gestures (see HeadGestures).
 struct AirPodsSection: View {
     @State private var gestures = HeadGestures.shared
+    @AppStorage("voice.off") private var voiceOff = false
 
     var body: some View {
         Section {
             Toggle(isOn: $gestures.enabled) { Label("Nod to log a set", systemImage: "airpods.pro") }
+            Toggle(isOn: Binding(get: { !voiceOff }, set: { voiceOff = !$0 })) {
+                Label("Spoken confirmation", systemImage: "speaker.wave.2")
+            }
             if gestures.enabled {
                 if gestures.listening {
                     LabeledContent("AirPods", value: gestures.connected ? "Listening" : "Not connected")
