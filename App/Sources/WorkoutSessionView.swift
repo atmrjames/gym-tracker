@@ -105,7 +105,9 @@ struct WorkoutSessionView: View {
             if !workout.orderedBlocks.isEmpty {
                 Section {
                     Button { addingExercise = true } label: {
-                        Label("Add exercise", systemImage: "plus.circle").font(.subheadline)
+                        // The + in the app's teal (James, 24 Dec), the words still grey.
+                        Label { Text("Add exercise") } icon: { Image(systemName: "plus.circle").foregroundStyle(Color.accentColor) }
+                            .font(.subheadline)
                             .frame(maxWidth: .infinity, minHeight: 44)
                             // Quieter than the exercises' cards (James, 20 Dec: lower contrast).
                             .background(Color(.secondarySystemGroupedBackground).opacity(0.5), in: .rect(cornerRadius: 16))
@@ -116,6 +118,7 @@ struct WorkoutSessionView: View {
                 .listRowInsets(EdgeInsets())
             }
         }
+        .workoutPage()
         // Logging from the floating bar (or AirPods, Watch) keeps the list on the set that's up next.
         // During the rest after an exercise's last set, the list stays on that exercise so its RIR and quick notes
         // can be filled in; it moves on when the rest ends (James, 20 Dec).
@@ -799,7 +802,7 @@ struct ExerciseRows: View {
             sets
             if compact {
                 Button("Show less", systemImage: "chevron.up") { withAnimation(.smooth(duration: 0.25)) { opened = false } }
-                    .font(.footnote).foregroundStyle(.secondary)
+                    .font(.footnote).foregroundStyle(.secondary).quietCell(WorkoutEdit.isWarmUp(entry))
             }
         }
         if let note = entry.notes {
@@ -809,6 +812,7 @@ struct ExerciseRows: View {
             }
             .buttonStyle(.borderless)
             .accessibilityHint("Edits the note")
+            .quietCell(WorkoutEdit.isWarmUp(entry))
         }
     }
 
@@ -884,7 +888,7 @@ struct ExerciseRows: View {
         }
         if active && entry.orderedSets.allSatisfy({ $0.status != .planned })
             && entry.orderedSets.contains(where: { $0.status == .completed }) {
-            ExerciseFeedback(entry: entry)
+            ExerciseFeedback(entry: entry).quietCell(WorkoutEdit.isWarmUp(entry))
         }
     }
 }
@@ -918,11 +922,12 @@ struct ExerciseHeader: View {
         let precaution = entry.exercise?.precautions
         let eachSide = (entry.sideModeRaw ?? entry.exercise?.sideModeRaw) == SideMode.eachSide.rawValue
         let grouped = entry.block.map { $0.kindRaw != BlockType.single.rawValue } ?? false
+        let warmUp = WorkoutEdit.isWarmUp(entry)
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 10) {
                 ExerciseIcon(exercise: entry.exercise, name: entry.exerciseName)
-                // One size for every header: it shrank where the row was tight, so some looked bigger than others (James, 17 Dec).
-                Text(entry.exerciseName).font(.title3.bold()).foregroundStyle(.tint).lineLimit(2)
+                // One size for every header (a warm-up's a step down, James, 24 Dec): it shrank where the row was tight, so some looked bigger than others (James, 17 Dec).
+                Text(entry.exerciseName).font(warmUp ? .headline : .title3.bold()).foregroundStyle(.tint).lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
                 // Low or Avoid by the name; Preferred isn't worth the room here.
                 if entry.exercise?.preferenceRaw != ExercisePreference.preferred.rawValue { PriorityTag(exercise: entry.exercise, iconOnly: true) }
@@ -1022,7 +1027,7 @@ struct ExerciseHeader: View {
                     .font(.footnote).foregroundStyle(.secondary)
             }
         }
-        .padding(.vertical, 8).padding(.horizontal, 10)
+        .padding(.vertical, warmUp ? 4 : 8).padding(.horizontal, 10)
         // No grey band any more, in either view (James, 18 Dec: the headers stand out enough).
         // Press and hold, then drag: it can go anywhere, in or out of a superset (James, 14, 15 and 17 Dec).
         .gesture(HoldAndDrag(entry: entry, whole: false, workout: workout, reorder: reorder, context: context))
@@ -1047,6 +1052,7 @@ struct ExerciseHeader: View {
                 Session.setSideRest($0, entry: entry, context); LiveWorkout.update(workout)
             }
         }
+        .quietCell(warmUp)
     }
 }
 
@@ -1170,6 +1176,10 @@ struct SetRow: View {
         (measurement == .repsWeight && self.set.kind != .mobility) || self.set.targetWeightKg != nil || self.set.weightKg != nil
     }
     private var timed: Bool { self.set.isTimed }
+    /// Ramps, warm-ups and stretches sit back from the working sets (James, 24 Dec): smaller, greyer numbers on a shorter, greyer cell.
+    /// What you tap reaches past what's drawn, so it stays easy to hit.
+    private var quiet: Bool { self.set.kind != .working }
+    private var highlighted: Bool { isNext && active }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
@@ -1179,13 +1189,15 @@ struct SetRow: View {
                 case .completed:
                     // Tap to correct the reps, weight or time; the timer and what's next stay as they are (James, 15 Dec).
                     Button { editingLogged = true } label: {
-                        Text(self.set.summary).font(.title3.weight(.semibold)).foregroundStyle(.primary)
+                        Text(self.set.summary).font(quiet ? .subheadline : .title3.weight(.semibold))
+                            // The colour itself: the plain style is a faint version of the button's tint, hard to read.
+                            .foregroundStyle(quiet ? AnyShapeStyle(Color.secondary) : AnyShapeStyle(.primary))
                     }
                     .popover(isPresented: $editingLogged) { LoggedSetEditor(set: self.set, workout: workout) }
                     Spacer()
                     toggle("checkmark.circle.fill", .green, label: "Logged, tap to undo") { Session.undo(self.set, in: workout, context) }
                 case .skipped:
-                    Text(Self.target(self.set)).strikethrough().foregroundStyle(.secondary)
+                    Text(Self.target(self.set)).font(quiet ? .subheadline : .body).strikethrough().foregroundStyle(.secondary)
                     Spacer()
                     toggle("forward.end.circle.fill", .orange, label: "Skipped, tap to undo") { Session.skip(self.set, false, context) }
                 case .planned:
@@ -1193,7 +1205,7 @@ struct SetRow: View {
                     if active || workout.status == .planned {
                         if timed && self.set.isStretch {
                             // No timer on a stretch at all (James, 20 Dec): just how long to hold, then tick it off.
-                            Text(Self.target(self.set, rir: false)).font(.body).foregroundStyle(.secondary)
+                            Text(Self.target(self.set, rir: false)).font(quiet ? .subheadline : .body).foregroundStyle(.secondary)
                         } else if timed {
                             // A proper time picker rather than typed seconds (James, 14 Dec).
                             Button { pickingTime = true } label: {
@@ -1201,9 +1213,10 @@ struct SetRow: View {
                                 // Starts at the set's own length once the 3, 2, 1 is over, not 3 s above it (James, 16 Dec).
                                 TimelineView(.periodic(from: .now, by: countdown.setID == self.set.uid ? 0.25 : 3600)) { _ in
                                     let live = countdown.setID == self.set.uid ? countdown.remaining() : nil
-                                    Text(Fmt.duration((live ?? Double(seconds) ?? 0).rounded(.up))).font(.title2.monospacedDigit().weight(.bold))
-                                        .foregroundStyle(live == nil ? Color.primary : Color.orange)
-                                        .frame(minWidth: 80, minHeight: 40)
+                                    Text(Fmt.duration((live ?? Double(seconds) ?? 0).rounded(.up)))
+                                        .font(quiet ? .body.monospacedDigit().weight(.medium) : .title2.monospacedDigit().weight(.bold))
+                                        .foregroundStyle(live != nil ? Color.orange : quiet && !highlighted ? Color.secondary : Color.primary)
+                                        .frame(minWidth: quiet ? 66 : 80, minHeight: quiet ? 32 : 40)
                                         .background(Color(.tertiarySystemFill), in: .rect(cornerRadius: 8))
                                 }
                             }
@@ -1282,9 +1295,9 @@ struct SetRow: View {
                         Image(systemName: "timer")
                         Text(Fmt.duration(Double(rest)) + " rest").monospacedDigit()
                     }
-                    .font(.subheadline.weight(.semibold)).foregroundStyle(.indigo)
-                    .padding(.horizontal, 10).padding(.vertical, 4)
-                    .background(Color.indigo.opacity(0.14), in: .capsule)
+                    .font(quiet ? .caption : .subheadline.weight(.semibold)).foregroundStyle(quiet ? Color.secondary : Color.indigo)
+                    .padding(.horizontal, quiet ? 8 : 10).padding(.vertical, quiet ? 2 : 4)
+                    .background(quiet ? Color.secondary.opacity(0.1) : Color.indigo.opacity(0.14), in: .capsule)
                 }
                 // A small picker beside what it changes, not a sheet from the bottom (James, 15 Dec).
                 .popover(isPresented: $pickingRest) {
@@ -1299,8 +1312,9 @@ struct SetRow: View {
             }
         }
         .buttonStyle(.borderless)
-        .padding(6)
-        .background(isNext && active ? Color.accentColor.opacity(0.12) : .clear, in: .rect(cornerRadius: 8))
+        .padding(.horizontal, 6).padding(.vertical, quiet ? 2 : 6)
+        .background(highlighted ? Color.accentColor.opacity(0.12) : .clear, in: .rect(cornerRadius: 8))
+        .environment(\.quietNumbers, quiet ? (highlighted ? .small : .smallAndGrey) : .normal)
         .onAppear(perform: prefill)
         // Whether the set that's up next is on screen, for the bar's tap.
         .onScrollVisibilityChange(threshold: 0.6) { seen = $0; if isNext { NextRow.visible = $0 } }
@@ -1317,6 +1331,8 @@ struct SetRow: View {
         .onChange(of: [self.set.reps.map(Double.init), self.set.weightKg, self.set.durationS]) { _, _ in
             prefill()
         }
+        // Outermost: further in, the list drew the plain cell instead.
+        .quietCell(quiet)
     }
 
     /// What's typed is kept on the planned set, so the floating bar's Log (and the Watch, and the Live
@@ -1367,8 +1383,11 @@ struct SetRow: View {
         Button {
             // Edits are allowed while paused, logging isn't: say so rather than ignore the tap (James, 16 Dec).
             if workout.pausedAt != nil { PauseNudge.shared.nudge() } else { action() }
-        } label: { Image(systemName: symbol).font(.system(size: 30)).foregroundStyle(colour) }
-            .frame(minWidth: 44, minHeight: 44)
+        } label: {
+            Image(systemName: symbol).font(.system(size: quiet ? 22 : 30)).foregroundStyle(colour)
+                .frame(minWidth: 44, minHeight: quiet ? 34 : 44)
+                .contentShape(.rect.inset(by: quiet ? -5 : 0))   // a ramp's row is shorter, the tap area isn't
+        }
             .disabled(!active)
             .accessibilityLabel(label)
     }
@@ -1435,6 +1454,43 @@ struct SetRow: View {
     }
 }
 
+/// How a row's number boxes look: a ramp or warm-up set's are smaller, and grey until it's the set up next.
+enum QuietNumbers { case normal, small, smallAndGrey }
+
+extension EnvironmentValues {
+    @Entry var quietNumbers = QuietNumbers.normal
+}
+
+/// A ramp or warm-up's cell: the card's own colour, part way to the page behind it, so it recedes in light and dark mode.
+struct QuietCell: View {
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        // Less in dark mode: the page is black there, and nearer to it the cell looked like a gap in the card.
+        Color(.secondarySystemGroupedBackground).overlay(Color(.systemGroupedBackground).opacity(scheme == .dark ? 0.35 : 0.7))
+    }
+}
+
+extension Color {
+    /// The page behind a workout's cards. In light mode a little darker than the system's, whose grey is so close to
+    /// white that the grey cells vanished into it (James, 24 Dec).
+    static let workoutPage = Color(UIColor { traits in
+        traits.userInterfaceStyle == .dark ? .systemGroupedBackground : UIColor(red: 0.906, green: 0.906, blue: 0.925, alpha: 1)
+    })
+}
+
+extension View {
+    /// Puts a list with grey cells on the workout page's colour.
+    func workoutPage() -> some View {
+        scrollContentBackground(.hidden).background(Color.workoutPage.ignoresSafeArea())
+    }
+
+    /// A shorter, greyer list cell, for ramps and warm-ups. Put it last on a row: further in, the list ignores it.
+    func quietCell(_ on: Bool = true) -> some View {
+        listRowBackground(on ? QuietCell() : nil).listRowInsets(.vertical, on ? 4 : nil)
+    }
+}
+
 /// A small number box. Tapping it starts a fresh number (the old one shows faintly until you type), so there's
 /// nothing to delete first; leaving it empty keeps the old value. Number pad for whole numbers. Tapping away
 /// puts the keyboard away and keeps the number (KeyboardDismisser). Capped at a sensible most (James, 16 Dec).
@@ -1449,6 +1505,7 @@ struct NumberEntry: View {
     @State private var id = UUID()
     @FocusState private var focused: Bool
     @State private var before = ""
+    @Environment(\.quietNumbers) private var quiet
 
     private var most: Double {
         switch unit {
@@ -1459,13 +1516,20 @@ struct NumberEntry: View {
         }
     }
 
+    /// Wider for a long number: 102.5 showed as "10…".
+    private var width: CGFloat {
+        let long = max(text.count, before.count) > 4
+        return quiet == .normal ? (long ? 84 : 66) : (long ? 66 : 56)
+    }
+
     var body: some View {
         HStack(spacing: 2) {
             TextField(before.isEmpty ? unit : before, text: $text)
                 .keyboardType(decimals ? .decimalPad : .numberPad)
-                .multilineTextAlignment(.center).frame(width: 66)
+                .multilineTextAlignment(.center).frame(width: width)
                 // Big enough to read from a bench a couple of metres away (James, 14 Dec).
-                .font(.title2.monospacedDigit().weight(.bold))
+                .font(quiet == .normal ? .title2.monospacedDigit().weight(.bold) : .body.monospacedDigit().weight(.medium))
+                .foregroundStyle(quiet == .smallAndGrey && !focused ? .secondary : .primary)
                 .textFieldStyle(.roundedBorder)
                 .focused($focused)
                 .onChange(of: focused) { _, isFocused in
@@ -1737,6 +1801,7 @@ struct WarmUpLine: View {
         }
         .padding(.horizontal, 10)
         .accessibilityElement(children: .combine)
+        .quietCell()
     }
 }
 
@@ -1774,11 +1839,11 @@ private struct TimelineChunk: View {
             // RIR and quick notes, as in the plan's order.
             if chunk.last, active, chunk.entry.orderedSets.allSatisfy({ $0.status != .planned }),
                chunk.entry.orderedSets.contains(where: { $0.status == .completed }) {
-                ExerciseFeedback(entry: chunk.entry)
+                ExerciseFeedback(entry: chunk.entry).quietCell(WorkoutEdit.isWarmUp(chunk.entry))
             }
             if compact && opened {
                 Button("Show less", systemImage: "chevron.up") { withAnimation(.smooth(duration: 0.25)) { opened = false } }
-                    .font(.footnote).foregroundStyle(.secondary)
+                    .font(.footnote).foregroundStyle(.secondary).quietCell(WorkoutEdit.isWarmUp(chunk.entry))
             }
         }
     }

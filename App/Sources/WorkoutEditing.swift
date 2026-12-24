@@ -659,6 +659,7 @@ struct WorkoutEditForm: View {
                 Button("Add exercise", systemImage: "plus.circle") { addingExercise = true }
             }
         }
+        .workoutPage()
         .sheet(item: $editingSet) { SetEditor(set: $0) }
         .sheet(isPresented: $addingExercise) {
             NavigationStack {
@@ -690,7 +691,10 @@ struct WorkoutEditForm: View {
                         Image(systemName: "pencil").foregroundStyle(.secondary)
                     }
                 }
-                .foregroundStyle(.primary)
+                // Ramps and warm-ups sit back here as in the workout (James, 24 Dec).
+                .font(set.kind != .working ? .subheadline : .body)
+                .foregroundStyle(set.kind != .working ? .secondary : .primary)
+                .quietCell(set.kind != .working)
             }
             .onDelete { offsets in
                 let sets = extra + entry.orderedSets

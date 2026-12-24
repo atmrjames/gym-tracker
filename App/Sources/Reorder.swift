@@ -165,7 +165,7 @@ struct ReorderPanel: View {
         GeometryReader { geo in
             let origin = geo.frame(in: .global)
             ZStack(alignment: .topLeading) {
-                Color(.systemGroupedBackground).ignoresSafeArea()
+                Color.workoutPage.ignoresSafeArea()
                 ForEach(Array(zip(reorder.groups, l.cards).enumerated()), id: \.element.0.id) { i, pair in
                     card(pair.0, pair.1, scale: l.scale, joining: joining(i))
                         .frame(width: geo.size.width - 32, height: pair.1.height)
