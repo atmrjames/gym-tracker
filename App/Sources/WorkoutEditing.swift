@@ -659,6 +659,7 @@ struct WorkoutEditForm: View {
                 Button("Add exercise", systemImage: "plus.circle") { addingExercise = true }
             }
         }
+        .workoutPage()
         .sheet(item: $editingSet) { SetEditor(set: $0) }
         .sheet(isPresented: $addingExercise) {
             NavigationStack {

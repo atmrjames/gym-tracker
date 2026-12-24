@@ -116,6 +116,7 @@ struct WorkoutSessionView: View {
                 .listRowInsets(EdgeInsets())
             }
         }
+        .workoutPage()
         // Logging from the floating bar (or AirPods, Watch) keeps the list on the set that's up next.
         // During the rest after an exercise's last set, the list stays on that exercise so its RIR and quick notes
         // can be filled in; it moves on when the rest ends (James, 20 Dec).
@@ -1468,7 +1469,20 @@ struct QuietCell: View {
     }
 }
 
+extension Color {
+    /// The page behind a workout's cards. In light mode a little darker than the system's, whose grey is so close to
+    /// white that the grey cells vanished into it (James, 24 Dec).
+    static let workoutPage = Color(UIColor { traits in
+        traits.userInterfaceStyle == .dark ? .systemGroupedBackground : UIColor(red: 0.906, green: 0.906, blue: 0.925, alpha: 1)
+    })
+}
+
 extension View {
+    /// Puts a list with grey cells on the workout page's colour.
+    func workoutPage() -> some View {
+        scrollContentBackground(.hidden).background(Color.workoutPage.ignoresSafeArea())
+    }
+
     /// A shorter, greyer list cell, for ramps and warm-ups. Put it last on a row: further in, the list ignores it.
     func quietCell(_ on: Bool = true) -> some View {
         listRowBackground(on ? QuietCell() : nil).listRowInsets(.vertical, on ? 4 : nil)
