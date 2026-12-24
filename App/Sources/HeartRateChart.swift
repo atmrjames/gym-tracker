@@ -32,9 +32,11 @@ struct HeartRateChart: View {
             if let points, points.count > 2 {
                 VStack(alignment: .leading, spacing: 14) {
                     chart(points)
-                    if let end, tail.count >= 2 || recording {
+                    // A run or swim's recovery here; a gym workout's is after its exercises (James, 24 Dec).
+                    if workout == nil, let end, HeartRateRecovery(tail, end: end) != nil {
                         Divider()
-                        RecoveryDetails(readings: tail, end: end, recording: recording)
+                        Text("Recovery").font(.headline)
+                        RecoveryDetails(readings: tail, end: end)
                     }
                 }
             } else if points == nil {
@@ -121,7 +123,10 @@ struct HeartRateChart: View {
         if let finished = self.end {
             // Drawn finer than the workout itself, as it's the fall that matters. Joined on from the last point.
             let found = await RecoveryReadings.load(end: finished, workout: workout)
-            if found.count >= 2, (found.last?.date ?? finished) > finished { recovery = found }
+            if found.count >= 2, (found.last?.date ?? finished) > finished {
+                recovery = found
+                if let workout { RecoveryStore.shared.readings[workout.uid] = found }
+            }
         }
         // Keep the whole-workout average for the recent list, where Health had none to give.
         if let workout, workout.avgHeartRate == nil, !readings.isEmpty {
@@ -316,13 +321,6 @@ struct HeartRateChart: View {
             .frame(height: 180)
             .sensoryFeedback(.selection, trigger: span?.id)
             .sensoryFeedback(.selection, trigger: band?.id)
-            if !after.isEmpty {
-                HStack(spacing: 4) {
-                    RoundedRectangle(cornerRadius: 2).fill(.pink.opacity(0.35)).frame(width: 10, height: 10)
-                    Text("Recovery after the end, not in the average, peak or zones")
-                }
-                .font(.caption2).foregroundStyle(.secondary)
-            }
             if !bands.isEmpty { swimKey(bands) }
         }
         .padding(.vertical, 4)
@@ -335,6 +333,12 @@ struct HeartRateChart: View {
                           yStart: .value("Low", lo), yEnd: .value("High", hi))
                 .foregroundStyle(.pink.opacity(0.1))
             RuleMark(x: .value("End", end)).foregroundStyle(.pink.opacity(0.7)).lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 3]))
+            // An icon at its top, as each exercise has (James, 24 Dec).
+            PointMark(x: .value("Recovery", end.addingTimeInterval(last.date.timeIntervalSince(end) / 2)), y: .value("bpm", hi))
+                .symbolSize(0)
+                .annotation(position: .bottom, spacing: 2) {
+                    Image(systemName: "arrow.down.heart.fill").font(.caption2).foregroundStyle(.pink).accessibilityLabel("Recovery")
+                }
         }
         ForEach(segments(joined)) { seg in
             ForEach(seg.points, id: \.date) { p in
@@ -567,9 +571,28 @@ struct LiveHeartSheet: View {
     }
 }
 
-/// How far heart rate fell in the first and second minute after a workout, then the readings, as Fitness shows it
-/// (James, 20 Dec): under the heart rate chart. The Workout app keeps measuring after a run or swim; after a gym
-/// workout the Watch does, and they show here as they come in (James, 24 Dec).
+/// Recovery readings by workout, as its heart rate chart finds them, for the figures further down its summary.
+@MainActor @Observable final class RecoveryStore {
+    static let shared = RecoveryStore()
+    var readings: [UUID: [HeartRate.Reading]] = [:]
+}
+
+/// A gym workout's recovery figures, after its last exercise (James, 24 Dec). Live while the Watch still measures it.
+struct RecoverySection: View {
+    let workout: Workout
+
+    var body: some View {
+        let link = WatchLink.shared, recording = link.recovering(workout)
+        let found = RecoveryStore.shared.readings[workout.uid] ?? []
+        let readings = recording && link.recovery.count > found.count ? link.recovery : found
+        if let end = workout.endedAt, recording || HeartRateRecovery(readings, end: end) != nil {
+            Section("Heart rate recovery") { RecoveryDetails(readings: readings, end: end, recording: recording) }
+        }
+    }
+}
+
+/// How far heart rate fell in the first and second minute after a workout, as Fitness shows it (James, 20 Dec). The
+/// readings themselves are on the heart rate chart.
 struct RecoveryDetails: View {
     let readings: [HeartRate.Reading]
     let end: Date
@@ -577,7 +600,6 @@ struct RecoveryDetails: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Recovery").font(.headline)
             if let r = HeartRateRecovery(readings, end: end) {
                 HStack(alignment: .top) {
                     figure("At the end", r.atEnd, nil)
@@ -585,7 +607,6 @@ struct RecoveryDetails: View {
                     figure("After 2 min", r.after2, r.drop2)
                 }
             }
-            if readings.count >= 2 { chart(readings) }
             if recording {
                 Label("Recording recovery heart rate on your Watch", systemImage: "applewatch").font(.footnote).foregroundStyle(.secondary)
             }
@@ -602,25 +623,5 @@ struct RecoveryDetails: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private func chart(_ readings: [HeartRate.Reading]) -> some View {
-        Chart(readings, id: \.date) { r in
-            PointMark(x: .value("Time", r.date), y: .value("bpm", r.bpm)).foregroundStyle(.red).symbolSize(18)
-        }
-        .chartXAxis {
-            AxisMarks(values: [end, end.addingTimeInterval(60), end.addingTimeInterval(120), end.addingTimeInterval(180)]) { v in
-                AxisGridLine()
-                AxisValueLabel {
-                    if let d = v.as(Date.self) {
-                        let m = Int((d.timeIntervalSince(end) / 60).rounded())
-                        Text(m == 0 ? end.formatted(date: .omitted, time: .shortened) : "\(m) min")
-                    }
-                }
-            }
-        }
-        .chartXScale(domain: end.addingTimeInterval(-10)...end.addingTimeInterval(HeartRateRecovery.seconds))
-        .chartYScale(domain: .automatic(includesZero: false))
-        .frame(height: 120)
     }
 }

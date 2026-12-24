@@ -118,7 +118,7 @@ struct SummarySections<Exercises: View>: View {
                 ForEach(records.map(\.text), id: \.self) { Label($0, systemImage: "trophy.fill").foregroundStyle(.orange) }
             }
         }
-        // Calories by the average and peak; the recovery after the end is on the chart and under it (James, 24 Dec).
+        // Calories by the average and peak; the recovery after the end is on the chart (James, 24 Dec).
         Section("Heart rate") {
             HeartRateChart(workout: workout, calories: workout.avgHeartRate == nil ? nil : calories ?? workout.activeCalories ?? matchingHealth?.calories)
         }
@@ -126,11 +126,13 @@ struct SummarySections<Exercises: View>: View {
         Section("Effort") {
             effort.listRowBackground(workout.sessionRPE.map { EffortScale.colour(Int($0)).opacity(0.15) })
         }
-        WatchRestSection(workout: workout)
         if !workout.nowPlaying.isEmpty {
             PlayedSection(workout: workout)
         }
         exercises
+        // Recovery, then the Watch's motion, after the last exercise (James, 24 Dec).
+        RecoverySection(workout: workout)
+        WatchRestSection(workout: workout)
         // Overall notes below the exercise list; each exercise's notes sit under it in the list (James, 20 Dec).
         Section("Notes") {
             // Bound straight to the workout: a List drops and rebuilds rows as they scroll, and a copy in @State
