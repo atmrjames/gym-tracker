@@ -197,11 +197,18 @@ final class HeadGestures: NSObject {
             return
         }
         let session = AVAudioSession.sharedInstance()
+        // Music only ducks when the session is activated with .duckOthers: the silent keep-alive had it active
+        // already (mixing), so the voice played at full music volume and was hard to hear (James, 20 Dec). Off,
+        // then on again with ducking; the keep-alive restarts after speaking.
+        keepAlive?.stop()
+        try? session.setActive(false)
         try? session.setCategory(.playback, mode: .voicePrompt, options: [.duckOthers, .interruptSpokenAudioAndMixWithOthers])
         try? session.setActive(true)
         speech.stopSpeaking(at: .immediate)
         let utterance = AVSpeechUtterance(string: text)
         utterance.voice = Self.voice
+        utterance.volume = 1
+        utterance.preUtteranceDelay = 0.15   // lets the music duck first
         speech.speak(utterance)
     }
 

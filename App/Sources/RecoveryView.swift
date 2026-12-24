@@ -206,6 +206,7 @@ struct RecoveryView: View {
     @State private var selected: Muscle?
     /// The selected muscle's last four weeks (James, 16 Dec).
     @State private var history: FatigueHistory?
+    @State private var weekly: [WeeklySets.Entry] = []
     /// List every muscle most fatigued first, instead of by body area (James, 14 Dec).
     @AppStorage("recovery.byFatigue") private var byFatigue = false
 
@@ -264,10 +265,35 @@ struct RecoveryView: View {
                     }
                 }
             }
+            // Working sets per muscle against his targets (Claude, 20 Dec).
+            if !weekly.isEmpty {
+                Section {
+                    ForEach(weekly, id: \.muscle) { e in
+                        HStack {
+                            Text(e.muscle.displayName)
+                            Spacer()
+                            Text(PlanParser.format((e.sets * 2).rounded() / 2) + (e.target.map { " of \($0.min)-\($0.max)" } ?? ""))
+                                .monospacedDigit()
+                                .foregroundStyle(e.state == "below" ? .orange : e.state == "on target" ? .green : .secondary)
+                        }
+                    }
+                } header: { Text("Working sets, last 7 days") } footer: {
+                    Text("Primary muscles count a set, secondary half. Targets come from Claude.")
+                }
+            }
             Section {
                 Text("Worked out from the last 7 days of working sets. Primary muscles count a full set, secondary half; easy sets (more than 3 reps in reserve) and cardio machines count less. Large muscles take about 2 days to recover, small ones about a day and a half.")
                     .font(.footnote).foregroundStyle(.secondary)
             }
+        }
+        .task {
+            let targets = WeeklySets.targets(json: UserDefaults.standard.string(forKey: "weeklySetTargets"))
+            weekly = (try? await Background.run(context.container) { ctx in
+                let store = GymStore(ctx)
+                return WeeklySets.compute(try store.completedRecords(since: .now.addingTimeInterval(-8 * 86_400)),
+                                          library: try store.library(), targets: targets)
+            }) ?? []
+            weekly.sort { ($0.target == nil ? 1 : 0, -$0.sets) < ($1.target == nil ? 1 : 0, -$1.sets) }
         }
         .task(id: selected) {
             history = nil
@@ -344,11 +370,18 @@ struct MuscleRecoveryRow: View {
 /// top) and climbs back towards 100% (James, 16 Dec).
 struct FatigueChart: View {
     let history: FatigueHistory
+    /// Where a finger is on the chart (James, 20 Dec: scrub to see the details).
+    @State private var scrub: Date?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text("Last 4 weeks").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            heading
             Chart {
+                if let scrub, let p = nearestPoint(scrub) {
+                    RuleMark(x: .value("Selected", p.date)).foregroundStyle(.primary.opacity(0.35))
+                    PointMark(x: .value("Selected", p.date), y: .value("Recovery", p.freshness * 100))
+                        .foregroundStyle(.orange).symbolSize(50)
+                }
                 RuleMark(y: .value("Ready", Recovery.readyLevel * 100))
                     .foregroundStyle(.green.opacity(0.5)).lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 3]))
                 ForEach(history.workouts, id: \.date) { w in
@@ -371,6 +404,7 @@ struct FatigueChart: View {
                 }
             }
             .chartYScale(domain: 0...108)
+            .chartXSelection(value: $scrub)
             .chartYAxis { AxisMarks(values: [0, 50, 100]) { v in AxisGridLine(); AxisValueLabel { Text("\(v.as(Int.self) ?? 0)%") } } }
             .chartXAxis { AxisMarks(values: .stride(by: .day, count: 7)) { _ in AxisGridLine(); AxisValueLabel(format: .dateTime.day().month()) } }
             .frame(height: 150)
@@ -378,6 +412,31 @@ struct FatigueChart: View {
             Text("Dots mark workouts that worked it; bigger means more sets.").font(.caption2).foregroundStyle(.secondary)
         }
         .padding(.vertical, 4)
+    }
+
+    private func nearestPoint(_ d: Date) -> FatigueHistory.Point? {
+        history.points.min { abs($0.date.timeIntervalSince(d)) < abs($1.date.timeIntervalSince(d)) }
+    }
+
+    /// The title, or while a finger is on the chart the day, the recovery then and any workout within 12 hours.
+    /// Always two lines, so the chart doesn't move. (A callout on the chart drew as a black box and was cut off.)
+    private var heading: some View {
+        let point = scrub.flatMap(nearestPoint)
+        let near = point.map { p in history.workouts.filter { abs($0.date.timeIntervalSince(p.date)) < 12 * 3600 } } ?? []
+        return VStack(alignment: .leading, spacing: 2) {
+            if let p = point {
+                Text(p.date.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated).hour().minute())
+                     + " · \(Int((p.freshness * 100).rounded()))% recovered")
+                    .font(.caption.weight(.semibold).monospacedDigit())
+                Text(near.isEmpty ? "No workout" : near.map { ($0.name.isEmpty ? "Workout" : $0.name) + " · " + MuscleRecentList.sets($0.sets) }
+                        .joined(separator: ", "))
+                    .font(.caption2).foregroundStyle(.secondary)
+            } else {
+                Text("Last 4 weeks").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                Text("Touch and drag for details").font(.caption2).foregroundStyle(.secondary)
+            }
+        }
+        .lineLimit(1).minimumScaleFactor(0.8)
     }
 }
 

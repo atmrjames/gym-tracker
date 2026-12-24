@@ -32,6 +32,41 @@ public enum PlanReview {
         return library.equipment(for: row.exercise, weightMode: row.weightMode ?? way?.weightMode ?? ref.weightMode)
     }
 
+    /// Supersets that will be awkward (Claude, 20 Dec): two exercises on the dumbbells at different weights, or on
+    /// one stack (the pulley station) with different setups, so every round means a changeover.
+    public static func supersetWarnings(_ plan: Plan, library: ExerciseLibrary, equipment: [Equipment] = Equipment.gym) -> [String] {
+        var out: [String] = []
+        let blocks = Dictionary(grouping: plan.rows.filter { $0.blockType != .single }, by: \.block)
+        for b in blocks.keys.sorted() {
+            let rows = blocks[b]!
+            var names: [String] = []
+            for r in rows where !names.contains(r.exercise) { names.append(r.exercise) }
+            let used = names.map { n -> (name: String, gear: [String], kg: [Double]) in
+                let row = rows.first { $0.exercise == n }!
+                let ref = library.match(n)
+                let way = ref.flatMap { $0.option(named: n, weightMode: row.weightMode) ?? $0.options.first }
+                let kg = Array(Set(rows.filter { $0.exercise == n && $0.setType == .working }.compactMap(\.targetWeightKg))).sorted()
+                return (n, way?.equipment ?? ref?.equipmentNames ?? [], kg)
+            }
+            func kgText(_ k: [Double]) -> String { k.map(PlanParser.format).joined(separator: "/") }
+            for i in used.indices { for j in used.indices where j > i {
+                let a = used[i], c = used[j]
+                let dumbbells = { (g: [String]) in g.contains { $0.lowercased().contains("dumbbell") } }
+                if dumbbells(a.gear), dumbbells(c.gear), !a.kg.isEmpty, !c.kg.isEmpty, a.kg != c.kg {
+                    out.append("Block \(b): \(a.name) (\(kgText(a.kg)) kg) and \(c.name) (\(kgText(c.kg)) kg) both use the dumbbells: two pairs, or a change every round.")
+                }
+                func piece(_ g: [String]) -> (setup: String, piece: String)? {
+                    for n in g { if let (e, s) = Equipment.resolve(n, in: equipment), let s { return (s.name, e.name) } }
+                    return nil
+                }
+                if let pa = piece(a.gear), let pc = piece(c.gear), pa.piece == pc.piece, pa.setup != pc.setup {
+                    out.append("Block \(b): \(a.name) (\(pa.setup)) and \(c.name) (\(pc.setup)) share the \(pa.piece)'s one stack with different setups: a changeover every round.")
+                }
+            } }
+        }
+        return out
+    }
+
     /// Exercise names the library doesn't know, in plan order.
     public static func unknownExercises(_ plan: Plan, library: ExerciseLibrary) -> [String] {
         var seen = Set<String>()

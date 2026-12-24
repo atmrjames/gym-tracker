@@ -47,6 +47,8 @@ struct WatchSnapshot: Codable, Equatable, Sendable {
     var countdown: WatchCountdown? = nil
     /// An exercise just finished that has no RIR yet: the Watch asks for it, as the iPhone's bar does.
     var rir: WatchRIR? = nil
+    /// When it should finish at his usual pace, as the iPhone's bar shows it (James, 20 Dec).
+    var finishAt: Date? = nil
 
     var next: WatchSet? { sets.first { $0.status == .planned } }
     var done: Int { sets.filter { $0.status == .completed }.count }

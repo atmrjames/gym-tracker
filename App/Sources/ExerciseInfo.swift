@@ -16,6 +16,8 @@ struct ExerciseInfoSheet: View {
     let entry: WorkoutExercise
     let part: Part
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.modelContext) private var context
+    @Query(sort: \GymEquipment.name) private var gear: [GymEquipment]
 
     var body: some View {
         let e = entry.exercise
@@ -41,6 +43,7 @@ struct ExerciseInfoSheet: View {
                         }
                     }
                     ExercisePreferenceSection(exercise: e)
+                    CoachingSection(exercise: e)
                 }
                 if part == .all {
                     if let p = e?.precautions {
@@ -78,14 +81,35 @@ struct ExerciseInfoSheet: View {
                             Text("None needed.").foregroundStyle(.secondary)
                         } else if let e, !e.equipmentNames.isEmpty {
                             EquipmentPhotos(exercise: e)
-                            ForEach(e.equipmentNames, id: \.self) { Text($0) }
+                            // Change it here mid-workout (James, 20 Dec): which way for this workout, and each piece
+                            // opens its own page to edit.
+                            if e.options.count > 1, entry.block?.workout?.status != .completed {
+                                Picker("This workout", selection: Binding(
+                                    get: { entry.equipment ?? GymStore.pickEquipment(for: entry) ?? "" },
+                                    set: { label in
+                                        if let o = e.options.first(where: { $0.label == label }) {
+                                            Session.setEquipment(o, entry: entry, context)
+                                            if let w = entry.block?.workout { LiveWorkout.update(w) }
+                                        }
+                                    })) {
+                                    ForEach(e.options, id: \.label) { Text($0.label).tag($0.label) }
+                                }
+                            }
+                            ForEach(e.equipmentNames, id: \.self) { name in
+                                if let piece = gear.first(where: { $0.name == name }) {
+                                    NavigationLink { EquipmentDetailView(item: piece) } label: { Text(name) }
+                                } else { Text(name) }
+                            }
                         } else { Text("No equipment set for this one.").foregroundStyle(.secondary) }
                     }
                 }
             }
             .navigationTitle(entry.exerciseName)
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) { LookUpButton(name: entry.exerciseName, category: entry.exercise?.categoryRaw.flatMap(ExerciseCategory.init)) }
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+            }
             .navigationDestination(for: Workout.self) { WorkoutDetailView(workout: $0) }
         }
         .presentationDetents(part == .instructions || part == .equipment ? [.medium, .large] : [.large])
@@ -119,18 +143,26 @@ struct MuscleRows: View {
 /// The machine's photos, from Settings › Gym equipment (James, 15 Dec).
 struct EquipmentPhotos: View {
     let exercise: Exercise
+    /// Only the photos of the setup it's done on (exercise.setupName), smaller: on the exercise card as it starts.
+    var setupOnly = false
+    var height: CGFloat = 120
 
     var body: some View {
-        // Every photo of every piece it uses; a setup's own photos first when it was done on that setup.
+        // Every photo of every piece it uses; the photos of its own setup (Claude, 20 Dec: setupName) first.
+        let mine = exercise.setupName?.lowercased()
         let photos = (exercise.equipment ?? []).flatMap { e in
-            e.orderedPhotos.filter { p in p.setupName == nil || exercise.equipmentNames.contains(p.setupName!) }
-                .compactMap { p in p.data.flatMap(UIImage.init(data:)).map { (p.setupName ?? e.name, $0, p.uid) } }
+            e.orderedPhotos.filter { p in
+                setupOnly ? (mine != nil && p.setupName?.lowercased() == mine)
+                    : p.setupName == nil || exercise.equipmentNames.contains(p.setupName!) || p.setupName?.lowercased() == mine
+            }
+            .sorted { ($0.setupName?.lowercased() == mine ? 0 : 1) < ($1.setupName?.lowercased() == mine ? 0 : 1) }
+            .compactMap { p in p.data.flatMap(UIImage.init(data:)).map { (p.setupName ?? e.name, $0, p.uid) } }
         }
         if !photos.isEmpty {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack {
                     ForEach(photos, id: \.2) { name, image, _ in
-                        Image(uiImage: image).resizable().scaledToFill().frame(width: 160, height: 120)
+                        Image(uiImage: image).resizable().scaledToFill().frame(width: height * 4 / 3, height: height)
                             .clipShape(.rect(cornerRadius: 10)).accessibilityLabel(name)
                     }
                 }
@@ -338,5 +370,49 @@ extension WorkoutBlock {
     var heading: String {
         let n = orderedExercises.count
         return "\(kindRaw.capitalized) • \(n) exercise\(n == 1 ? "" : "s") • \(rounds) round\(rounds == 1 ? "" : "s")"
+    }
+}
+
+
+/// Where an exercise stands and what comes next (Claude, 20 Dec): progression, the next plan's must-do, its setup,
+/// and a stall flag with options the gym allows. Claude sets the first two; he can edit next time and setup.
+struct CoachingSection: View {
+    let exercise: Exercise
+    @Environment(\.modelContext) private var context
+    @State private var stall: Stalls.Entry?
+
+    var body: some View {
+        let ref = GymStore.ref(exercise)
+        Section("Progress") {
+            if let p = ref.progression, !p.line.isEmpty {
+                Label(p.line, systemImage: "chart.line.uptrend.xyaxis")
+            }
+            if let stall {
+                VStack(alignment: .leading, spacing: 4) {
+                    Label("Stalled: \(stall.reason)", systemImage: "pause.circle").foregroundStyle(.orange)
+                    Text("Try " + stall.suggestions.joined(separator: "; ") + ".").font(.footnote).foregroundStyle(.secondary)
+                }
+            }
+            TextField("Next time (e.g. go up to 9 kg)", text: text(\.nextTime), axis: .vertical)
+            TextField("Setup (seat, pin, handle)", text: text(\.setup), axis: .vertical)
+            // Pain 0-10 asked during it and the next morning, without tagging it each time (Claude, 20 Dec).
+            Toggle("Track pain", isOn: Binding(get: { exercise.painTracked == true }, set: {
+                exercise.painTracked = $0 ? true : nil
+                try? context.save()
+                Exporter.shared.schedule()
+            }))
+        }
+        .task(id: exercise.uid) {
+            let store = GymStore(context)
+            stall = Stalls.check(ref, sessions: GymStore.sessions(of: exercise), equipment: (try? store.equipmentList()) ?? Equipment.gym)
+        }
+    }
+
+    private func text(_ key: ReferenceWritableKeyPath<Exercise, String?>) -> Binding<String> {
+        Binding(get: { exercise[keyPath: key] ?? "" }, set: {
+            exercise[keyPath: key] = $0.isEmpty ? nil : $0
+            try? context.save()
+            Exporter.shared.schedule()
+        })
     }
 }

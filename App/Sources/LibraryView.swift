@@ -239,6 +239,8 @@ struct ExerciseDetailView: View {
             if let p = exercise.precautions {
                 Section { Label(p, systemImage: "exclamationmark.triangle").foregroundStyle(.orange) }
             }
+            CoachingSection(exercise: exercise)
+            PainTrend(exercise: exercise)
             // His priority near the top, where it's seen, and changeable here (James, 18 Dec).
             ExercisePreferenceSection(exercise: exercise)
             if !all.equipmentUsed.isEmpty {
@@ -317,6 +319,7 @@ struct ExerciseDetailView: View {
         }
         .navigationTitle(exercise.name)
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar { ToolbarItem(placement: .primaryAction) { LookUpButton(name: exercise.name, category: exercise.categoryRaw.flatMap(ExerciseCategory.init)) } }
         .confirmationDialog("Split \(exercise.name) back?", isPresented: $confirmSplit, titleVisibility: .visible) {
             Button("Split back") {
                 try? GymStore(context).split(exercise)
@@ -515,5 +518,64 @@ struct SymbolPicker: View {
         exercise.symbol = name
         try? context.save()
         dismiss()
+    }
+}
+
+
+/// Pain scores on this exercise over time, during and the next morning (Claude, 20 Dec), with the physio's limit.
+struct PainTrend: View {
+    let exercise: Exercise
+    private struct Point: Identifiable { var date: Date; var score: Int; var kind: String; var id: String { "\(date)\(kind)" } }
+
+    var body: some View {
+        let points = (exercise.uses ?? []).compactMap { u -> [Point]? in
+            guard let d = u.block?.workout?.startedAt, u.block?.workout?.statusRaw == "completed" else { return nil }
+            return [u.painScore.map { Point(date: d, score: $0, kind: "During") },
+                    u.painNextDay.map { Point(date: d.addingTimeInterval(86_400), score: $0, kind: "Next morning") }].compactMap { $0 }
+        }.flatMap { $0 }.sorted { $0.date < $1.date }
+        if !points.isEmpty {
+            Section("Pain") {
+                Chart {
+                    RuleMark(y: .value("Limit", PainLog.limit)).foregroundStyle(.orange.opacity(0.6))
+                        .lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 3]))
+                    ForEach(points) { p in
+                        LineMark(x: .value("Day", p.date), y: .value("Pain", p.score)).foregroundStyle(by: .value("When", p.kind))
+                        PointMark(x: .value("Day", p.date), y: .value("Pain", p.score)).foregroundStyle(by: .value("When", p.kind))
+                    }
+                }
+                .chartYScale(domain: 0...10)
+                // Days only: with a day or two of data the default labels showed hours ("19 Dec at 10").
+                .chartXAxis {
+                    AxisMarks(values: .stride(by: .day, count: max(1, Int((points.last?.date ?? .now).timeIntervalSince(points.first?.date ?? .now) / 86400) / 5))) {
+                        AxisGridLine(); AxisValueLabel(format: .dateTime.day().month(.abbreviated))
+                    }
+                }
+                .frame(height: 160)
+                if let last = points.last, last.score > PainLog.limit {
+                    Label("Last score \(last.score)/10 is over the physio's 2-3/10 limit", systemImage: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.orange).font(.footnote)
+                }
+            }
+        }
+    }
+}
+
+/// Opens a Google search for the exercise in the browser (James, 20 Dec).
+struct LookUpButton: View {
+    let name: String
+    var category: ExerciseCategory? = nil
+
+    var body: some View {
+        if let url = Self.url(name, category: category) {
+            Link(destination: url) { Label("Look up", systemImage: "safari") }
+                .accessibilityLabel("Look up \(name) on Google")
+        }
+    }
+
+    /// "Cat Cow stretch", "Lat Pulldown exercise": the word keeps short names like "Superman" on topic.
+    static func url(_ name: String, category: ExerciseCategory?) -> URL? {
+        var c = URLComponents(string: "https://www.google.com/search")
+        c?.queryItems = [URLQueryItem(name: "q", value: name + (category == .mobility ? " stretch" : " exercise"))]
+        return c?.url
     }
 }

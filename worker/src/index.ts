@@ -33,6 +33,22 @@ async function authorised(request: Request, key: string | undefined): Promise<bo
   return crypto.subtle.timingSafeEqual(a, b);
 }
 
+/** "App last synced 2026-12-20 08:45 UTC (12 min ago). 1 finished workout not yet reviewed: list_workouts unreviewed true." */
+export function syncLine(i: store.SyncInfo, at = Date.now()): string {
+  const ago = (iso: string | null) => {
+    if (!iso) return "never";
+    const min = Math.max(0, Math.round((at - Date.parse(iso)) / 60000));
+    const when = iso.slice(0, 16).replace("T", " ") + " UTC";
+    return `${when} (${min < 60 ? `${min} min` : min < 2880 ? `${Math.round(min / 60)} h` : `${Math.round(min / 1440)} days`} ago)`;
+  };
+  let line = `App last synced ${ago(i.appLastSync ?? i.contextUpdatedAt)}.`;
+  // Always said, 0 too (Claude, 20 Dec: the promised count never appeared when there was none).
+  line += i.unreviewedWorkouts > 0
+    ? ` ${i.unreviewedWorkouts} finished workout${i.unreviewedWorkouts === 1 ? "" : "s"} awaiting review: list_workouts with unreviewed true, then mark_reviewed.`
+    : " 0 finished workouts awaiting review.";
+  return line;
+}
+
 interface RpcRequest { jsonrpc: "2.0"; id?: string | number | null; method: string; params?: Record<string, unknown> }
 
 async function rpc(env: Env, req: RpcRequest): Promise<unknown | undefined> {
@@ -60,10 +76,12 @@ async function rpc(env: Env, req: RpcRequest): Promise<unknown | undefined> {
       if (!tool) return fail(-32602, `Unknown tool: ${name}`);
       try {
         const out = await tool.run(env, (req.params?.arguments as Record<string, unknown>) ?? {});
+        // Every answer says how fresh the app's data is (Claude, 20 Dec), and whether finished workouts await review.
+        const sync = { type: "text", text: syncLine(await store.syncInfo(env)) };
         // A tool can answer with MCP content of its own (an equipment photo as an image).
         const own = (out as { content?: unknown[] } | null)?.content;
-        if (out && typeof out === "object" && Array.isArray(own) && (out as { mcpContent?: boolean }).mcpContent) return reply({ content: own });
-        return reply({ content: [{ type: "text", text: typeof out === "string" ? out : JSON.stringify(out) }] });
+        if (out && typeof out === "object" && Array.isArray(own) && (out as { mcpContent?: boolean }).mcpContent) return reply({ content: [...own, sync] });
+        return reply({ content: [{ type: "text", text: typeof out === "string" ? out : JSON.stringify(out) }, sync] });
       } catch (e) {
         const message = e instanceof InputError ? e.message : "The gym server hit an error. Try again, or tell James.";
         if (!(e instanceof InputError)) console.error(name, e);
@@ -137,6 +155,8 @@ async function api(request: Request, env: Env, path: string): Promise<Response> 
     return doc ? json(doc) : json({ error: "Not found" }, 404);
   }
   if (path === "/api/plans" && m === "GET") {
+    // Fetched first on every sync: when the app last synced (Claude, 20 Dec).
+    await store.touchApp(env);
     return json({ plans: await store.listPlans(env, "pending") });
   }
   const plan = /^\/api\/plans\/([^/]+)$/.exec(path);

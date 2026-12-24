@@ -57,6 +57,9 @@ public struct PlanRow: Equatable, Sendable {
     public var planNote: String?
     /// Rest between the two sides of an eachSide exercise, in seconds (James, 18 Dec: 1 min between sides on RDLs).
     public var sideRestS: Int? = nil
+    /// A cardio machine's resistance level and cadence to aim for (Claude, 20 Dec).
+    public var targetLevel: Double? = nil
+    public var targetCadenceRpm: Double? = nil
 }
 
 public struct Plan: Equatable, Sendable {

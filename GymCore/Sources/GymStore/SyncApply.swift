@@ -57,6 +57,8 @@ public extension GymStore {
                 case "effortRPERight": entry.effortRPERight = v.double
                 case "notes": entry.notes = v.string
                 case "feedbackTags": entry.feedbackTags = v.strings ?? []
+                case "painScore": entry.painScore = v.int.map { min(10, max(0, $0)) }
+                case "painNextDay": entry.painNextDay = v.int.map { min(10, max(0, $0)) }
                 case "sideRestS": entry.sideRestS = v.int
                 default: break
                 }
@@ -83,6 +85,10 @@ public extension GymStore {
                 case "weightKgRight": set.weightKgRight = v.double
                 case "durationS": set.durationS = v.double
                 case "distanceM": set.distanceM = v.double
+                case "resistanceLevel": set.resistanceLevel = v.double
+                case "cadenceRpm": set.cadenceRpm = v.double
+                case "targetLevel": set.targetLevel = v.double
+                case "targetCadenceRpm": set.targetCadenceRpm = v.double
                 case "note": set.note = v.string
                 case "status": if let s = v.string, SetStatus(rawValue: s) != nil { set.statusRaw = s }
                 case "kind": if let s = v.string, SetType(rawValue: s) != nil { set.kindRaw = s }
@@ -129,6 +135,7 @@ public extension GymStore {
             entry.cue = doc.cue; entry.progression = doc.progression; entry.notes = doc.notes
             entry.effortRPE = doc.effortRPE; entry.effortRPERight = doc.effortRPERight; entry.feedbackTags = doc.feedbackTags
             entry.sideRestS = doc.sideRestS
+            entry.painScore = doc.painScore; entry.painNextDay = doc.painNextDay
             for (si, sd) in doc.sets.sorted(by: { $0.order < $1.order }).enumerated() {
                 let set = WorkoutSet(uid: sd.record.id, order: si)
                 context.insert(set)
@@ -167,6 +174,9 @@ public extension GymStore {
                 "equipmentOptions": Self.json(LibraryRework.Variants.read(m.variantsJSON).options ?? []),
                 "mergedFrom": list((LibraryRework.Variants.read(m.variantsJSON).mergedFrom ?? []).dropFirst().map(\.name)),
                 "reviewOn": text(m.reviewOn),
+                "nextTime": text(m.nextTime), "setup": text(m.setup),
+                "painTracked": .bool(m.painTracked == true), "setupName": text(m.setupName),
+                "progression": m.progressionJSON.flatMap { try? JSONDecoder().decode(JSONValue.self, from: Data($0.utf8)) } ?? .null,
                 // strength, mobility or cardio (Claude, 19 Dec: "Mobility" read like a piece of equipment).
                 "category": .string(Self.category(Self.ref(m))),
             ])
@@ -179,6 +189,7 @@ public extension GymStore {
                 "aliases": list(q.aliases), "loading": .string(e.effectiveLoading.rawValue), "brand": text(q.brand), "model": text(q.model),
                 "connectivity": text(q.connectivity), "plateKg": .array(q.plateKg.map(JSONValue.number)),
                 "barKg": q.barKg.map(JSONValue.number) ?? .null, "gym": text(q.gym?.name),
+                "forceRatio": q.forceRatio.map(JSONValue.number) ?? .null,
                 "setups": Self.json(e.setups ?? []), "photos": .number(Double(q.photos?.count ?? 0)),
                 // Only where it isn't availableKg already: plate totals (Claude, 19 Dec: the same list twice).
                 "loads": e.loads == q.availableKg.sorted() ? .null : .array(e.loads.map(JSONValue.number)),
@@ -290,6 +301,11 @@ public extension GymStore {
                 case "precautions": x.precautions = v.string
                 case "reviewOn": x.reviewOn = v.string
                 case "category": x.categoryRaw = v.string.flatMap { ExerciseCategory(rawValue: $0)?.rawValue }
+                case "nextTime": x.nextTime = v.string
+                case "setup": x.setup = v.string
+                case "painTracked": x.painTracked = v.bool == true ? true : nil
+                case "setupName": x.setupName = v.string
+                case "progression": x.progressionJSON = Self.progressionJSON(Self.decode(v, as: Progression.self))
                 case "notes": x.notes = v.string
                 case "link": x.link = v.string
                 case "symbol": x.symbol = v.string
@@ -322,6 +338,7 @@ public extension GymStore {
                 case "connectivity": x.connectivity = v.string
                 case "plateKg": if case .array(let a) = v { x.plateKg = a.compactMap(\.double).sorted() }
                 case "barKg": x.barKg = v.double
+                case "forceRatio": x.forceRatio = v.double.flatMap { $0 > 0 ? $0 : nil }
                 case "gym":
                     let gyms = try context.fetch(FetchDescriptor<Gym>())
                     if let n = v.string, let g = gyms.first(where: { Self.key($0.name) == Self.key(n) }) { x.gym = g }

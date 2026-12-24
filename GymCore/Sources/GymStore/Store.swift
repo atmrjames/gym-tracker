@@ -75,6 +75,7 @@ public struct GymStore {
         item.connectivity = e.connectivity
         item.plateKg = e.plateKg ?? []
         item.barKg = e.barKg
+        if let r = e.forceRatio { item.forceRatio = r }   // never cleared by a seed (James's rule, 20 Dec)
         item.notes = e.notes
     }
 
@@ -85,6 +86,7 @@ public struct GymStore {
         e.brand = q.brand; e.model = q.model; e.connectivity = q.connectivity
         e.plateKg = q.plateKg.isEmpty ? nil : q.plateKg
         e.barKg = q.barKg
+        e.forceRatio = q.forceRatio
         e.notes = q.notes
         e.gym = q.gym?.name
         let setups = (q.setups ?? []).sorted { $0.order < $1.order }
@@ -230,6 +232,12 @@ public struct GymStore {
         model.preferenceRaw = ref.preference?.rawValue
         model.reviewOn = ref.reviewOn
         model.categoryRaw = ref.category?.rawValue
+        // Only ever set here, never cleared: a CSV import or a seed has none of these (James, 20 Dec: never reset).
+        if let n = ref.nextTime { model.nextTime = n }
+        if let p = ref.progression { model.progressionJSON = Self.progressionJSON(p) }
+        if let s = ref.setup { model.setup = s }
+        if let p = ref.painTracked { model.painTracked = p }
+        if let s = ref.setupName { model.setupName = s }
         model.defaultRestS = ref.defaultRestS
         model.precautions = ref.precautions
         model.notes = ref.notes
@@ -241,6 +249,10 @@ public struct GymStore {
     }
 
     /// An exercise as a library entry, options included.
+    public static func progressionJSON(_ p: Progression?) -> String? {
+        p.flatMap { try? JSONEncoder().encode($0) }.flatMap { String(data: $0, encoding: .utf8) }
+    }
+
     public static func ref(_ m: Exercise) -> ExerciseRef {
         // The default way's equipment first (its first option), so a merged exercise's weights are checked
         // against what it's usually done with (James, 20 Dec: Chest Fly checked against the dumbbells).
@@ -257,6 +269,11 @@ public struct GymStore {
         r.preference = m.preferenceRaw.flatMap(ExercisePreference.init)
         r.reviewOn = m.reviewOn
         r.category = m.categoryRaw.flatMap(ExerciseCategory.init)
+        r.nextTime = m.nextTime
+        r.progression = m.progressionJSON.flatMap { try? JSONDecoder().decode(Progression.self, from: Data($0.utf8)) }
+        r.setup = m.setup
+        r.painTracked = m.painTracked
+        r.setupName = m.setupName
         r.defaultRestS = m.defaultRestS
         r.precautions = m.precautions
         r.notes = m.notes
@@ -545,6 +562,8 @@ public struct GymStore {
                     if let v = e.effortRPE { we.effortRPE = v }
                     if let v = e.effortRPERight { we.effortRPERight = v; we.logsEachSide = true }
                     if !e.feedbackTags.isEmpty { we.feedbackTags = e.feedbackTags }
+                    if let v = e.painScore { we.painScore = v }
+                    if let v = e.painNextDay { we.painNextDay = v }
                     if let v = e.notes { we.notes = v }
                     if let v = e.equipment { we.equipment = v } else if we.equipment == nil { we.equipment = Self.pickEquipment(for: we, lastDone: false) }
                     for (si, s) in e.sets.enumerated() {
@@ -685,6 +704,22 @@ public struct GymStore {
         return try context.fetch(FetchDescriptor(predicate: recent, sortBy: [SortDescriptor(\.startedAt)])).map(Self.record)
     }
 
+    /// An exercise's completed sessions, newest first, one entry per workout (a ramp block and its working sets
+    /// together), for stall checks (Claude, 20 Dec).
+    public static func sessions(of x: Exercise) -> [(date: Date, entry: ExerciseEntry)] {
+        var byWorkout: [UUID: (date: Date, entry: ExerciseEntry)] = [:]
+        for u in x.uses ?? [] {
+            guard let w = u.block?.workout, w.statusRaw == WorkoutStatus.completed.rawValue, let d = w.startedAt else { continue }
+            let sets = u.orderedSets.map(\.record)
+            if byWorkout[w.uid] != nil { byWorkout[w.uid]!.entry.sets += sets; continue }
+            var e = ExerciseEntry(exercise: u.exerciseName, weightMode: u.weightModeRaw.flatMap(WeightMode.init),
+                                  sideMode: u.sideModeRaw.flatMap(SideMode.init), cue: nil, progression: nil, sets: sets)
+            e.equipment = u.equipment
+            byWorkout[w.uid] = (d, e)
+        }
+        return byWorkout.values.sorted { $0.date > $1.date }
+    }
+
     public static func record(_ w: Workout) -> WorkoutRecord {
         var r = WorkoutRecord(id: w.uid, planID: w.planID, name: w.name, status: WorkoutStatus(rawValue: w.statusRaw) ?? .completed,
                               source: WorkoutSource(rawValue: w.sourceRaw) ?? .app, plannedFor: w.plannedFor, startedAt: w.startedAt,
@@ -700,6 +735,8 @@ public struct GymStore {
                 entry.effortRPE = e.effortRPE
                 entry.effortRPERight = e.effortRPERight
                 entry.feedbackTags = e.feedbackTags
+                entry.painScore = e.painScore
+                entry.painNextDay = e.painNextDay
                 entry.notes = e.notes
                 entry.equipment = e.equipment
                 return entry
@@ -752,6 +789,10 @@ public struct GymStore {
         if let v = s.maxHR { update(\.maxHR, v) }
         if let v = s.repsRight { update(\.repsRight, v) }
         if let v = s.weightKgRight { update(\.weightKgRight, v) }
+        if let v = s.resistanceLevel { update(\.resistanceLevel, v) }
+        if let v = s.cadenceRpm { update(\.cadenceRpm, v) }
+        update(\.targetLevel, s.targetLevel)
+        update(\.targetCadenceRpm, s.targetCadenceRpm)
         return changed
     }
 

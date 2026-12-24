@@ -23,6 +23,8 @@ public enum PlanFormat {
         r.append("TargetReps is a number or range (10-12). TargetWeightKg must be a load the gym has. TargetDurationS is seconds for timed sets (leave TargetReps blank). TargetRIR is 0-4.")
         r.append("RestS is the rest after that row: 0 between exercises within a superset round, the round's rest on its last row. A RestS above 0 on a working row mid-round is a rest between superset exercises.")
         r.append("SideRestS (optional) is a rest in seconds between the two sides of an eachSide exercise, e.g. 60; give it on the exercise's first row. The app times it after the first side.")
+        r.append("TargetLevel and TargetCadenceRpm (optional) are a cardio machine's resistance level and cadence to aim for on a timed set; he logs what he did. Timed sets can run up to 120 min (TargetDurationS 7200); they keep timing with the phone locked.")
+        r.append("A TargetWeightKg the gym doesn't have on that equipment is refused (save_plan and its dry run).")
         r.append("Cue and Progression go on the first row of each exercise; PlanNote is for anything else.")
         r.append("Gym (optional, the same on every row) is the gym's name, when he has more than one; the workout is linked to it.")
         return r

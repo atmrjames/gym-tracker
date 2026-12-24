@@ -7,7 +7,7 @@ import { type Change, InputError, type Target } from "./model";
 export type LibraryKind = "exercise" | "equipment" | "gym" | "day" | "setting";
 export const LIBRARY_KINDS: LibraryKind[] = ["exercise", "equipment", "gym", "day", "setting"];
 /** Also stored, not edited: equipment photos, small JPEGs the app sends so Claude can look at a setup (19 Dec). */
-export const STORED_KINDS: string[] = [...LIBRARY_KINDS, "photo"];
+export const STORED_KINDS: string[] = [...LIBRARY_KINDS, "photo", "health"];
 /** Library changes carry this in place of a workout uid. */
 export const LIBRARY = "library";
 /** A library exercise's change target, apart from an exercise in a workout ("exercise"). */
@@ -16,7 +16,7 @@ export const kindFor = (target: Target): LibraryKind => (target === "exerciseDef
 
 /** One uploaded item: an exercise or a piece of equipment by uid, a day by its date, a setting by its name. */
 export interface LibraryItem {
-  kind: LibraryKind | "photo";
+  kind: LibraryKind | "photo" | "health";
   key: string;
   doc?: Record<string, unknown>;
   deleted?: boolean;
@@ -27,7 +27,7 @@ const MUSCLES = ["chest", "frontDelts", "sideDelts", "rearDelts", "rotatorCuff",
 export const DAY_PLANS = ["gym", "run", "run-z2", "run-z3", "run-all-out", "swim", "walk", "football", "golf", "other", "rest",
   "break", "injured", "sick", "holiday", "busy", "cycle-indoor", "cycle-outdoor"];
 
-type Spec = { kind: "string" | "text" | "strings" | "muscles" | "num" | "nums" | "int" | "bool" | "enum" | "options" | "setups" | "date"; values?: string[]; nullable?: boolean };
+type Spec = { kind: "string" | "text" | "strings" | "muscles" | "num" | "nums" | "int" | "bool" | "enum" | "options" | "setups" | "date" | "progression" | "setting"; values?: string[]; nullable?: boolean };
 const PREFERENCES = ["preferred", "occasional", "low", "avoid"];
 const WEIGHT_MODES = ["stack", "total", "perSide", "bodyweight", "bodyweightPlus", "assisted"];
 
@@ -46,6 +46,13 @@ export const FIELDS: Record<LibraryKind, Record<string, Spec>> = {
     preference: { kind: "enum", values: PREFERENCES, nullable: true },
     reviewOn: { kind: "date", nullable: true },
     category: { kind: "enum", values: ["strength", "mobility", "cardio"], nullable: true },
+    nextTime: { kind: "text", nullable: true },
+    progression: { kind: "progression", nullable: true },
+    setup: { kind: "text", nullable: true },
+    // Pain-tracked (Claude, 20 Dec): the app asks 0-10 during it and the morning after, without a Pain tag.
+    painTracked: { kind: "bool" },
+    // The equipment setup it's done on ("High pulley"), so its photos show with the exercise.
+    setupName: { kind: "text", nullable: true },
     defaultRestS: { kind: "int", nullable: true },
     precautions: { kind: "text", nullable: true },
     notes: { kind: "text", nullable: true },
@@ -66,6 +73,7 @@ export const FIELDS: Record<LibraryKind, Record<string, Spec>> = {
     connectivity: { kind: "text", nullable: true },
     plateKg: { kind: "nums" },
     barKg: { kind: "num", nullable: true },
+    forceRatio: { kind: "num", nullable: true },
     gym: { kind: "string" },
     setups: { kind: "setups" },
   },
@@ -79,15 +87,16 @@ export const FIELDS: Record<LibraryKind, Record<string, Spec>> = {
     copyEquipmentFrom: { kind: "string" },
   },
   day: { plan: { kind: "enum", values: DAY_PLANS, nullable: true }, note: { kind: "text", nullable: true } },
-  setting: { value: { kind: "bool" } },
+  setting: { value: { kind: "setting", nullable: true } },
 };
 
 /** The settings Claude may change, with what each does. */
 export const SETTINGS: Record<string, string> = {
-  "stretches.auto": "Add warm-up stretches for the day's muscles in front of a plan that has no warm-up of its own.",
+  "stretches.auto": "Add warm-up stretches for the day's muscles in front of a plan that has no warm-up of its own (true or false).",
+  weeklySetTargets: "Working sets per muscle per week he aims for, e.g. {\"sideDelts\": [8, 10], \"chest\": [10, 14]}; null clears them. Shown in the app and in get_context.",
 };
 
-function check(kind: LibraryKind, field: string, v: unknown): unknown {
+function check(kind: LibraryKind, field: string, v: unknown, key?: string): unknown {
   const spec = FIELDS[kind][field];
   if (!spec) throw new InputError(`${field} can't be set on ${kind === "exercise" ? "an" : "a"} ${kind}. Settable: ${Object.keys(FIELDS[kind]).join(", ")}`);
   if (v === null || (v === "" && spec.nullable)) {
@@ -129,6 +138,34 @@ function check(kind: LibraryKind, field: string, v: unknown): unknown {
         if (x.precautions) out.precautions = x.precautions;
         return out;
       });
+    }
+    case "progression": {
+      // {weightKg, reps, next, changedOn, why} (Claude, 20 Dec)
+      if (typeof v !== "object" || Array.isArray(v)) throw bad("{weightKg, reps, next, changedOn, why}");
+      const o = v as Record<string, unknown>, out: Record<string, unknown> = {};
+      if (o.weightKg !== undefined && o.weightKg !== null) { if (typeof o.weightKg !== "number" || o.weightKg < 0) throw bad("weightKg as a number"); out.weightKg = o.weightKg; }
+      for (const k of ["reps", "next", "why"]) if (o[k] !== undefined && o[k] !== null) out[k] = String(o[k]);
+      if (o.changedOn !== undefined && o.changedOn !== null) {
+        if (typeof o.changedOn !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(o.changedOn)) throw bad("changedOn as a date like 2026-12-20");
+        out.changedOn = o.changedOn;
+      }
+      const extra = Object.keys(o).filter((k) => !["weightKg", "reps", "next", "changedOn", "why"].includes(k));
+      if (extra.length) throw bad("only weightKg, reps, next, changedOn and why");
+      return out;
+    }
+    case "setting": {
+      if (key === "weeklySetTargets") {
+        if (typeof v !== "object" || Array.isArray(v)) throw bad('{"sideDelts": [8, 10], ...}');
+        const out: Record<string, number[]> = {};
+        for (const [m, r] of Object.entries(v as Record<string, unknown>)) {
+          if (!MUSCLES.includes(m)) throw bad(`muscles from ${MUSCLES.join(", ")}`);
+          if (!Array.isArray(r) || r.length !== 2 || r.some((n) => !Number.isInteger(n) || n < 0) || r[0] > r[1]) throw bad(`[min, max] whole numbers for ${m}`);
+          out[m] = r as number[];
+        }
+        return out;
+      }
+      if (typeof v !== "boolean") throw bad("true or false");
+      return v;
     }
     case "setups": {
       // [{name, accessories?: [..], settings?, availableKg?: [..], notes?}]
@@ -221,7 +258,7 @@ export function libraryChange(items: LibraryItem[], kind: LibraryKind, action: "
   const keys = Object.keys(fields);
   if (!keys.length) throw new InputError("Nothing to set: give at least one field");
   const after: Record<string, unknown> = {};
-  for (const k of keys) after[k] = check(kind, k, fields[k]);
+  for (const k of keys) after[k] = check(kind, k, fields[k], key);
 
   // A day or a setting is set whether or not it was there.
   if (kind === "day" || kind === "setting") {

@@ -52,8 +52,10 @@ final class WatchLink: NSObject {
         send(.snapshot(Self.snapshot(workout)))
         if workout.status == .completed {
             Task {
-                try? await Task.sleep(for: .seconds(2))   // let the last snapshot arrive first
-                session.end()
+                // The Watch keeps measuring heart rate for 3 minutes after the end and then ends the session itself
+                // (James, 20 Dec); this only ends it if the Watch never does.
+                try? await Task.sleep(for: .seconds(200))
+                if session.state != .ended { session.end() }
             }
         }
     }
@@ -94,6 +96,9 @@ final class WatchLink: NSObject {
         case let .log(id, reps, kg, seconds, at):
             // Already logged, or paused (no changes while paused, James 15 Dec): resend the state instead.
             guard let s = set(id), s.status == .planned, workout.pausedAt == nil else { update(workout); return }
+            // The Watch sends a log again until it sees it applied: a repeat of the tap that started the side rest
+            // isn't the second side.
+            if let first = s.firstSideAt, at <= first { update(workout); return }
             // The first side, when the sides have a rest between them (James, 18 Dec).
             if workout.nextSet === s, Session.firstSide(s, in: workout, context) { update(workout); return }
             Session.log(s, reps: reps, weightKg: kg, durationS: seconds, distanceM: nil, in: workout, context)
@@ -170,7 +175,8 @@ final class WatchLink: NSObject {
                                  e.orderedSets.last { $0.status == .completed }.map {
                                      WatchRIR(set: $0.uid, exercise: e.exerciseName, tags: Session.feedbackTags, chosenTags: e.feedbackTags)
                                  }
-                             })
+                             },
+                             finishAt: Estimates.shared.finish(w))
     }
 }
 

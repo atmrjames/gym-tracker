@@ -24,6 +24,7 @@ struct HomeView: View {
     var body: some View {
         NavigationStack(path: $path) {
             List {
+                PainCheckIn()
                 NextPlanSection(planned: planned, live: inProgress.first)
                 CycleSection(log: activity)
                 RecoverySection(log: activity)
@@ -288,8 +289,10 @@ struct CycleSection: View {
                         }
                     }
                     .font(.title2)
-                    Text(isToday ? "Today" : date.formatted(.dateTime.weekday(.abbreviated)))
+                    // Day of the month too, "Tue 24" (James, 20 Dec).
+                    Text(isToday ? "Today" : date.formatted(.dateTime.weekday(.abbreviated)) + " " + date.formatted(.dateTime.day()))
                         .font(.caption.weight(isToday ? .semibold : .regular)).foregroundStyle(isToday ? .primary : .secondary)
+                        .lineLimit(1).minimumScaleFactor(0.7)
                 }
                 .frame(maxWidth: .infinity)
             }
@@ -303,6 +306,8 @@ struct CycleSection: View {
 /// tiles in the plan's colour, as today's plan is above; a plus when nothing is planned.
 struct NextDaysPlanner: View {
     @State private var store = PlanStore.shared
+    /// Planned workouts fill their day too, as on the widget (20 Dec).
+    @Query(filter: #Predicate<Workout> { $0.statusRaw == "planned" }) private var planned: [Workout]
 
     var body: some View {
         let cal = Calendar.current
@@ -312,7 +317,8 @@ struct NextDaysPlanner: View {
             HStack(spacing: 8) {
                 ForEach(1...4, id: \.self) { i in
                     let day = cal.date(byAdding: .day, value: i, to: today)!
-                    let plan = store.plan(for: day)
+                    let workout = planned.first { $0.plannedFor == DayPlan.key(day) }
+                    let plan = store.plan(for: day) ?? (workout == nil ? nil : DayPlan.gym)
                     Menu {
                         DayPlanMenuItems(day: day)
                     } label: {
@@ -324,12 +330,12 @@ struct NextDaysPlanner: View {
                                 .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(colour.opacity(plan == nil ? 0.4 : 1),
                                                                                      style: StrokeStyle(lineWidth: 1.2, dash: [4, 3])))
                                 .runBadge(plan?.style)
-                            Text(day.formatted(.dateTime.weekday(.abbreviated)))
+                            Text(day.formatted(.dateTime.weekday(.abbreviated)) + " " + day.formatted(.dateTime.day()))
                                 .font(.caption2).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.7)
                         }
                         .frame(maxWidth: .infinity)
                     }
-                    .accessibilityLabel("\(day.formatted(.dateTime.weekday(.wide))): \(plan?.label ?? "nothing planned")")
+                    .accessibilityLabel("\(day.formatted(.dateTime.weekday(.wide))): \(workout?.name ?? plan?.label ?? "nothing planned")")
                 }
             }
         }
@@ -510,5 +516,35 @@ struct DayPlanMenuItems: View {
 
     private func group(_ title: String, _ symbol: String, _ plans: [DayPlan]) -> some View {
         Menu(title, systemImage: symbol) { ForEach(plans, id: \.self) { item($0) } }
+    }
+}
+
+
+/// The morning after an exercise he tagged with pain: how it feels today, 0-10 (Claude, 20 Dec). Shown on the day
+/// after the workout, all that day (so a mis-tap can be fixed).
+struct PainCheckIn: View {
+    @Query(filter: #Predicate<Workout> { $0.statusRaw == "completed" }, sort: [SortDescriptor(\Workout.startedAt, order: .reverse)])
+    private var done: [Workout]
+
+    var body: some View {
+        let cal = Calendar.current
+        let yesterday = cal.date(byAdding: .day, value: -1, to: cal.startOfDay(for: .now))!
+        let due = done.prefix(10).filter { w in w.startedAt.map { cal.isDate($0, inSameDayAs: yesterday) } ?? false }
+            .flatMap { $0.orderedBlocks.flatMap(\.orderedExercises) }
+            .filter { $0.feedbackTags.contains("Pain") || $0.painScore != nil || $0.exercise?.painTracked == true }
+        if !due.isEmpty {
+            Section {
+                ForEach(due, id: \.persistentModelID) { e in
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(e.exerciseName).font(.headline)
+                        if let s = e.painScore { Text("Yesterday: \(s)/10 during").font(.caption).foregroundStyle(.secondary) }
+                        PainScale(entry: e, onPanel: false, nextDay: true)
+                    }
+                    .padding(.vertical, 4)
+                }
+            } header: { Text("Pain check-in") } footer: {
+                Text("From exercises you tagged with pain yesterday. Claude reads these.")
+            }
+        }
     }
 }

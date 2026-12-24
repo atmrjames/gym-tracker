@@ -43,6 +43,8 @@ import GymCore
     /// Plates, one entry per pair, and the bar's weight, for plate-loaded pieces.
     public var plateKg: [Double] = []
     public var barKg: Double?
+    /// kg felt at the handle or plate per kg on the stack (Equipment.forceRatio); nil: 1 to 1.
+    public var forceRatio: Double?
     @Relationship(deleteRule: .cascade, inverse: \GymEquipmentSetup.equipment) public var setups: [GymEquipmentSetup]? = []
     @Relationship(deleteRule: .cascade, inverse: \GymEquipmentPhoto.equipment) public var photos: [GymEquipmentPhoto]? = []
     /// Exercises done on this piece (many to many: a cable station serves many exercises, and an exercise
@@ -102,6 +104,16 @@ import GymCore
     public var reviewOn: String?
     /// strength, mobility or cardio when set by hand or by Claude; nil: worked out from muscles and name.
     public var categoryRaw: String?
+    /// What the next plan must do with it (Claude, 20 Dec).
+    public var nextTime: String?
+    /// GymCore.Progression as JSON (Claude, 20 Dec).
+    public var progressionJSON: String?
+    /// Seat height, pin, handle, which setup (Claude, 20 Dec).
+    public var setup: String?
+    /// Pain-tracked (Claude, 20 Dec): 0-10 asked during it and the morning after.
+    public var painTracked: Bool?
+    /// The equipment setup it's done on, by name, for its photos.
+    public var setupName: String?
     public var defaultRestS: Int?
     public var precautions: String?
     public var notes: String?
@@ -128,6 +140,8 @@ import GymCore
     public var estimatedMinutes: Int?
     public var sessionRPE: Double?
     public var notes: String?
+    /// What played from the Music app during it (James, 20 Dec), one "18:41 Title · Artist" a track, in order.
+    public var nowPlaying: [String] = []
     /// FitBod's session timestamp exactly as written (identity and legacy export).
     public var legacyDate: String?
     public var healthKitWorkoutID: UUID?
@@ -213,6 +227,9 @@ import GymCore
     public var sideRestS: Int?
     /// Quick feedback (spec section 11): pain, reduced range, compensation, stopped early, good technique.
     public var feedbackTags: [String] = []
+    /// Pain 0-10 during, and at the next morning's check-in (Claude, 20 Dec).
+    public var painScore: Int?
+    public var painNextDay: Int?
     /// The equipment it was done with, for an exercise done several ways (EquipmentOption.label).
     public var equipment: String?
     public var block: WorkoutBlock?
@@ -252,6 +269,12 @@ import GymCore
     public var legacyMultiplier: Double?
     public var legacyIncline: Double?
     public var legacyResistance: Double?
+    /// A cardio machine's resistance level and cadence (rpm), by hand or from a connected machine (Claude, 20 Dec).
+    public var resistanceLevel: Double?
+    public var cadenceRpm: Double?
+    /// The plan's level and cadence to aim for (Claude, 20 Dec).
+    public var targetLevel: Double?
+    public var targetCadenceRpm: Double?
     /// When the Watch's motion says the set was actually being done (RestDetector), filled after the workout.
     public var motionStart: Date?
     public var motionEnd: Date?
@@ -294,6 +317,10 @@ public extension WorkoutSet {
         r.loggedAt = loggedAt
         r.avgHR = avgHR
         r.maxHR = maxHR
+        r.resistanceLevel = resistanceLevel
+        r.cadenceRpm = cadenceRpm
+        r.targetLevel = targetLevel
+        r.targetCadenceRpm = targetCadenceRpm
         r.repsRight = repsRight
         r.weightKgRight = weightKgRight
         r.motionStart = motionStart

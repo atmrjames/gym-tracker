@@ -357,6 +357,8 @@ struct ActivityRowLayout: View {
 struct HealthActivityView: View {
     let activity: Activity
     @State private var details: HealthDetails?
+    @Environment(\.modelContext) private var context
+    @State private var madeWorkout = false
 
     var body: some View {
         let style = ActivityStyle(activity: activity)
@@ -405,6 +407,7 @@ struct HealthActivityView: View {
                 }
             }
             Section("Heart rate") { HeartRateChart(start: activity.date, end: activity.end) }
+            PostWorkoutHeartRate(end: activity.end)
             // The same effort row as a gym workout's, in the same place: below the heart rate (James, 16 and 18 Dec).
             if let e = activity.effort {
                 let n = Int(e.rounded())
@@ -418,6 +421,16 @@ struct HealthActivityView: View {
             if let swim = details?.swim { SwimSections(swim: swim) }
             if activity.kind != .swim {
                 RunSections(track: details?.track, metrics: details?.metrics ?? activity.measured, onFoot: activity.kind == .run || activity.kind == .walk)
+            }
+            // A Health session into the gym log (Claude, 20 Dec): one timed set of the matching exercise, so a
+            // ride done on the gym's bike counts as gym work with its time, distance and heart rate.
+            if activity.kind != .gym {
+                Section {
+                    Button(madeWorkout ? "Added to the gym log" : "Add to the gym log as a workout", systemImage: madeWorkout ? "checkmark" : "plus.circle") {
+                        madeWorkout = HealthToWorkout.add(activity, context)
+                    }
+                    .disabled(madeWorkout)
+                } footer: { Text("Makes a workout in the app from this session: one timed set with its time, distance and heart rate. Edit it there to add the level and cadence.") }
             }
         }
         .navigationTitle(activity.date.formatted(.dateTime.day().month().year()))
@@ -906,4 +919,29 @@ private struct DeleteWorkout: ViewModifier {
 @MainActor @Observable final class PendingDeletes {
     static let shared = PendingDeletes()
     var ids: Set<PersistentIdentifier> = []
+}
+
+/// Turns an Apple Health session into an app workout (Claude, 20 Dec).
+@MainActor enum HealthToWorkout {
+    static func add(_ a: Activity, _ context: ModelContext) -> Bool {
+        let store = GymStore(context)
+        let library = (try? context.fetch(FetchDescriptor<Exercise>())) ?? []
+        // The library's exercise for it: the same name ("Indoor Cycling", "Cycling"), else one containing it.
+        let n = a.name.lowercased()
+        let match = library.first { $0.name.lowercased() == n } ?? library.first { $0.name.lowercased().contains(n) || n.contains($0.name.lowercased()) }
+        let name = match?.name ?? a.name
+        let id = StableID.make("health|\(a.healthID?.uuidString ?? "\(a.date.timeIntervalSince1970)")")
+        var set = SetRecord(id: StableID.make("health-set|\(id.uuidString)"), roundNo: 1, kind: .working, status: .completed,
+                            durationS: (a.minutes * 60).rounded(), distanceM: a.km > 0 ? a.km * 1000 : nil)
+        set.avgHR = a.avgHR; set.maxHR = a.maxHR; set.loggedAt = a.end
+        var r = WorkoutRecord(id: id, name: name, status: .completed, source: .app, startedAt: a.date,
+                              blocks: [BlockRecord(kind: .single, rounds: 1, exercises: [ExerciseEntry(exercise: name, weightMode: nil, sideMode: nil, sets: [set])])])
+        r.endedAt = a.end
+        r.sessionRPE = a.effort
+        r.healthKitWorkoutID = a.healthID
+        guard (try? store.upsert([r])) != nil else { return false }
+        Exporter.shared.schedule()
+        Task { await CloudSync.shared.syncNow() }
+        return true
+    }
 }

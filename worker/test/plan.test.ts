@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { avoidedExercises, checkPlan, parseCSV } from "../src/plan";
+import { avoidedExercises, checkPlan, type Gear, parseCSV, supersetWarnings } from "../src/plan";
 
 // The app's PlanFormat.example (GymCore), which the app's own tests prove imports cleanly.
 export const EXAMPLE = `FormatVersion,PlanID,WorkoutName,WorkoutDate,EstMinutes,Block,BlockType,RoundNo,Order,Exercise,ExerciseID,WeightMode,SideMode,SetType,SetNo,TargetReps,TargetWeightKg,TargetDurationS,TargetRIR,RestS,Cue,Progression,PlanNote
@@ -48,5 +48,30 @@ describe("plan check", () => {
     const c = checkPlan(EXAMPLE, new Set(), avoided);
     expect(c.errors).toEqual(["Standing Leg Curl is set to Avoid in the app (knee tendinitis, physio says no). Use an alternative for the same muscles."]);
     expect(checkPlan(EXAMPLE, new Set(), avoidedExercises(null)).errors).toEqual([]);
+  });
+});
+
+describe("superset check", () => {
+  it("warns about shared dumbbells and one stack with two setups", () => {
+    const rows: Record<string, string>[] = [
+      { Block: "2", BlockType: "superset", Exercise: "Lateral Raise", SetType: "working", TargetWeightKg: "8" },
+      { Block: "2", BlockType: "superset", Exercise: "Shoulder Press", SetType: "working", TargetWeightKg: "14", WeightMode: "perSide" },
+      { Block: "3", BlockType: "superset", Exercise: "Tricep Pushdown", SetType: "working", TargetWeightKg: "65" },
+      { Block: "3", BlockType: "superset", Exercise: "Cable Curl", SetType: "working", TargetWeightKg: "35" },
+      { Block: "4", BlockType: "single", Exercise: "Chest Fly", SetType: "working", TargetWeightKg: "65" },
+    ];
+    const gear: Gear = {
+      ways: new Map([
+        ["lateral raise", [{ equipment: ["Dumbbell pairs"] }]],
+        ["shoulder press", [{ equipment: ["Press station"], weightMode: "stack" }, { equipment: ["Dumbbell pairs"], weightMode: "perSide" }]],
+        ["tricep pushdown", [{ equipment: ["High pulley"] }]],
+        ["cable curl", [{ equipment: ["Low pulley"] }]],
+      ]),
+      pieceOf: new Map([["high pulley", "Pulley station"], ["low pulley", "Pulley station"]]),
+    };
+    const w = supersetWarnings(rows, gear);
+    expect(w).toHaveLength(2);
+    expect(w[0]).toMatch(/Lateral Raise.*Shoulder Press.*dumbbells/);
+    expect(w[1]).toMatch(/High pulley.*Low pulley.*Pulley station/);
   });
 });

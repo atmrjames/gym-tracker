@@ -21,6 +21,14 @@ struct GymActivityAttributes: ActivityAttributes {
         var clockStart: Date? = nil
         /// The workout time so far while paused, so the clock stands still (James, 17 Dec).
         var pausedElapsed: Double? = nil
+        /// A timed set counting down: when its 3, 2, 1 ends and when it reaches zero (James, 20 Dec).
+        var countdownStarts: Date? = nil
+        var countdownEnds: Date? = nil
+        /// "Gym", ahead of the workout's name (James, 20 Dec).
+        var kind: String? = nil
+
+        /// The timer to show: a running countdown first, else the rest.
+        var countdownRunning: Bool { (countdownEnds ?? .distantPast) > .now }
     }
 
     var workoutID: String

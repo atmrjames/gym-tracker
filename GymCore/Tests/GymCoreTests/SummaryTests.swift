@@ -110,8 +110,8 @@ import Testing
         workout.weatherCondition = "Mostly Cloudy"
         let csv = HistoryCSV.write([workout], exportedAt: Date())
         let rows = CSV.parse(csv)
-        #expect(rows[0].suffix(6) == ["RepsRight", "WeightKgRight", "EffortValueRight", "TemperatureC", "HumidityPct", "WeatherCondition"])
-        #expect(rows[1].suffix(6) == ["10", "35", "", "30.6", "71", "Mostly Cloudy"])
+        #expect(rows[0].dropLast(5).suffix(6) == ["RepsRight", "WeightKgRight", "EffortValueRight", "TemperatureC", "HumidityPct", "WeatherCondition"])
+        #expect(rows[1].dropLast(5).suffix(6) == ["10", "35", "", "30.6", "71", "Mostly Cloudy"])
         var summary = WorkoutSummary(name: "Legs", startedAt: nil, endedAt: nil, exercises: [])
         summary.temperatureC = 30.64
         summary.humidity = 0.705

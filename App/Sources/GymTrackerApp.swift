@@ -124,6 +124,7 @@ enum Rework {
     static let key = "rework.version"
 
     @MainActor static func runOnce(_ context: ModelContext) {
+        seedRatios(context)
         let previous = UserDefaults.standard.integer(forKey: key)
         guard previous < LibraryRework.version else { return }
         do {
@@ -136,5 +137,20 @@ enum Rework {
         } catch {
             // Tried again on the next launch.
         }
+    }
+
+    /// His measurements (James, 20 Dec): pulleys and the press station 1:1; the chest fly's arms turn 2-3 times as
+    /// far as the stack (0.4 kg felt per stack kg); the leg press's stack moves twice as far as the plate (2).
+    /// Once, and only where nothing is set yet.
+    @MainActor static func seedRatios(_ context: ModelContext) {
+        let key = "ratios.seeded.1"
+        guard !UserDefaults.standard.bool(forKey: key) else { return }
+        let seeds: [String: Double] = ["chest fly": 0.4, "leg press": 2]
+        for q in (try? context.fetch(FetchDescriptor<GymEquipment>())) ?? [] where q.forceRatio == nil {
+            if let r = seeds[q.name.lowercased().trimmingCharacters(in: .whitespaces)] { q.forceRatio = r }
+        }
+        try? context.save()
+        UserDefaults.standard.set(true, forKey: key)
+        Exporter.shared.schedule()
     }
 }

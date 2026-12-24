@@ -371,19 +371,22 @@ struct InfoRow: View {
     let icon: String
     let value: String
     var detail: String? = nil
+    @ScaledMetric(relativeTo: .body) private var iconWidth = 28.0
 
     var body: some View {
-        // The list's own row (as before), with only the value allowed to wrap: a custom HStack with fixedSize lost
-        // the titles and stretched every row (James, 19 Dec 23:19).
-        LabeledContent {
+        // Value always to the right of the title, wrapping there (James, 20 Dec: LabeledContent dropped a long
+        // muscles list under the title).
+        // Icon and title are laid out by hand: in a list, a Label with fixedSize shrinks to its icon and loses the title.
+        HStack(alignment: .firstTextBaseline, spacing: 12) {
+            Image(systemName: icon).foregroundStyle(.tint).frame(width: iconWidth).accessibilityHidden(true)
+            Text(title).lineLimit(1).fixedSize(horizontal: true, vertical: false)
+                .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
             VStack(alignment: .trailing, spacing: 2) {
-                Text(value).multilineTextAlignment(.trailing)
-                if let detail { Text(detail).font(.caption).multilineTextAlignment(.trailing) }
+                Text(value).multilineTextAlignment(.trailing).foregroundStyle(.secondary)
+                if let detail { Text(detail).font(.caption).multilineTextAlignment(.trailing).foregroundStyle(.secondary) }
             }
-            // When a long value drops under the title, it still lines up with the row's right edge (James, 19 Dec).
             .frame(maxWidth: .infinity, alignment: .trailing)
-        } label: {
-            Label(title, systemImage: icon).lineLimit(1).layoutPriority(1)
+            .fixedSize(horizontal: false, vertical: true)
         }
     }
 }

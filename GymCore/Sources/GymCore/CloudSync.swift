@@ -78,6 +78,10 @@ public struct SyncSet: Codable, Equatable, Sendable {
     public var loggedAt: String?
     public var avgHR: Double?
     public var maxHR: Double?
+    public var resistanceLevel: Double? = nil
+    public var cadenceRpm: Double? = nil
+    public var targetLevel: Double? = nil
+    public var targetCadenceRpm: Double? = nil
 
     public init(_ s: SetRecord, order: Int, timeZone: TimeZone = .current) {
         uid = s.id.uuidString; self.order = order; roundNo = s.roundNo; kind = s.kind.rawValue; status = s.status.rawValue
@@ -85,6 +89,8 @@ public struct SyncSet: Codable, Equatable, Sendable {
         targetDurationS = s.targetDurationS; targetRIR = s.targetRIR; restS = s.restS; reps = s.reps; weightKg = s.weightKg
         repsRight = s.repsRight; weightKgRight = s.weightKgRight; durationS = s.durationS; distanceM = s.distanceM
         note = s.note; loggedAt = SyncDate.string(s.loggedAt, timeZone: timeZone); avgHR = s.avgHR; maxHR = s.maxHR
+        resistanceLevel = s.resistanceLevel; cadenceRpm = s.cadenceRpm
+        targetLevel = s.targetLevel; targetCadenceRpm = s.targetCadenceRpm
     }
 
     public var record: SetRecord {
@@ -95,6 +101,8 @@ public struct SyncSet: Codable, Equatable, Sendable {
                           durationS: durationS, distanceM: distanceM, note: note)
         r.loggedAt = SyncDate.date(loggedAt); r.avgHR = avgHR; r.maxHR = maxHR
         r.repsRight = repsRight; r.weightKgRight = weightKgRight
+        r.resistanceLevel = resistanceLevel; r.cadenceRpm = cadenceRpm
+        r.targetLevel = targetLevel; r.targetCadenceRpm = targetCadenceRpm
         return r
     }
 }
@@ -113,6 +121,8 @@ public struct SyncExercise: Codable, Equatable, Sendable {
     public var sets: [SyncSet]
     /// Rest between sides, seconds (James, 18 Dec).
     public var sideRestS: Int? = nil
+    public var painScore: Int? = nil
+    public var painNextDay: Int? = nil
 }
 
 public struct SyncBlock: Codable, Equatable, Sendable {
@@ -158,7 +168,8 @@ public struct SyncWorkout: Codable, Equatable, Sendable {
                 SyncExercise(order: ei + 1, name: e.exercise, weightMode: e.weightMode?.rawValue, sideMode: e.sideMode?.rawValue,
                              cue: e.cue, progression: e.progression, effortRPE: e.effortRPE, effortRPERight: e.effortRPERight,
                              notes: e.notes, feedbackTags: e.feedbackTags,
-                             sets: e.sets.enumerated().map { SyncSet($1, order: $0 + 1, timeZone: timeZone) }, sideRestS: e.sideRestS)
+                             sets: e.sets.enumerated().map { SyncSet($1, order: $0 + 1, timeZone: timeZone) }, sideRestS: e.sideRestS,
+                             painScore: e.painScore, painNextDay: e.painNextDay)
             })
         }
     }
@@ -182,6 +193,7 @@ public struct SyncWorkout: Codable, Equatable, Sendable {
                                           sets: e.sets.sorted { $0.order < $1.order }.map(\.record))
                 entry.effortRPE = e.effortRPE; entry.effortRPERight = e.effortRPERight
                 entry.feedbackTags = e.feedbackTags; entry.notes = e.notes; entry.sideRestS = e.sideRestS
+                entry.painScore = e.painScore; entry.painNextDay = e.painNextDay
                 return entry
             })
         })
@@ -224,7 +236,9 @@ public struct SyncActivity: Codable, Equatable, Sendable {
     public init(_ a: Activity, updatedAt: Date = Date(), timeZone: TimeZone = .current) {
         uid = (a.healthID ?? StableID.make("\(a.kind.rawValue)|\(a.date.timeIntervalSince1970)")).uuidString
         self.updatedAt = SyncDate.string(updatedAt, timeZone: timeZone)!
-        date = SyncDate.string(a.date, timeZone: timeZone)!; kind = a.kind.rawValue; name = a.name
+        date = SyncDate.string(a.date, timeZone: timeZone)!; // Rides as "cycling" for Claude (Claude, 20 Dec: the 19 Dec ride showed as "other"); the app keeps them as other.
+        kind = a.kind == .other && ["cycling", "indoor cycling", "hand cycling"].contains(a.name.lowercased()) ? "cycling" : a.kind.rawValue
+        name = a.name
         minutes = (a.minutes * 10).rounded() / 10; km = (a.km * 100).rounded() / 100
         effort = a.effort; effortEstimated = a.effort == nil ? nil : a.effortEstimated
         avgHR = a.avgHR.map { $0.rounded() }; maxHR = a.maxHR.map { $0.rounded() }; calories = a.calories.map { $0.rounded() }

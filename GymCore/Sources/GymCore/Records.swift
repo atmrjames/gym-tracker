@@ -27,6 +27,12 @@ public struct SetRecord: Equatable, Codable, Sendable {
     public var legacyMultiplier: Double?
     public var legacyIncline: Double?
     public var legacyResistance: Double?
+    /// A cardio machine's level and cadence (Claude, 20 Dec).
+    public var resistanceLevel: Double? = nil
+    public var cadenceRpm: Double? = nil
+    /// The plan's level and cadence to aim for.
+    public var targetLevel: Double? = nil
+    public var targetCadenceRpm: Double? = nil
     // Filled from the store for exports; imports leave them unset.
     public var loggedAt: Date? = nil
     public var avgHR: Double? = nil
@@ -63,6 +69,9 @@ public struct ExerciseEntry: Equatable, Codable, Sendable {
     /// The right side's effort when logged per side (effortRPE is then the left).
     public var effortRPERight: Double? = nil
     public var feedbackTags: [String] = []
+    /// Pain 0-10 during, and at the next morning's check-in (Claude, 20 Dec: the physio's limit is 2-3/10).
+    public var painScore: Int? = nil
+    public var painNextDay: Int? = nil
     public var notes: String? = nil
     /// Rest between sides (eachSide exercises), seconds.
     public var sideRestS: Int? = nil
@@ -171,10 +180,13 @@ public extension WorkoutRecord {
             entry.cue = entry.cue ?? row.cue
             entry.progression = entry.progression ?? row.progression
             entry.sideRestS = entry.sideRestS ?? row.sideRestS
-            entry.sets.append(SetRecord(id: StableID.make("plan|\(plan.planID)|\(row.line)"), roundNo: row.roundNo, kind: row.setType,
-                                        targetReps: row.targetReps, targetWeightKg: row.targetWeightKg,
-                                        targetDurationS: row.targetDurationS, targetRIR: row.targetRIR, restS: row.restS,
-                                        status: .planned, note: row.planNote))
+            var set = SetRecord(id: StableID.make("plan|\(plan.planID)|\(row.line)"), roundNo: row.roundNo, kind: row.setType,
+                                targetReps: row.targetReps, targetWeightKg: row.targetWeightKg,
+                                targetDurationS: row.targetDurationS, targetRIR: row.targetRIR, restS: row.restS,
+                                status: .planned, note: row.planNote)
+            set.targetLevel = row.targetLevel
+            set.targetCadenceRpm = row.targetCadenceRpm
+            entry.sets.append(set)
             blocks[b].exercises[e] = entry
         }
         for (from, to) in plan.linkedBlocks { if let f = blockIndex[from], let t = blockIndex[to] { blocks[f].linkedTo = t } }

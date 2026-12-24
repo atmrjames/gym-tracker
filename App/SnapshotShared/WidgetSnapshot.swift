@@ -232,7 +232,8 @@ struct NextDayIcons: View {
                         .overlay(RoundedRectangle(cornerRadius: size * 0.6)
                             .strokeBorder(.white.opacity(d.symbol == nil ? 0.35 : 0.7), style: StrokeStyle(lineWidth: 1, dash: [3, 2])))
                     if labels {
-                        Text(d.date.formatted(.dateTime.weekday(.abbreviated))).font(.system(size: 9)).opacity(0.8)
+                        Text(d.date.formatted(.dateTime.weekday(.abbreviated)) + " " + d.date.formatted(.dateTime.day()))
+                            .font(.system(size: 9)).opacity(0.8).lineLimit(1).minimumScaleFactor(0.7)
                     }
                 }
                 .frame(maxWidth: .infinity)
@@ -279,9 +280,10 @@ struct CycleDayIcons: View {
                             }
                         }
                     if labels {
-                        Text(isToday ? "Today" : Calendar.current.date(byAdding: .day, value: i - 3, to: .now)!
-                                .formatted(.dateTime.weekday(.abbreviated)))
-                            .font(.system(size: 9, weight: isToday ? .bold : .regular)).opacity(0.8)
+                        let day = Calendar.current.date(byAdding: .day, value: i - 3, to: .now)!
+                        // "Tue 24" (James, 20 Dec).
+                        Text(isToday ? "Today" : day.formatted(.dateTime.weekday(.abbreviated)) + " " + day.formatted(.dateTime.day()))
+                            .font(.system(size: 9, weight: isToday ? .bold : .regular)).opacity(0.8).lineLimit(1).minimumScaleFactor(0.7)
                     }
                 }
                 .frame(maxWidth: .infinity)

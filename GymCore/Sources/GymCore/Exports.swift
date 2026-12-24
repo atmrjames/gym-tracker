@@ -96,6 +96,8 @@ public enum HistoryCSV {
         "TargetDurationS", "TargetRIR", "RestS", "Cue", "Progression", "SetStatus", "Reps", "WeightKg", "DurationS",
         "DistanceM", "Level", "LoggedAt", "AvgHR", "MaxHR", "EffortValue", "EffortScale", "FeedbackTags", "ExerciseNote", "Note",
         "RepsRight", "WeightKgRight", "EffortValueRight", "TemperatureC", "HumidityPct", "WeatherCondition",
+        // Added 20 Dec (Claude): cadence and the plan's machine targets per set; pain per exercise (on its last row).
+        "CadenceRpm", "TargetLevel", "TargetCadenceRpm", "PainScore", "PainNextDay",
     ]
 
     /// App tags as written in exports (spec section 6).
@@ -161,13 +163,16 @@ public enum HistoryCSV {
                         num(s.targetDurationS), s.targetRIR.map(String.init) ?? "", s.restS.map(String.init) ?? "",
                         firstOfExercise ? (e.cue ?? "") : "", firstOfExercise ? (e.progression ?? "") : "",
                         s.status.rawValue, s.reps.map(String.init) ?? "", num(s.weightKg), num(s.durationS), num(s.distanceM),
-                        "", timestamp(s.loggedAt), num(s.avgHR), num(s.maxHR), effort ?? "", effort == nil ? "" : "RIR",
+                        num(s.resistanceLevel), timestamp(s.loggedAt), num(s.avgHR), num(s.maxHR), effort ?? "", effort == nil ? "" : "RIR",
                         lastOfExercise ? e.feedbackTags.map { tagCodes[$0] ?? $0 }.joined(separator: ";") : "",
                         lastOfExercise ? (e.notes ?? "") : "", s.note ?? "",
                         s.repsRight.map(String.init) ?? "", num(s.weightKgRight), effortRight ?? "",
                         firstRow(w, bi, ei, s) ? num(w.temperatureC.map { ($0 * 10).rounded() / 10 }) : "",
                         firstRow(w, bi, ei, s) ? num(w.humidity.map { ($0 * 100).rounded() }) : "",
                         firstRow(w, bi, ei, s) ? (w.weatherCondition ?? "") : "",
+                        num(s.cadenceRpm), num(s.targetLevel), num(s.targetCadenceRpm),
+                        lastOfExercise ? (e.painScore.map(String.init) ?? "") : "",
+                        lastOfExercise ? (e.painNextDay.map(String.init) ?? "") : "",
                     ])
                 }
             }
@@ -197,12 +202,15 @@ public enum ContextPack {
         public var planned: [String: DayPlan]
         /// A short note on a day ("physio 8 am"), by day key (Claude, 19 Dec).
         public var dayNotes: [String: String] = [:]
+        /// Weekly working-set targets per muscle (Claude, 20 Dec).
+        public var setTargets: [Muscle: WeeklySets.Target] = [:]
 
         public init(exportedAt: Date, equipment: [Equipment], library: ExerciseLibrary, workouts: [WorkoutRecord],
                     contextLog: (name: String, modified: Date?)? = nil, cardio: [Activity]? = nil, planned: [String: DayPlan] = [:],
-                    dayNotes: [String: String] = [:]) {
+                    dayNotes: [String: String] = [:], setTargets: [Muscle: WeeklySets.Target] = [:]) {
             self.exportedAt = exportedAt; self.equipment = equipment; self.library = library; self.workouts = workouts
             self.contextLog = contextLog; self.cardio = cardio; self.planned = planned; self.dayNotes = dayNotes
+            self.setTargets = setTargets
         }
     }
 
@@ -220,6 +228,9 @@ public enum ContextPack {
                 let about = [e.brand, e.model].compactMap { $0 }.joined(separator: " ")
                 if !about.isEmpty { line += ". \(about)" }
                 if let c = e.connectivity, !c.isEmpty { line += ". Connects: \(c)" }
+                if let r = e.forceRatio, abs(r - 1) > 0.01 {
+                    line += ". About \(PlanParser.format((r * 100).rounded() / 100)) kg at the handle or plate per stack kg (loads above are stack numbers)"
+                }
                 if let setups = e.setups, !setups.isEmpty {
                     line += ". Setups: " + setups.map { s in
                         var t = s.name
@@ -250,6 +261,7 @@ public enum ContextPack {
         if let cardio = input.cardio {
             out.append("- Latest Apple Health workout: " + (cardio.map(\.date).max().map(HistoryCSV.timestamp) ?? "none in the last year") + ".")
         }
+        out.append("Daily weight, HRV, resting heart rate and sleep from Apple Health: the get_recovery tool.")
         out.append("Generated data only. Training phase, goals and injury history live in your context log, which stays the authority.")
         // The log moved to a Google Doc (James, 18 Dec): name it, with no file date that goes stale.
         out.append("Context log: the Google Doc \"Health and Workout Context Log\" in Google Drive, Personal AI › Health and Workout.")
@@ -302,7 +314,73 @@ public enum ContextPack {
             }
             out.append("  - Recent: " + perf.joined(separator: " · "))
             if let pre = x.precautions, !pre.isEmpty { out.append("  - Precaution: \(pre)") }
+            // Claude, 20 Dec: one progression state and a "next time" every plan follows.
+            if let p = x.progression, !p.line.isEmpty { out.append("  - Progression: \(p.line)") }
+            if let n = x.nextTime, !n.isEmpty { out.append("  - Next time (the next plan must do this): \(n)") }
+            if let s = x.setup, !s.isEmpty { out.append("  - Setup: \(s.replacingOccurrences(of: "\n", with: " "))") }
         }
+
+        let stalls = recent.compactMap { x in Stalls.check(x, sessions: performances[x.name]!, equipment: input.equipment, now: now) }
+        if !stalls.isEmpty {
+            out += ["", "## Stalled exercises", "",
+                    "The same top set for 3+ sessions, or at the heaviest load the gym has for that way. Only these options exist here.", ""]
+            let (shown, rest) = Stalls.ranked(stalls)
+            out += Stalls.lines(shown)
+            // Named, not just counted (Claude, 20 Dec: "6 more holding steady" read as not stalled).
+            if !rest.isEmpty {
+                out.append("- Also stalled, for fewer sessions: " + rest.map(\.exercise).joined(separator: ", ")
+                           + ". Deal with the stalled exercises above first.")
+            }
+        }
+        // How long things take him (Claude, 20 Dec: estimates from his real time per set and changeover).
+        let pace = DurationModel.learn(input.workouts.filter { ($0.startedAt ?? .distantPast) >= now.addingTimeInterval(-183 * 86400) })
+        out += ["", "## How long his workouts take", "",
+                "From his own logged sets, last 6 months: each set takes about \(Int(pace.sameDefault.rounded())) s on top of the planned "
+                + "rest when it's the same exercise again, and \(Int(pace.changeDefault.rounded())) s when it's a new exercise (setting "
+                + "up weights, the app, gloves). Use these for EstMinutes; the app replaces it with its own estimate when he starts.", ""]
+        let timed = done.filter { $0.source == .app && $0.estimatedMinutes != nil && $0.endedAt != nil }.prefix(6)
+        for w in timed {
+            let actual = Int((w.endedAt!.timeIntervalSince(w.startedAt!) / 60).rounded())
+            out.append("- \(HistoryCSV.day(w.startedAt)) \(w.name): planned \(w.estimatedMinutes!) min, took \(actual) min")
+        }
+        // Indoor cardio sets with the machine's level and cadence, so Zone 2 can be compared over time (Claude, 20 Dec).
+        var machine: [String] = []
+        for w in done.prefix(40) where w.source != .fitbod {
+            for e in w.blocks.flatMap(\.exercises) {
+                guard let ref = input.library.match(e.exercise), ExerciseClass(ref).region == .cardio else { continue }
+                for s in e.sets where s.status == .completed && (s.durationS ?? 0) > 0 {
+                    let parts = [Optional("\(Int((s.durationS! / 60).rounded())) min"), s.resistanceLevel.map { "level \(PlanParser.format($0))" },
+                                 s.cadenceRpm.map { "\(Int($0.rounded())) rpm" }, s.distanceM.map { String(format: "%.2f km", $0 / 1000) },
+                                 s.avgHR.map { "avg HR \(Int($0.rounded()))" }].compactMap { $0 }
+                    machine.append("- \(HistoryCSV.day(w.startedAt)) \(ref.name)" + (e.equipment.map { " (\($0))" } ?? "") + ": " + parts.joined(separator: ", "))
+                }
+            }
+        }
+        if !machine.isEmpty {
+            out += ["", "## Cardio machine sets", "", "Timed sets on bikes and rowers logged in the app, newest first, with the level and "
+                    + "cadence he logged (plan them with TargetLevel and TargetCadenceRpm).", ""]
+            out += machine.prefix(15)
+        }
+        let pairs = SupersetHistory.lines(input.workouts, now: now)
+        if !pairs.isEmpty {
+            out += ["", "## Supersets, last 8 weeks", "",
+                    "Each pairing he's done, how often every set got done, and how long it took. Keep what works; the app warns "
+                    + "about shared dumbbells or one stack with two setups when a plan is saved (save_plan warnings).", ""]
+            out += pairs
+        }
+        // Pain watch (Claude, 20 Dec): the last 14 days per exercise, during (0-10) and the next morning.
+        let pain = PainLog.watch(input.workouts, library: input.library.exercises, now: now, calendar: c)
+        if !pain.isEmpty {
+            out += ["", "## Pain watch", "",
+                    "Exercises tagged Pain, scored, or pain-tracked (library painTracked) in the last 14 days, oldest to newest: "
+                    + "score during, then the next morning. The physio's limit is 2-3/10: back off anything flagged OVER or RISING "
+                    + "(scores going up session to session).", ""]
+            out += pain
+        }
+        out += ["", "## Working sets per muscle, last 7 days", "",
+                "Completed working sets: primary muscles count 1, secondary 0.5. Targets are his, set in the app or with edit_library "
+                + "(setting weeklySetTargets).", ""]
+        out += WeeklySets.lines(WeeklySets.compute(input.workouts, library: input.library, targets: input.setTargets, now: now))
 
         // Set to Avoid in the app, with his reason when he gave one in the exercise's notes (James, 18 Dec). The
         // Worker reads this list to turn back a plan that includes one.
