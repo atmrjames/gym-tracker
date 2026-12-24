@@ -105,6 +105,16 @@ final class WatchLink: NSObject {
     static func snapshot(_ w: Workout) -> WatchSnapshot {
         let order = w.executionOrder
         let rests = w.restsAfter()
+        // Last time's first working set, looked up once per exercise: it walks the exercise's whole history, and
+        // doing it twice for every set on every change made a long plan slow (14 Dec freeze).
+        var lastFirst: [PersistentIdentifier: WorkoutSet?] = [:]
+        func last(_ entry: WorkoutExercise?) -> WorkoutSet? {
+            guard let entry else { return nil }
+            if let hit = lastFirst[entry.persistentModelID] { return hit }
+            let found = entry.lastTime(excluding: w).sets.first
+            lastFirst[entry.persistentModelID] = found
+            return found
+        }
         let sets = order.map { s -> WatchSet in
             let entry = s.workoutExercise
             let siblings = entry?.orderedSets ?? []
@@ -115,15 +125,15 @@ final class WatchLink: NSObject {
                 label: (s.marker.isEmpty ? "Set" : s.kind.rawValue.capitalized + " set")
                     + " \((siblings.firstIndex { $0 === s } ?? 0) + 1) of \(siblings.count)",
                 target: SetRow.target(s), timed: timed,
-                reps: s.reps ?? s.targetRepsMin ?? entry?.lastTime(excluding: w).sets.first?.reps,
-                kg: s.weightKg ?? s.targetWeightKg ?? entry?.lastTime(excluding: w).sets.first?.weightKg,
+                reps: s.reps ?? s.targetRepsMin ?? (s.status == .planned ? last(entry)?.reps : nil),
+                kg: s.weightKg ?? s.targetWeightKg ?? (s.status == .planned ? last(entry)?.weightKg : nil),
                 seconds: s.durationS ?? s.targetDurationS, restS: rests[s.uid] ?? s.restSeconds,
                 status: WatchSet.Status(rawValue: s.statusRaw) ?? .planned,
                 precaution: entry?.exercise?.precautions, loads: loads,
                 symbol: entry?.exercise?.exerciseClass.symbol(name: entry?.exerciseName ?? ""))
         }
         return WatchSnapshot(workoutID: w.uid, name: w.title, startedAt: w.startedAt ?? .now, restEnds: w.restEndsAt,
-                             ended: w.status == .completed, sets: sets)
+                             ended: w.status == .completed, sets: sets, paused: w.pausedAt != nil)
     }
 }
 

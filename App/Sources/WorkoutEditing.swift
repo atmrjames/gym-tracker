@@ -274,6 +274,13 @@ struct SetEditor: View {
     private var eachSide: Bool { self.set.workoutExercise?.logsEachSide == true || self.set.repsRight != nil }
     private var inGroup: Bool { self.set.workoutExercise?.block.map { $0.kindRaw != BlockType.single.rawValue } ?? false }
 
+    /// 0:00 to 5:00 in 15 s steps, plus whatever the plan already gave.
+    private var restChoices: [Int] {
+        let steps = Array(stride(from: 0, through: 300, by: 15))
+        guard let r = set.restS, !steps.contains(r) else { return steps }
+        return (steps + [r]).sorted()
+    }
+
     private func int(_ path: ReferenceWritableKeyPath<WorkoutSet, Int?>) -> Binding<Double?> {
         Binding(get: { set[keyPath: path].map(Double.init) }, set: { set[keyPath: path] = $0.map { Int($0.rounded()) } })
     }
@@ -302,7 +309,11 @@ struct SetEditor: View {
                 }
                 }
                 Section {
-                    NumberField(label: "Rest after (seconds)", digits: 0, value: int(\.restS))
+                    // m:ss like everywhere else, not a count of seconds (James, 14 Dec).
+                    Picker("Rest after", selection: $set.restS) {
+                        Text("Usual").tag(Int?.none)
+                        ForEach(restChoices, id: \.self) { Text(Fmt.duration(Double($0))).tag(Int?.some($0)) }
+                    }
                 } footer: {
                     Text(inGroup ? "Blank uses the usual rest. Mid-round in a superset, blank or 0 means straight on to the next exercise; a number gives a rest between exercises."
                                  : "Blank uses the exercise's usual rest; 0 means no rest timer.")

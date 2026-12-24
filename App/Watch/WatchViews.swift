@@ -138,7 +138,8 @@ struct RestView: View {
     }
 }
 
-/// The set to do: adjust with the Digital Crown (tap reps or kg to choose which), then Log.
+/// The set to do: tap reps or kg to choose which, adjust with − and +, then Log. No Digital Crown: gloves turned it
+/// mid-set and changed the reps (James, 14 Dec).
 struct LogSetView: View {
     let workout: WatchWorkout
     let set: WatchSet
@@ -146,7 +147,6 @@ struct LogSetView: View {
     @State private var kgIndex = 0.0
     @State private var seconds = 0.0
     @State private var editingKg = false
-    @FocusState private var focused: Bool
 
     private var loads: [Double] {
         self.set.loads.isEmpty ? stride(from: 0, through: 300, by: 0.5).map { $0 } : set.loads
@@ -161,7 +161,6 @@ struct LogSetView: View {
                     Text(set.exercise).font(.headline).lineLimit(2)
                 }
                 Text(set.label + " · " + set.target).font(.caption2).foregroundStyle(.secondary).lineLimit(2)
-                if let p = set.precaution { Text(p).font(.caption2).foregroundStyle(.orange).lineLimit(3) }
                 HStack {
                     if set.timed {
                         value("\(Int(seconds)) s", selected: true)
@@ -170,9 +169,10 @@ struct LogSetView: View {
                         if let kg { value(Self.kg(kg), selected: editingKg).onTapGesture { editingKg = true } }
                     }
                 }
-                .focusable()
-                .focused($focused)
-                .digitalCrownRotation(crownBinding, from: 0, through: crownMax, by: 1, sensitivity: .low)
+                HStack {
+                    Button { nudge(-1) } label: { Image(systemName: "minus") }
+                    Button { nudge(1) } label: { Image(systemName: "plus") }
+                }
                 HStack {
                     Button { workout.log(set, reps: set.timed ? nil : Int(reps), kg: set.timed ? nil : kg, seconds: set.timed ? seconds : nil) }
                         label: { Label("Log", systemImage: "checkmark") }
@@ -185,14 +185,15 @@ struct LogSetView: View {
             reps = Double(set.reps ?? 0)
             seconds = (set.seconds ?? 60).rounded()
             if let target = set.kg { kgIndex = Double(loads.enumerated().min { abs($0.element - target) < abs($1.element - target) }?.offset ?? 0) }
-            focused = true
         }
     }
 
-    private var crownBinding: Binding<Double> {
-        self.set.timed ? $seconds : editingKg ? $kgIndex : $reps
+    /// One step of the chosen value: 5 s, the next available load, or one rep.
+    private func nudge(_ step: Double) {
+        if self.set.timed { seconds = min(max(seconds + step * 5, 0), 3600) }
+        else if editingKg { kgIndex = min(max(kgIndex.rounded() + step, 0), Double(loads.count - 1)) }
+        else { reps = min(max(reps + step, 0), 100) }
     }
-    private var crownMax: Double { self.set.timed ? 3600 : editingKg ? Double(loads.count - 1) : 100 }
 
     private func value(_ text: String, selected: Bool) -> some View {
         Text(text).font(.title3.monospacedDigit().bold())

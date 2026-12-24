@@ -63,6 +63,8 @@ final class Exporter {
 
     private var container: ModelContainer?
     private var pending: Task<Void, Never>?
+    /// A change came in while an export was running: export again once it's done.
+    private var again = false
     private let defaults = UserDefaults.standard
 
     private init() {
@@ -158,13 +160,22 @@ final class Exporter {
     }
 
     func exportNow() async {
-        guard let container, isSetUp, !running else { return }
+        guard let container, isSetUp else { return }
+        if running { again = true; return }
+        // Not mid-workout: the linked files live in Google Drive, and Session.end exports straight after.
+        let activeRaw = WorkoutStatus.active.rawValue
+        let active = (try? container.mainContext.fetchCount(FetchDescriptor<Workout>(predicate: #Predicate { $0.statusRaw == activeRaw }))) ?? 0
+        if active > 0 { return }
         running = true
-        defer { running = false }
+        again = false
+        defer {
+            running = false
+            if again { again = false; schedule() }
+        }
         let now = Date()
         let texts: [ExportFile: String]
         do {
-            texts = try await ExportBuilder.build(container, exportedAt: now, contextLog: contextLogInfo(),
+            texts = try await ExportBuilder.build(container, exportedAt: now, contextLog: await contextLogInfo(),
                                                                                     cardio: ActivityLog.shared.cardio)
         } catch {
             for file in ExportFile.allCases where fileNames[file] != nil { problems[file] = error.localizedDescription }
@@ -174,7 +185,7 @@ final class Exporter {
         var wroteAny = false
         for file in ExportFile.allCases where fileNames[file] != nil {
             if file == .legacy && !legacyEnabled { continue }
-            problems[file] = write(texts[file] ?? "", to: file)
+            problems[file] = await write(texts[file] ?? "", to: file)
             if problems[file] == nil { wroteAny = true }
             if problems[file] == nil, let name = fileNames[file], name.caseInsensitiveCompare(file.fileName) != .orderedSame {
                 // Linked before names were checked (OneDrive renamed it): still written, but your AI won't find it.
@@ -185,7 +196,7 @@ final class Exporter {
             lastExport = now
             defaults.set(now, forKey: "export.last")
         }
-        if problems.isEmpty { defaults.set(false, forKey: "export.dirty") }
+        if problems.isEmpty && !again { defaults.set(false, forKey: "export.dirty") }
     }
 
     /// At launch: export only if something changed that wasn't exported yet. A full export walks every workout,
@@ -195,7 +206,7 @@ final class Exporter {
     }
 
     /// Nil on success, else what went wrong.
-    private func write(_ text: String, to file: ExportFile) -> String? {
+    private func write(_ text: String, to file: ExportFile) async -> String? {
         do {
             guard let url = try resolve(file.rawValue) else { return "Pick the file again." }
             // A file renamed in OneDrive after linking can still resolve: show (and check) the name it has now.
@@ -206,7 +217,7 @@ final class Exporter {
             guard url.startAccessingSecurityScopedResource() else { return "No access to \(url.lastPathComponent). Pick it again." }
             defer { url.stopAccessingSecurityScopedResource() }
             // A file that can't be read is never overwritten: it might hold FitBod sessions the app doesn't have.
-            let existing = try Self.coordinatedRead(url)
+            let existing = try await Self.offMain { try Self.coordinatedRead(url) }
             guard file.isOwnContent(existing) else {
                 return "\(url.lastPathComponent) now holds other content, so it wasn't overwritten."
             }
@@ -225,7 +236,7 @@ final class Exporter {
                 }
                 overwriteLegacyOnce = false
             }
-            if existing != text { try Self.coordinatedWrite(text, to: url) }
+            if existing != text { try await Self.offMain { try Self.coordinatedWrite(text, to: url) } }
             if file == .legacy {
                 // Remember the sessions the app wrote, so editing or deleting one later isn't mistaken for FitBod's.
                 let dates = Set(((try? FitBod.parse(text)) ?? []).map(\.date))
@@ -237,16 +248,22 @@ final class Exporter {
         }
     }
 
-    func contextLogInfo() -> (name: String, modified: Date?)? {
+    func contextLogInfo() async -> (name: String, modified: Date?)? {
         guard let url = try? resolve("contextLog"), url.startAccessingSecurityScopedResource() else { return nil }
         defer { url.stopAccessingSecurityScopedResource() }
-        let modified = try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+        let modified = try? await Self.offMain { try url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate }
         return (url.lastPathComponent, modified)
+    }
+
+    /// File coordination waits for the file's provider (Google Drive), which can take seconds: on the main thread
+    /// that froze the app mid-workout and iOS killed it (14 Dec, watchdog 0x8BADF00D in coordinatedRead).
+    nonisolated static func offMain<T: Sendable>(_ work: @escaping @Sendable () throws -> T) async throws -> T {
+        try await Task.detached(priority: .utility) { try work() }.value
     }
 
     // MARK: Files
 
-    static func coordinatedRead(_ url: URL) throws -> String {
+    nonisolated static func coordinatedRead(_ url: URL) throws -> String {
         var result: Result<String, Error> = .success("")
         var coordinatorError: NSError?
         NSFileCoordinator().coordinate(readingItemAt: url, options: [], error: &coordinatorError) { source in
@@ -257,7 +274,7 @@ final class Exporter {
     }
 
     /// Written whole to a temporary file and swapped in, so a failed write never leaves half a file.
-    static func coordinatedWrite(_ text: String, to url: URL) throws {
+    nonisolated static func coordinatedWrite(_ text: String, to url: URL) throws {
         var writeError: Error?
         var coordinatorError: NSError?
         NSFileCoordinator().coordinate(writingItemAt: url, options: .forReplacing, error: &coordinatorError) { target in

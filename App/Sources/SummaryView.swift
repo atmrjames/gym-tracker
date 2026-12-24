@@ -13,7 +13,8 @@ extension Workout {
         }
         let entries = orderedBlocks.flatMap(\.orderedExercises)
         var summary = WorkoutSummary(
-            name: sourceRaw == WorkoutSource.fitbod.rawValue ? "" : name, startedAt: startedAt, endedAt: endedAt,
+            name: sourceRaw == WorkoutSource.fitbod.rawValue ? "" : name, startedAt: startedAt,
+            endedAt: endedAt.map { $0.addingTimeInterval(-(pausedS ?? 0)) },   // paused time isn't workout time
             sessionRPE: sessionRPE, notes: notes, estimatedMinutes: estimatedMinutes,
             exercises: entries.map { e in
                 // Earlier completed workouts with this exercise, whichever app logged them, grouped per workout so a
@@ -54,7 +55,6 @@ struct SummarySections<Exercises: View>: View {
     @ViewBuilder var exercises: Exercises
     @Environment(\.modelContext) private var context
     @State private var copied = false
-    @State private var notes = ""
     @State private var calories: Double?
     @State private var weatherProblem: String?
     @FocusState private var editingNotes: Bool
@@ -87,7 +87,6 @@ struct SummarySections<Exercises: View>: View {
                 info("Muscles", "figure.strengthtraining.traditional", s.musclesWorked.map(\.displayName).joined(separator: ", "))
             }
         }
-        .onAppear { notes = workout.notes ?? "" }
         .task(id: workout.uid) { weatherProblem = await WorkoutWeather.fill(workout, context) }
         .task(id: workout.healthKitWorkoutID) {
             // A workout the Watch recorded reaches the iPhone's Health a little after it ends: keep looking.
@@ -108,7 +107,9 @@ struct SummarySections<Exercises: View>: View {
         Section("Heart rate") { HeartRateChart(workout: workout) }
         Section("Effort") { effort }
         Section("Notes") {
-            TextField("How it went, anything to change", text: $notes, axis: .vertical)
+            // Bound straight to the workout: a List drops and rebuilds rows as they scroll, and a copy in @State
+            // was reset from the saved value when the top section came back, losing what was typed (14 Dec).
+            TextField("How it went, anything to change", text: notesBinding, axis: .vertical)
                 .lineLimit(2...6).focused($editingNotes)
                 .onChange(of: editingNotes) { _, editing in if !editing { saveNotes() } }
         }
@@ -164,11 +165,16 @@ struct SummarySections<Exercises: View>: View {
         LabeledContent { Text(value) } label: { Label(title, systemImage: icon) }
     }
 
+    private var notesBinding: Binding<String> {
+        Binding(get: { workout.notes ?? "" }, set: { workout.notes = $0.isEmpty ? nil : $0; copied = false })
+    }
+
     private func saveNotes() {
-        let trimmed = notes.trimmingCharacters(in: .whitespacesAndNewlines)
-        let value = trimmed.isEmpty ? nil : trimmed
-        guard value != workout.notes else { return }
-        workout.notes = value
+        if !editingNotes {   // trimming mid-typing would eat the space just typed
+            let trimmed = (workout.notes ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            workout.notes = trimmed.isEmpty ? nil : trimmed
+        }
+        guard context.hasChanges else { return }
         try? context.save()
         Exporter.shared.schedule()
         copied = false

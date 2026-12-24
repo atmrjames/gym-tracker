@@ -190,7 +190,7 @@ final class CloudSync {
     }
 
     private func uploadContext(_ container: ModelContainer) async throws {
-        let markdown = try await ExportBuilder.context(container, contextLog: Exporter.shared.contextLogInfo(),
+        let markdown = try await ExportBuilder.context(container, contextLog: await Exporter.shared.contextLogInfo(),
                                                        cardio: ActivityLog.shared.cardio)
         // The pack carries the time it was made, which changes every time: compare without that line.
         let fingerprint = SyncFingerprint.of(markdown.split(separator: "\n").filter { !$0.hasPrefix("- Generated:") }.joined(separator: "\n"))
