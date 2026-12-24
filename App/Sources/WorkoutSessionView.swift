@@ -564,7 +564,7 @@ struct WorkoutBar: View {
                             .monospacedDigit()
                             // When it should finish at his usual pace (James, 15 Dec: predict the session's length).
                             // "Per hand" down here, so the numbers keep their room (James, 18 Dec).
-                            Text([next.setLabel, next.perHand && next.targetWeightKg != nil ? "per hand" : nil, state.finish.map { "done ~" + $0.formatted(date: .omitted, time: .shortened) }]
+                            Text([next.setLabel, next.perHand && (next.weightKg ?? next.targetWeightKg) != nil ? "per hand" : nil, state.finish.map { "done ~" + $0.formatted(date: .omitted, time: .shortened) }]
                                 .compactMap { $0 }.joined(separator: " · "))
                                 .font(.caption.bold()).opacity(0.8)
                         }
@@ -1507,12 +1507,15 @@ struct SetRow: View {
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
+    /// What a set is to be done at: the plan's numbers, or what they've been changed to (James, 24 Dec: the floating bar
+    /// kept the planned reps). The bar, Watch, Lock Screen and AirPods voice all say this.
     static func target(_ s: WorkoutSet, rir: Bool = true, hand: Bool = true) -> String {
         var parts: [String] = []
-        if let lo = s.targetRepsMin { parts.append(lo == (s.targetRepsMax ?? lo) ? "\(lo) reps" : "\(lo)-\(s.targetRepsMax!) reps") }
-        if let kg = s.targetWeightKg { parts.append(Fmt.kg(kg) + (s.perHand && hand ? " per hand" : "")) }
+        if let now = s.reps, now != s.targetRepsTop { parts.append("\(now) reps") }
+        else if let lo = s.targetRepsMin { parts.append(lo == (s.targetRepsMax ?? lo) ? "\(lo) reps" : "\(lo)-\(s.targetRepsMax!) reps") }
+        if let kg = s.weightKg ?? s.targetWeightKg { parts.append(Fmt.kg(kg) + (s.perHand && hand ? " per hand" : "")) }
         // A stretch is a hold, not a timer (James, 20 Dec): "Hold 30 s", not a clock.
-        if let d = s.targetDurationS { parts.append(s.isStretch ? "Hold \(Int(d.rounded())) s" : Fmt.duration(d)) }
+        if let d = s.isTimed ? s.durationS ?? s.targetDurationS : s.targetDurationS { parts.append(s.isStretch ? "Hold \(Int(d.rounded())) s" : Fmt.duration(d)) }
         if let l = s.targetLevel { parts.append("level " + PlanParser.format(l)) }
         if let c = s.targetCadenceRpm { parts.append("\(Int(c.rounded())) rpm") }
         if rir, let r = s.targetRIR { parts.append("RIR \(r)") }
