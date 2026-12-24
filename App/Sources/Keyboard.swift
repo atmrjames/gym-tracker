@@ -33,6 +33,12 @@ final class KeyboardDismisser: NSObject, UIGestureRecognizerDelegate {
     }
 
     func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+        // An alert moves as the keyboard goes, so its Save missed the first tap (18 Dec).
+        var responder: UIResponder? = touch.view
+        while let r = responder {
+            if r is UIAlertController { return false }
+            responder = r.next
+        }
         var view = touch.view
         while let v = view {
             if v is UITextField || v is UITextView { return false }

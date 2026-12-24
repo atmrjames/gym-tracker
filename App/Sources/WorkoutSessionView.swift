@@ -90,7 +90,7 @@ struct WorkoutSessionView: View {
                     if blocks.count > 1 {
                         Text("Warm-up")
                     } else if let block = blocks.first, block.kindRaw != BlockType.single.rawValue {
-                        Text("\(block.kindRaw.capitalized) · \(block.rounds) round\(block.rounds == 1 ? "" : "s")")
+                        Text(block.heading)
                             .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading).contentShape(.rect)
                             // Held and dragged, the whole superset moves together.
                             .gesture(HoldAndDrag(entry: block.orderedExercises.first, whole: true, workout: workout, reorder: reorder, context: context))
@@ -129,17 +129,7 @@ struct WorkoutSessionView: View {
             } else if active, !keyboardUp || workout.pausedAt != nil || countdown.running(in: workout) != nil {
                 // Whatever the bar shows (paused, a timed set, a rest, a set), swiping it up grows it to fill the
                 // screen (James, 17 Dec). It stays under the keyboard rather than riding up with it (James, 15 Dec).
-                Group {
-                    if workout.pausedAt != nil {
-                        PausedBanner(workout: workout)
-                    } else if let set = countdown.running(in: workout) {
-                        CountdownBanner(set: set, workout: workout)
-                    } else {
-                        WorkoutBar(workout: workout, open: { scrollRequest += 1 }, end: { Session.end(workout, context) }, endReminder: endReminder)
-                            .id(focusing)   // an RIR finished in full screen isn't asked again here
-                    }
-                }
-                .overlay(alignment: .top) { Capsule().fill(.white.opacity(0.5)).frame(width: 36, height: 5).padding(.top, 6).allowsHitTesting(false) }
+                bar
                 .simultaneousGesture(DragGesture(minimumDistance: 15).onEnded { v in if v.translation.height < -40 { expand() } })
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { barFrame = $0 }
                 .opacity(focusing ? 0 : 1)
@@ -149,7 +139,7 @@ struct WorkoutSessionView: View {
         .overlay { if reorder.dragging != nil { ReorderPanel(reorder: reorder).transition(.opacity) } }
         .animation(.easeOut(duration: 0.15), value: reorder.dragging != nil)
         .scrollDismissesKeyboard(.interactively)
-        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in keyboardUp = true }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in if !NotePrompt.showing { keyboardUp = true } }
         .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in keyboardUp = false }
         .navigationTitle(workout.title)
         .navigationBarTitleDisplayMode(.inline)
@@ -220,7 +210,7 @@ struct WorkoutSessionView: View {
         }
         .safeAreaInset(edge: .top, spacing: 0) { MachineStrip() }
         .fullScreenCover(isPresented: $focusing) {
-            FocusView(workout: workout, bar: barFrame.insetBy(dx: 16, dy: 2), endReminder: endReminder,
+            FocusView(workout: workout, bar: barFrame, small: AnyView(bar), endReminder: endReminder,
                       close: { instantly { focusing = false } },
                       end: { instantly { focusing = false }; Session.end(workout, context) })
                 .presentationBackground(.clear)
@@ -247,6 +237,21 @@ struct WorkoutSessionView: View {
         var t = Transaction()
         t.disablesAnimations = true
         withTransaction(t, change)
+    }
+
+    /// The floating bar: full screen draws it too, as it grows out of it and shrinks back.
+    private var bar: some View {
+        Group {
+            if workout.pausedAt != nil {
+                PausedBanner(workout: workout)
+            } else if let set = countdown.running(in: workout) {
+                CountdownBanner(set: set, workout: workout)
+            } else {
+                WorkoutBar(workout: workout, open: { scrollRequest += 1 }, end: { Session.end(workout, context) }, endReminder: endReminder)
+                    .id(focusing)   // an RIR finished in full screen isn't asked again here
+            }
+        }
+        .overlay(alignment: .top) { Capsule().fill(.white.opacity(0.5)).frame(width: 36, height: 5).padding(.top, 6).allowsHitTesting(false) }
     }
 
     private func expand() { hideKeyboard(); instantly { focusing = true } }
@@ -277,7 +282,7 @@ struct PlannedBar: View {
     @Environment(\.modelContext) private var context
 
     var body: some View {
-        let entries = workout.orderedBlocks.flatMap(\.orderedExercises)
+        let entries = workout.workingEntries   // as Home's card counts them: warm-ups left out
         let working = entries.flatMap(\.orderedSets).filter { $0.kind == .working }.count
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 2) {
@@ -495,7 +500,7 @@ struct FeedbackLine: View {
         Button(action: edit) {
             HStack(spacing: 6) {
                 Image(systemName: "checkmark.circle.fill")
-                Text(([entry.exerciseName] + Session.feedbackText(entry)).joined(separator: " · ")).lineLimit(2).multilineTextAlignment(.leading)
+                Text(([entry.exerciseName] + Session.feedbackText(entry) + [entry.notes].compactMap { $0 }).joined(separator: " · ")).lineLimit(2).multilineTextAlignment(.leading)
                 Image(systemName: "pencil").opacity(0.7)
             }
             .font(.subheadline.weight(.semibold)).opacity(0.9).contentShape(.rect)
@@ -522,33 +527,22 @@ struct RIRPanel: View {
             Text("RIR · \(entry.exerciseName)").font(.headline).lineLimit(1)
         }
         // Once picked, the buttons fold to the choice, so he can see what he picked; tap it to change (James,
-        // 17 Dec). Picking a quick note closes the panel (James, 16 Dec); FeedbackLine then shows both.
-        let picked = [(false, entry.effortRPE), (true, entry.logsEachSide ? entry.effortRPERight : nil)].filter { $0.1 != nil }
-        if !picked.isEmpty {
-            HStack(spacing: 8) {
-                ForEach(picked, id: \.0) { right, rpe in
-                    Button { Session.setEffort(rir: nil, right: right, entry, context) } label: {
-                        Label(Session.rirText(rpe ?? 10) + (entry.logsEachSide ? right ? " R" : " L" : ""), systemImage: "checkmark")
-                            .font(.headline).padding(.horizontal, 14).padding(.vertical, 8)
-                            .foregroundStyle(Color.green).background(Color.white, in: .capsule)
-                    }
-                    .accessibilityHint("Tap to change")
-                }
-            }
-        }
-        if entry.logsEachSide {
-            if entry.effortRPE == nil { rirButtons(entry, right: false, label: "L") }
-            if entry.effortRPERight == nil { rirButtons(entry, right: true, label: "R") }
-        } else if entry.effortRPE == nil {
-            rirButtons(entry, right: false, label: nil)
-        }
+        // 17 Dec). It keeps their place and height (James, 18 Dec).
+        rir(right: false, label: entry.logsEachSide ? "L" : nil)
+        if entry.logsEachSide { rir(right: true, label: "R") }
+        // As many quick notes as apply, or one of his own from the pencil (James, 18 Dec); Done closes the panel.
         ScrollView(.horizontal, showsIndicators: false) {
             HStack {
+                Button { NotePrompt.ask(entry, context) } label: {
+                    Image(systemName: "pencil").font(.subheadline.weight(.bold)).padding(.horizontal, 12).padding(.vertical, 7)
+                        .foregroundStyle(entry.notes == nil ? .white : Color.green)
+                        .background(entry.notes == nil ? Color.white.opacity(0.2) : Color.white, in: .capsule)
+                }
+                .accessibilityLabel(entry.notes == nil ? "Write a note" : "Edit the note")
                 ForEach(Session.feedbackTags, id: \.self) { tag in
                     let on = entry.feedbackTags.contains(tag)
                     Button {
                         Session.toggle(tag: tag, entry, context)
-                        if Session.awaitingRIR(workout) == nil { close() }
                     } label: {
                         Text(tag).font(.subheadline.weight(.semibold)).padding(.horizontal, 12).padding(.vertical, 7)
                             .foregroundStyle(on ? Color.green : .white)
@@ -557,11 +551,28 @@ struct RIRPanel: View {
                 }
             }
         }
+        if let note = entry.notes { Label(note, systemImage: "note.text").font(.subheadline).lineLimit(2).opacity(0.9) }
         if Session.awaitingRIR(workout) == nil {
             Button { close() } label: {
                 Text("Done").font(.headline).frame(maxWidth: .infinity).padding(.vertical, 10)
             }
             .buttonStyle(BarButtonStyle(colour: .green))
+        }
+    }
+
+    @ViewBuilder private func rir(right: Bool, label: String?) -> some View {
+        if let rpe = right ? entry.effortRPERight : entry.effortRPE {
+            HStack(spacing: 8) {
+                if let label { Text(label).font(.headline).frame(width: 18) }
+                Button { Session.setEffort(rir: nil, right: right, entry, context) } label: {
+                    Label(Session.rirText(rpe), systemImage: "checkmark").font(.title3.bold().monospacedDigit())
+                        .padding(.horizontal, 18).frame(minHeight: 46)
+                        .foregroundStyle(Color.green).background(Color.white, in: .rect(cornerRadius: 12))
+                }
+                .accessibilityHint("Tap to change")
+            }
+        } else {
+            rirButtons(entry, right: right, label: label)
         }
     }
 
@@ -766,11 +777,11 @@ struct ExerciseHeader: View {
     /// In the compact view: the sets summed up, under the name.
     var summary: String? = nil
     @Environment(\.modelContext) private var context
-    @State private var showInfo = false
+    @State private var info: ExerciseInfoSheet.Part?
+    @State private var history = false
+    @AppStorage("workout.compact") private var compact = false
     @State private var swapping = false
     @State private var pickingRest = false
-    @State private var noting = false
-    @State private var noteText = ""
     @State private var library = ExerciseLibrary()
     @Environment(\.reorder) private var reorder
     /// Last time's working sets: looked up once when the row appears, not on every redraw while scrolling.
@@ -801,27 +812,36 @@ struct ExerciseHeader: View {
                     .accessibilityLabel(entry.logsEachSide ? "Logging each side separately" : "Log each side separately")
                 }
                 if hasInfo {
-                    Button { showInfo = true } label: {
+                    Button { info = .all } label: {
                         Image(systemName: "info.circle").font(.title3).foregroundStyle(precaution != nil ? Color.orange : Color.accentColor)
                     }
                     .accessibilityLabel("Tips and precautions")
-                    // A system popover from the button, only as big as its text: it grows out smoothly where the
-                    // full-screen card stuttered (James, 16 Dec).
-                    .popover(isPresented: $showInfo) {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text(entry.exerciseName).font(.headline).padding([.horizontal, .top])
-                            ScrollView { info(precaution) }.scrollBounceBehavior(.basedOnSize).frame(maxHeight: 420)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                        .frame(width: 330)
-                        .presentationCompactAdaptation(.popover)
-                    }
                 }
                 Menu {
                     Button("Add ramp set", systemImage: "stairs") { WorkoutEdit.addSet(to: entry, kind: .ramp, context); LiveWorkout.update(workout) }
                     Button("Add set", systemImage: "plus") { WorkoutEdit.addSet(to: entry, kind: .working, context); LiveWorkout.update(workout) }
                     // A note for this exercise, shown under it and gathered in the summary (James, 15 Dec).
-                    Button(entry.notes == nil ? "Add note" : "Edit note", systemImage: "note.text") { noteText = entry.notes ?? ""; noting = true }
+                    Button(entry.notes == nil ? "Add note" : "Edit note", systemImage: "note.text") { NotePrompt.ask(entry, context) }
+                    // About the exercise itself (James, 18 Dec).
+                    Section {
+                        if let exercise = entry.exercise {
+                            Button("Exercise history", systemImage: "clock.arrow.circlepath") { history = true }
+                            Menu {
+                                Picker("Priority", selection: Binding(get: { exercise.priority }, set: {
+                                    exercise.priority = $0
+                                    try? context.save()
+                                    Exporter.shared.schedule()
+                                })) {
+                                    Text("Preferred").tag(ExercisePreference.preferred.rawValue)
+                                    Text("Normal").tag("")
+                                    Text("Low priority").tag(ExercisePreference.low.rawValue)
+                                }
+                            } label: { Label("Priority", systemImage: "star") }
+                        }
+                        Button("Instructions", systemImage: "list.bullet.clipboard") { info = .instructions }
+                        Button("Target muscles", systemImage: "figure.arms.open") { info = .muscles }
+                        Button("Equipment used", systemImage: "dumbbell") { info = .equipment }
+                    }
                     if workout.status != .completed && entry.orderedSets.contains(where: { $0.status == .planned }) {
                         // Swap for another exercise (James, 12 Dec), e.g. when the machine is taken.
                         Button("Swap exercise", systemImage: "arrow.triangle.2.circlepath") { swapping = true }
@@ -852,7 +872,8 @@ struct ExerciseHeader: View {
             if let summary, !summary.isEmpty {
                 Text(summary).font(.subheadline.monospacedDigit()).lineLimit(2)
             }
-            if !last.sets.isEmpty {
+            // Not in the compact view (James, 18 Dec).
+            if !compact, !last.sets.isEmpty {
                 Label("\(last.date.map { $0.formatted(Date.FormatStyle.dateTime.day().month().withYear(unlessThisYear: $0)) } ?? "Last time"): "
                       + last.sets.map(\.summary).joined(separator: ", "), systemImage: "clock.arrow.circlepath")
                     .font(.footnote).foregroundStyle(.secondary)
@@ -865,16 +886,8 @@ struct ExerciseHeader: View {
         // Press and hold, then drag: it can go anywhere, in or out of a superset (James, 14, 15 and 17 Dec).
         .gesture(HoldAndDrag(entry: entry, whole: false, workout: workout, reorder: reorder, context: context))
         .task(id: entry.exerciseName) { last = entry.lastTime(excluding: workout) }
-        .alert(entry.exerciseName, isPresented: $noting) {
-            TextField("Note", text: $noteText)
-            Button("Save") {
-                let t = noteText.trimmingCharacters(in: .whitespacesAndNewlines)
-                entry.notes = t.isEmpty ? nil : t
-                try? context.save()
-                Exporter.shared.schedule()
-            }
-            Button("Cancel", role: .cancel) {}
-        } message: { Text("A note for this exercise. It's added to the summary.") }
+        .sheet(item: $info) { ExerciseInfoSheet(entry: entry, part: $0) }
+        .sheet(isPresented: $history) { if let e = entry.exercise { ExerciseHistorySheet(exercise: e) } }
         .sheet(isPresented: $pickingRest) {
             DurationPickerSheet(title: "Rest before next exercise", seconds: entry.orderedSets.first { $0.kind == .working }?.restS ?? 0, maxSeconds: Limits.restS) {
                 Session.setRest($0, entry: entry, ramps: false, context); LiveWorkout.update(workout)
@@ -884,17 +897,6 @@ struct ExerciseHeader: View {
             NavigationStack { SwapExercisePicker(entry: entry, library: library) }
                 .task { library = (try? GymStore(context).library()) ?? ExerciseLibrary() }
         }
-    }
-
-    private func info(_ precaution: String?) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            if let p = precaution { Label(p, systemImage: "exclamationmark.triangle").foregroundStyle(.orange) }
-            if let cue = entry.cue { Label(cue, systemImage: "lightbulb") }
-            if let progression = entry.progression { Label(progression, systemImage: "chart.line.uptrend.xyaxis").foregroundStyle(.secondary) }
-        }
-        .font(.body)
-        .padding()
-        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
@@ -919,12 +921,16 @@ struct ExerciseFeedback: View {
             let chosen = Session.feedbackTags.filter { entry.feedbackTags.contains($0) }
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack {
+                    Button { NotePrompt.ask(entry, context) } label: { Image(systemName: "pencil") }
+                        .buttonStyle(.bordered).tint(entry.notes == nil ? Color.gray : Color.accentColor).font(.caption)
+                        .accessibilityLabel(entry.notes == nil ? "Write a note" : "Edit the note")
                     if chosen.isEmpty || tagsOpen {
+                        // As many as apply (James, 18 Dec): the list stays open until the tick.
                         ForEach(Session.feedbackTags, id: \.self) { tag in
                             let on = entry.feedbackTags.contains(tag)
                             Button(tag) {
+                                tagsOpen = true
                                 Session.toggle(tag: tag, entry, context)
-                                withAnimation(.snappy) { tagsOpen = false }
                             }
                             .buttonStyle(.bordered).tint(on ? Color.accentColor : Color.gray).font(.caption)
                         }
@@ -935,6 +941,9 @@ struct ExerciseFeedback: View {
                         }
                     }
                 }
+            }
+            if tagsOpen && !chosen.isEmpty {
+                Button("Done", systemImage: "checkmark") { withAnimation(.snappy) { tagsOpen = false } }.font(.footnote.weight(.semibold))
             }
         }
         .buttonStyle(.borderless)
@@ -1441,7 +1450,7 @@ struct TimelineRows: View {
             } header: {
                 if compact, let block = card.chunks.first?.entry.block {
                     if block.kindRaw != BlockType.single.rawValue {
-                        Text("\(block.kindRaw.capitalized) · \(block.rounds) round\(block.rounds == 1 ? "" : "s")")
+                        Text(block.heading)
                     } else if card.chunks.count > 1 {
                         Text("Warm-up")
                     }

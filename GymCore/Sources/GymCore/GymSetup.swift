@@ -207,7 +207,7 @@ public struct ExerciseLibrary: Sendable {
         }
     }
 
-    static func key(_ name: String) -> String {
+    public static func key(_ name: String) -> String {
         name.lowercased().split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
     }
 

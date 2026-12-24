@@ -23,27 +23,13 @@ struct HomeView: View {
     var body: some View {
         NavigationStack(path: $path) {
             List {
-                ClaudePlanSection()
+                NextPlanSection(planned: planned, live: inProgress.first)
                 CycleSection(log: activity)
                 RecoverySection(log: activity)
                 if !inProgress.isEmpty {
                     Section("In progress") {
                         ForEach(inProgress) { w in
                             NavigationLink(value: w) { Label(w.title, systemImage: "figure.strengthtraining.traditional") }
-                        }
-                    }
-                }
-                if !planned.isEmpty {
-                    Section("Planned") {
-                        ForEach(planned) { w in
-                            NavigationLink(value: w) { WorkoutRow(workout: w) }
-                        }
-                        .onDelete { offsets in
-                            let doomed = offsets.map { planned[$0] }
-                            Background.delete {
-                                for w in doomed { context.delete(w) }
-                                try? context.save()
-                            }
                         }
                     }
                 }
@@ -134,6 +120,8 @@ struct HomeView: View {
     /// an empty workout. A plan already done or under way isn't started again.
     private func startTapped() {
         if let live = inProgress.first { path = NavigationPath([live]); return }
+        // Today's plan already opened or changed here: its card is at the top of Home, so Start means that one.
+        if let w = planned.first(where: { PlanDay($0.plannedFor) == .today }) { path = NavigationPath([w]); return }
         // A plan Claude sent for today (or undated) comes first: it's newer than anything left on the clipboard.
         if let offer = CloudSync.shared.planForToday() {
             if alreadyStarted(offer.csv) {
@@ -503,73 +491,5 @@ struct DayPlanMenuItems: View {
             Divider()
             Button("Clear plan", systemImage: "xmark", role: .destructive) { withAnimation { store.set(nil, for: day) } }
         }
-    }
-}
-
-/// The next workout Claude has lined up (James, 16 Dec), above the streak: what it is at a glance, with View to
-/// see it all and change it before saving (the plan preview), and Start to go now.
-struct ClaudePlanSection: View {
-    @State private var sync = CloudSync.shared
-    @Environment(AppRouter.self) private var router
-
-    var body: some View {
-        if let offer = sync.nextPlan() {
-            let summary = Self.summary(offer)
-            Section {
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack(alignment: .firstTextBaseline) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("FROM CLAUDE · " + Self.when(offer).uppercased())
-                                .font(.caption.weight(.heavy)).foregroundStyle(.tint)
-                            Text(summary.name ?? offer.name ?? "Next workout").font(.title3.bold())
-                        }
-                        Spacer()
-                        if let m = summary.minutes { Text("~\(m) min").font(.subheadline.monospacedDigit()).foregroundStyle(.secondary) }
-                    }
-                    if !summary.exercises.isEmpty {
-                        Text("\(summary.exercises.count) exercises · \(summary.workingSets) working sets").font(.subheadline.weight(.semibold))
-                        Text(summary.exercises.joined(separator: ", ")).font(.subheadline).foregroundStyle(.secondary).lineLimit(3)
-                    }
-                    if let note = offer.note, !note.isEmpty {
-                        Text(note).font(.footnote).foregroundStyle(.secondary).lineLimit(3)
-                    }
-                    HStack(spacing: 10) {
-                        Button {
-                            router.pendingPlan = PendingPlan(text: offer.csv, cloudPlanID: offer.planId)
-                        } label: {
-                            Label("View and edit", systemImage: "list.bullet.rectangle").frame(maxWidth: .infinity)
-                        }
-                        .buttonStyle(.bordered)
-                        Button {
-                            router.pendingPlan = PendingPlan(text: offer.csv, autoStart: true, cloudPlanID: offer.planId)
-                        } label: {
-                            Label("Start now", systemImage: "play.fill").frame(maxWidth: .infinity)
-                        }
-                        .buttonStyle(.borderedProminent)
-                    }
-                    .font(.headline)
-                }
-                .padding(.vertical, 4)
-            }
-        }
-    }
-
-    static func when(_ offer: SyncPlanOffer) -> String {
-        let cal = Calendar.current
-        let parts = (offer.workoutDate ?? "").split(separator: "-").compactMap { Int($0) }
-        guard parts.count == 3, let date = cal.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2])) else { return "Next" }
-        if cal.isDateInToday(date) { return "Today" }
-        if cal.isDateInTomorrow(date) { return "Tomorrow" }
-        return date.formatted(.dateTime.weekday(.wide).day().month())
-    }
-
-    /// Name, exercises in order (warm-ups left out), working sets and minutes, from the plan's CSV.
-    static func summary(_ offer: SyncPlanOffer) -> (name: String?, exercises: [String], workingSets: Int, minutes: Int?) {
-        guard let plan = PlanParser.parse(offer.csv).plan else { return (nil, [], 0, nil) }
-        var seen: [String] = []
-        for r in plan.rows where r.setType == .working || r.setType == .ramp {
-            if !seen.contains(r.exercise) { seen.append(r.exercise) }
-        }
-        return (plan.workoutName, seen, plan.rows.filter { $0.setType == .working }.count, plan.estMinutes)
     }
 }

@@ -7,7 +7,9 @@ import GymStore
 struct LibraryView: View {
     @Query(sort: \Exercise.name) private var exercises: [Exercise]
     @State private var search = ""
-    @AppStorage("library.sort") private var sort = Sort.used
+    /// Name order to start with, so every exercise is where its letter is (James, 18 Dec); a new key, so it applies
+    /// to a list last left in another order.
+    @AppStorage("library.order") private var sort = Sort.name
     @State private var muscle: Muscle?
     /// Opened filtered to a muscle, from the recovery map (James, 15 Dec).
     init(muscle: Muscle? = nil) { _muscle = State(initialValue: muscle) }
@@ -51,17 +53,7 @@ struct LibraryView: View {
         }
     }
 
-    var body: some View {
-        // Pushed from Settings (James, 12 Dec: no tab bar), inside its navigation stack.
-        Group {
-            List {
-                if filtered {
-                    // Plain to see and one tap away (James, 11 Dec): the toolbar icon alone was easy to miss.
-                    Button { muscle = nil; region = nil; pattern = nil } label: {
-                        Label("Clear filters", systemImage: "xmark.circle.fill")
-                    }
-                }
-                ForEach(shown) { e in
+    private func row(_ e: Exercise) -> some View {
                 NavigationLink(value: e) {
                     HStack(spacing: 10) {
                     ExerciseIcon(exercise: e, name: e.name)
@@ -86,8 +78,28 @@ struct LibraryView: View {
                     }
                     }
                 }
+    }
+
+    var body: some View {
+        // Pushed from Settings (James, 12 Dec: no tab bar), inside its navigation stack.
+        Group {
+            List {
+                if filtered {
+                    // Plain to see and one tap away (James, 11 Dec): the toolbar icon alone was easy to miss.
+                    Button { muscle = nil; region = nil; pattern = nil } label: {
+                        Label("Clear filters", systemImage: "xmark.circle.fill")
+                    }
+                }
+                // Letters down the right edge to run a finger along, in name order (James, 18 Dec).
+                if sort == .name && search.isEmpty {
+                    ForEach(Letters.grouped(shown, by: \.name), id: \.letter) { g in
+                        Section(g.letter) { ForEach(g.items) { row($0) } }.sectionIndexLabel(Text(g.letter))
+                    }
+                } else {
+                    ForEach(shown) { row($0) }
                 }
             }
+            .listSectionIndexVisibility(sort == .name && search.isEmpty ? .visible : .hidden)
             .searchable(text: $search, prompt: "Exercise or muscle")
             .task { await activity.refresh(context.container) }
             .navigationTitle(title)
@@ -116,6 +128,19 @@ struct LibraryView: View {
             // A muscle already sits in one type (upper, lower, core), so the two filters replace each other.
             .onChange(of: muscle) { _, m in if m != nil { region = nil } }
             .onChange(of: region) { _, r in if r != nil { muscle = nil } }
+        }
+    }
+}
+
+/// A list cut up by first letter, for the letters down its edge; anything else is under #.
+enum Letters {
+    static func grouped<T>(_ items: [T], by name: (T) -> String) -> [(letter: String, items: [T])] {
+        let groups = Dictionary(grouping: items) { item in
+            let c = name(item).folding(options: .diacriticInsensitive, locale: nil).prefix(1).uppercased()
+            return c.first.map { ("A"..."Z").contains(String($0)) } == true ? c : "#"
+        }
+        return groups.keys.sorted { ($0 == "#" ? "~" : $0) < ($1 == "#" ? "~" : $1) }.map { k in
+            (k, groups[k]!.sorted { name($0).localizedCaseInsensitiveCompare(name($1)) == .orderedAscending })
         }
     }
 }
@@ -211,34 +236,11 @@ struct ExerciseDetailView: View {
             }
             if !(exercise.primaryMuscles + exercise.secondaryMuscles + exercise.tertiaryMuscles).isEmpty {
                 Section("Muscles") {
-                    // Which muscles it works, on the body map: primary strong, secondary lighter (James, 15 Dec).
-                    let primary = Set(exercise.primaryMuscles), secondary = Set(exercise.secondaryMuscles + exercise.tertiaryMuscles)
-                    HStack(spacing: 16) {
-                        ForEach([BodyMap.Side.front, .back], id: \.self) { side in
-                            BodyMap(side: side, freshness: [:], colour: { m in
-                                primary.contains(m.rawValue) ? exercise.colour : secondary.contains(m.rawValue) ? exercise.colour.opacity(0.35) : Color.gray.opacity(0.15)
-                            })
-                        }
-                    }
-                    .frame(height: 220).frame(maxWidth: .infinity)
-                    row("Primary", Fmt.muscles(exercise.primaryMuscles))
-                    row("Secondary", Fmt.muscles(exercise.secondaryMuscles))
-                    row("Tertiary", Fmt.muscles(exercise.tertiaryMuscles))
+                    MuscleRows(exercise: exercise)
                 }
             }
             Section("Setup") {
-                // The machine's photo, from Settings › Gym equipment (James, 15 Dec: info about the machine).
-                let photos = (exercise.equipment ?? []).compactMap { e in e.photo.flatMap(UIImage.init(data:)).map { (e.name, $0) } }
-                if !photos.isEmpty {
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack {
-                            ForEach(photos, id: \.0) { name, image in
-                                Image(uiImage: image).resizable().scaledToFill().frame(width: 160, height: 120)
-                                    .clipShape(.rect(cornerRadius: 10)).accessibilityLabel(name)
-                            }
-                        }
-                    }
-                }
+                EquipmentPhotos(exercise: exercise)
                 row("Equipment", exercise.equipmentNames.joined(separator: ", "))
                 row("Measured as", Self.label(exercise.measurementRaw))
                 row("Weight", Self.label(exercise.weightModeRaw))

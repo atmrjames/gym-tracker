@@ -262,6 +262,7 @@ struct PlanImportView: View {
             } else {
                 let record = WorkoutRecord(plan: adjusted)
                 try store.savePlan(record)
+                if let offer = CloudSync.shared.plans.first(where: { $0.planId == cloudPlanID }) { ClaudeNotes.keep(offer.note, for: record.id) }
                 if let cloudPlanID { CloudSync.shared.mark(planID: cloudPlanID, "imported") }
                 if start, let w = try store.workout(uid: record.id) {
                     Session.start(w, context)
@@ -288,15 +289,24 @@ struct ExercisePicker: View {
     var body: some View {
         let library = loaded ?? self.library
         List {
+            if search.isEmpty {
+                ForEach(Letters.grouped(library.exercises, by: \.name), id: \.letter) { g in
+                    Section(g.letter) {
+                        ForEach(g.items, id: \.name) { e in Button(e.name) { choose(e.name); dismiss() } }
+                    }
+                    .sectionIndexLabel(Text(g.letter))
+                }
+            }
             // Stretches are exercises like any other; "stretch" finds them all, whatever they're called (James, 17 Dec).
             // Alternative names count (James, 15 Dec): "chest press" finds Machine Bench Press.
             ForEach(library.exercises.filter { e in
-                search.isEmpty || ExerciseSearch.matches(search, name: e.name, aliases: e.aliases)
-                    || ExerciseClass(e).region == .mobility && Stretches.matches(search, name: e.name, aliases: e.aliases)
+                !search.isEmpty && (ExerciseSearch.matches(search, name: e.name, aliases: e.aliases)
+                    || ExerciseClass(e).region == .mobility && Stretches.matches(search, name: e.name, aliases: e.aliases))
             }, id: \.name) { e in
                 Button(e.name) { choose(e.name); dismiss() }
             }
         }
+        .listSectionIndexVisibility(search.isEmpty ? .visible : .hidden)
         .searchable(text: $search)
         .navigationTitle(title)
         .task { if self.library.exercises.isEmpty { loaded = try? GymStore(context).library() } }
@@ -361,6 +371,7 @@ enum PlanLoader {
                 target = w
             } else {
                 try store.savePlan(record)
+                if let offer = CloudSync.shared.plans.first(where: { $0.planId == pending.cloudPlanID }) { ClaudeNotes.keep(offer.note, for: record.id) }
                 if let id = pending.cloudPlanID { CloudSync.shared.mark(planID: id, "imported") }
                 guard let w = try store.workout(uid: record.id) else { return true }
                 target = w
