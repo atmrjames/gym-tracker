@@ -16,6 +16,10 @@ enum WatchMessage: Codable, Sendable {
     case heartRate(Double)
     /// iPhone to Watch: a tap on the wrist for an AirPods nod (or shake) when the voice is off (James, 15 Dec).
     case haptic(success: Bool)
+    /// A timed set's countdown, from either side (James, 15 Dec: a timer started on one shows on the other).
+    case startCountdown(set: UUID)
+    /// Stop: log the time so far (`log`), or throw it away.
+    case stopCountdown(log: Bool)
 
     var data: Data? { try? JSONEncoder().encode(self) }
     static func decode(_ data: Data) -> WatchMessage? { try? JSONDecoder().decode(WatchMessage.self, from: data) }
@@ -36,9 +40,17 @@ struct WatchSnapshot: Codable, Equatable, Sendable {
     /// The workout clock: started this long ago, less pauses; frozen at `pausedElapsed` while paused.
     var clockStart: Date? = nil
     var pausedElapsed: Double? = nil
+    /// A timed set counting down on the iPhone: which set, when the 3, 2, 1 ends and when it reaches zero.
+    var countdown: WatchCountdown? = nil
 
     var next: WatchSet? { sets.first { $0.status == .planned } }
     var done: Int { sets.filter { $0.status == .completed }.count }
+}
+
+struct WatchCountdown: Codable, Equatable, Sendable {
+    var set: UUID
+    var starts: Date
+    var ends: Date
 }
 
 struct WatchSet: Codable, Equatable, Identifiable, Sendable {

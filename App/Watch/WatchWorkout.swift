@@ -85,6 +85,21 @@ final class WatchWorkout: NSObject {
         queue(message)
     }
 
+    /// Starts a timed set's countdown on the iPhone, which owns it; the snapshot brings it back here.
+    func startCountdown(_ set: WatchSet) {
+        if var s = snapshot {
+            s.countdown = WatchCountdown(set: set.id, starts: .now.addingTimeInterval(3), ends: .now.addingTimeInterval(3 + (set.seconds ?? 60)))
+            snapshot = s
+        }
+        send(.startCountdown(set: set.id))
+    }
+
+    func stopCountdown(log: Bool) {
+        if var s = snapshot { s.countdown = nil; snapshot = s }
+        if log { WKInterfaceDevice.current().play(.success) }
+        send(.stopCountdown(log: log))
+    }
+
     func skip(_ set: WatchSet) {
         edit(set.id) { $0.status = .skipped }
         queue(.skip(set: set.id))

@@ -1,5 +1,6 @@
 import SwiftUI
 import Charts
+import SwiftData
 import GymCore
 import GymStore
 
@@ -228,6 +229,8 @@ struct RecoveryView: View {
                 if let m = selected.flatMap({ byMuscle[$0] }) {
                     MuscleRecoveryRow(recovery: m, detailed: true)
                     if let history { FatigueChart(history: history) }
+                    // Its exercises, most used first, each opening its page (James, 15 Dec).
+                    MuscleExerciseLinks(muscle: m.muscle)
                 } else {
                     legend
                 }
@@ -358,5 +361,34 @@ struct FatigueChart: View {
             Text("Dots mark workouts that worked it; bigger means more sets.").font(.caption2).foregroundStyle(.secondary)
         }
         .padding(.vertical, 4)
+    }
+}
+
+/// The selected muscle's most used exercises, and the whole list filtered to it.
+struct MuscleExerciseLinks: View {
+    let muscle: Muscle
+    @Query(sort: \Exercise.name) private var exercises: [Exercise]
+    @State private var activity = ActivityLog.shared
+
+    var body: some View {
+        let mine = exercises.filter { $0.primaryMuscles.contains(muscle.rawValue) }
+            .sorted { (activity.usage[$0.persistentModelID]?.count ?? 0) > (activity.usage[$1.persistentModelID]?.count ?? 0) }
+        ForEach(mine.prefix(5)) { e in
+            NavigationLink(value: e) {
+                HStack(spacing: 10) {
+                    ExerciseIcon(exercise: e, name: e.name)
+                    Text(e.name)
+                    Spacer()
+                    if let n = activity.usage[e.persistentModelID]?.count, n > 0 {
+                        Text("\(n)×").font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
+                    }
+                }
+            }
+        }
+        if mine.count > 5 {
+            NavigationLink { LibraryView(muscle: muscle) } label: {
+                Label("All \(mine.count) \(muscle.displayName.lowercased()) exercises", systemImage: "list.bullet")
+            }
+        }
     }
 }

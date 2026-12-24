@@ -771,6 +771,8 @@ enum BlockTimes {
         var ramp: Bool
         /// "Ramp 1", "Set 2"
         var label: String
+        /// When a timed set's countdown began, so the chart can show the timer (James, 15 Dec).
+        var timerStart: Date? = nil
     }
 
     struct Span: Identifiable {
@@ -803,7 +805,9 @@ enum BlockTimes {
                     let ramp = s.kindRaw == SetType.ramp.rawValue || s.kindRaw == SetType.warmup.rawValue
                     if ramp { ramps += 1 } else { working += 1 }
                     let who = entries.count > 1 ? (s.workoutExercise?.exerciseName ?? "") + " · " : ""
-                    return Mark(id: s.uid, time: s.loggedAt!, ramp: ramp, label: who + (ramp ? "Ramp \(ramps)" : "Set \(working)"))
+                    let timer = (s.durationS ?? 0) > 0 ? s.loggedAt!.addingTimeInterval(-s.durationS!) : nil
+                    return Mark(id: s.uid, time: s.loggedAt!, ramp: ramp, label: who + (ramp ? "Ramp \(ramps)" : "Set \(working)"),
+                                timerStart: timer)
                 }
                 out.append(Span(id: b.persistentModelID, name: entries.map(\.exerciseName).joined(separator: " + "),
                                 start: from, end: end, colour: entries.first?.exercise?.colour ?? .secondary, marks: marks))

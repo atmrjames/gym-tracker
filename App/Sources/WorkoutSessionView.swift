@@ -16,6 +16,10 @@ struct WorkoutSessionView: View {
     @State private var countdown = Countdown.shared
     @State private var addingExercise = false
     @State private var library = ExerciseLibrary()
+    /// Finished and later exercises fold to one line, the one you're on stays open (James, 15 Dec).
+    @AppStorage("workout.compact") private var compact = false
+    /// Exercises in the order they were done, not the plan's (James, 15 Dec).
+    @AppStorage("workout.timeline") private var timeline = false
 
     private var active: Bool { workout.status == .active }
 
@@ -25,6 +29,22 @@ struct WorkoutSessionView: View {
         } else {
             session
         }
+    }
+
+    /// In timeline order, sections already started come first, by their first logged set; the rest keep the plan's order.
+    static func ordered(_ sections: [[WorkoutBlock]], timeline: Bool) -> [[WorkoutBlock]] {
+        guard timeline else { return sections }
+        let first = sections.map { blocks in
+            blocks.flatMap(\.orderedExercises).flatMap(\.orderedSets).compactMap { $0.status == .completed ? $0.loggedAt : nil }.min()
+        }
+        return sections.indices.sorted { a, b in
+            switch (first[a], first[b]) {
+            case let (x?, y?): return x < y
+            case (_?, nil): return true
+            case (nil, _?): return false
+            default: return a < b
+            }
+        }.map { sections[$0] }
     }
 
     /// Blocks as the list shows them: the leading warm-up singles together, the rest one each.
@@ -60,12 +80,14 @@ struct WorkoutSessionView: View {
             }
             // Ramp-only blocks done inside a superset are drawn inside its card, in the order they're done.
             // The warm-up and mobility singles at the start share one card, like a superset (James, 15 Dec).
-            ForEach(Self.sections(workout.orderedBlocks.filter { !ramps.hidden.contains($0.persistentModelID) }), id: \.first!.persistentModelID) { blocks in
+            ForEach(Self.ordered(Self.sections(workout.orderedBlocks.filter { !ramps.hidden.contains($0.persistentModelID) }), timeline: timeline),
+                    id: \.first!.persistentModelID) { blocks in
                 Section {
                     ForEach(blocks) { block in
                         ForEach(block.orderedExercises) { entry in
                             ExerciseRows(entry: entry, workout: workout, next: next, active: active,
-                                         extraSets: ramps.extra[entry.persistentModelID] ?? [], rests: rests)
+                                         extraSets: ramps.extra[entry.persistentModelID] ?? [], rests: rests,
+                                         compact: compact && !blocks.contains { $0 === next?.workoutExercise?.block })
                         }
                     }
                 } header: {
@@ -129,6 +151,9 @@ struct WorkoutSessionView: View {
                     Button("Rename workout", systemImage: "pencil") { renaming = workout.name; editing = true }
                     Button("Add exercise", systemImage: "plus.circle") { addingExercise = true }
                     Button("Paste plan", systemImage: "doc.on.clipboard", action: pastePlan)
+                    Divider()
+                    Toggle(isOn: $compact.animation()) { Label("Compact view", systemImage: "rectangle.compress.vertical") }
+                    Toggle(isOn: $timeline.animation()) { Label("Order as done", systemImage: "clock.arrow.circlepath") }
                 } label: { Image(systemName: "ellipsis.circle") }
                 .accessibilityLabel("Change routine")
             }
@@ -491,7 +516,7 @@ struct CountdownBanner: View {
                         .font(.system(size: 44, weight: .bold, design: .rounded).monospacedDigit())
                 }
                 Spacer()
-                Button { countdown.cancel() } label: { Text("Discard").font(.headline).padding(.horizontal, 4) }
+                Button { countdown.cancel(); LiveWorkout.update(workout) } label: { Text("Discard").font(.headline).padding(.horizontal, 4) }
                     .buttonStyle(.bordered).tint(.white)
                 Button { countdown.finish() } label: { Text("Log").font(.headline).padding(.horizontal, 4) }
                     .buttonStyle(.bordered).tint(.white)
@@ -533,10 +558,48 @@ struct ExerciseRows: View {
     /// Ramps from a ramp-only block that's done inside this superset.
     var extraSets: [WorkoutSet] = []
     var rests: [UUID: Int] = [:]
+    /// Sets folded to one line until tapped.
+    var compact = false
     @Environment(\.modelContext) private var context
+    @State private var opened = false
 
     var body: some View {
         ExerciseHeader(entry: entry, workout: workout)
+        if compact && !opened {
+            Button { withAnimation { opened = true } } label: {
+                HStack {
+                    Text(Self.summary(extraSets + entry.orderedSets)).font(.subheadline).foregroundStyle(.secondary)
+                    Spacer()
+                    Image(systemName: "chevron.down").font(.caption).foregroundStyle(.tertiary)
+                }
+            }
+            .buttonStyle(.plain)
+        } else {
+            sets
+        }
+        if let note = entry.notes {
+            Label(note, systemImage: "note.text").font(.footnote).foregroundStyle(.secondary)
+        }
+    }
+
+    /// "3/4 done · 10 × 60 kg" — the working sets' first target or result.
+    static func summary(_ sets: [WorkoutSet]) -> String {
+        let working = sets.filter { $0.kind != .ramp && $0.kind != .warmup }
+        let done = working.filter { $0.status == .completed }.count
+        let s = working.first { $0.status == .planned } ?? working.last
+        var what = ""
+        if let s {
+            let reps = s.reps ?? s.targetRepsMax ?? s.targetRepsMin
+            let kg = s.weightKg ?? s.targetWeightKg
+            let secs = s.durationS ?? s.targetDurationS
+            if let secs, secs > 0 { what = Fmt.duration(secs) } else if let reps { what = "\(reps)" }
+            if let kg, kg > 0 { what += (what.isEmpty ? "" : " × ") + Fmt.kg(kg) }
+        }
+        let count = done == working.count ? "\(done) sets done" : done > 0 ? "\(done)/\(working.count) done" : "\(working.count) sets"
+        return what.isEmpty ? count : count + " · " + what
+    }
+
+    @ViewBuilder private var sets: some View {
         ForEach(extraSets + entry.orderedSets) { set in
             SetRow(set: set, workout: workout, isNext: set === next, active: active, rest: rests[set.uid] ?? set.restSeconds)
                 .swipeActions(edge: .trailing) {
@@ -552,9 +615,6 @@ struct ExerciseRows: View {
         if active && entry.orderedSets.allSatisfy({ $0.status != .planned })
             && entry.orderedSets.contains(where: { $0.status == .completed }) {
             ExerciseFeedback(entry: entry)
-        }
-        if let note = entry.notes {
-            Label(note, systemImage: "note.text").font(.footnote).foregroundStyle(.secondary)
         }
     }
 }
@@ -890,7 +950,13 @@ struct SetRow: View {
         .padding(6)
         .background(isNext && active ? Color.accentColor.opacity(0.12) : .clear, in: .rect(cornerRadius: 8))
         .onAppear(perform: prefill)
+        // A weight chosen in the "Check the plan" banner shows here too, or Log would record the old one.
+        .onChange(of: self.set.targetWeightKg) { if self.set.status == .planned { prefill() } }
         .onChange(of: [reps, weight, seconds, repsRight, weightRight]) { _, _ in keep() }
+        // Another set's change reached this one (change one, change all): show it, unless it's being typed in.
+        .onChange(of: [self.set.reps.map(Double.init), self.set.weightKg, self.set.durationS]) { _, _ in
+            prefill()
+        }
     }
 
     /// What's typed is kept on the planned set, so the floating bar's Log (and the Watch, and the Live
@@ -899,13 +965,37 @@ struct SetRow: View {
         guard self.set.status == .planned else { return }
         func number(_ s: String) -> Double? { Double(s.replacingOccurrences(of: ",", with: ".")) }
         let s = self.set
+        // Change one, change all (James, 15 Dec): later sets of this exercise still set up exactly as this one was
+        // follow the change.
+        let later = laterTwins
         // Only real changes: writing the target back on every appear would redraw the list for nothing.
-        if let r = Int(reps), r != (s.reps ?? s.targetRepsTop) { s.reps = r }
-        if let kg = number(weight), kg != (s.weightKg ?? s.targetWeightKg) { s.weightKg = kg }
-        if let sec = number(seconds), sec != (s.durationS ?? s.targetDurationS) { s.durationS = sec }
+        if let r = Int(reps), r != (s.reps ?? s.targetRepsTop) {
+            for t in later where (t.reps ?? t.targetRepsTop) == (s.reps ?? s.targetRepsTop) { t.reps = r }
+            s.reps = r
+        }
+        if let kg = number(weight), kg != (s.weightKg ?? s.targetWeightKg) {
+            for t in later where (t.weightKg ?? t.targetWeightKg) == (s.weightKg ?? s.targetWeightKg) { t.weightKg = kg }
+            s.weightKg = kg
+        }
+        if let sec = number(seconds), sec != (s.durationS ?? s.targetDurationS) {
+            for t in later where (t.durationS ?? t.targetDurationS) == (s.durationS ?? s.targetDurationS) { t.durationS = sec }
+            s.durationS = sec
+        }
         if bySide {
             if let r = Int(repsRight), r != (s.repsRight ?? s.reps ?? s.targetRepsTop) { s.repsRight = r }
             if let kg = number(weightRight), kg != (s.weightKgRight ?? s.weightKg ?? s.targetWeightKg) { s.weightKgRight = kg }
+        }
+    }
+
+    /// Planned sets after this one in its exercise, of the same kind, set up the same (reps, weight, time).
+    private var laterTwins: [WorkoutSet] {
+        let s = self.set
+        guard let sets = s.workoutExercise?.orderedSets, let i = sets.firstIndex(where: { $0 === s }) else { return [] }
+        return sets[(i + 1)...].filter { t in
+            t.status == .planned && t.kind == s.kind
+                && (t.reps ?? t.targetRepsTop) == (s.reps ?? s.targetRepsTop)
+                && (t.weightKg ?? t.targetWeightKg) == (s.weightKg ?? s.targetWeightKg)
+                && (t.durationS ?? t.targetDurationS) == (s.durationS ?? s.targetDurationS)
         }
     }
 

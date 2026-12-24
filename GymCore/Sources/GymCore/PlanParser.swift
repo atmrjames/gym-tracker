@@ -207,6 +207,11 @@ public enum PlanParser {
             checkSetNo(row)
             expectedOrder += 1
         }
+        // Warm-ups stay on their own (James, 16 Dec). A warning, so the plan still opens and he can take it out.
+        for group in Dictionary(grouping: rows, by: { $0.exercise.lowercased() }).values.sorted(by: { $0[0].line < $1[0].line })
+        where group.allSatisfy({ $0.setType == .warmup || $0.setType == .mobility }) {
+            warn(group[0].line, "\(group[0].exercise) is a warm-up in \(type.rawValue) block \(block); warm-ups go in their own single block.")
+        }
         if Set(exercises).count < 2 { error(rows[0].line, "\(type.rawValue.capitalized) block \(block) needs two or more exercises.") }
         if expectedRound > 1 && expectedOrder - 1 != exercises.count {
             error(rows.last!.line, "Last round of block \(block) lists \(expectedOrder - 1) of \(exercises.count) exercises.")

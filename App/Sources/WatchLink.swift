@@ -104,6 +104,13 @@ final class WatchLink: NSObject {
             if let rpe { workout.sessionRPE = rpe }
             Session.end(workout, context)
         case let .heartRate(bpm): heartRate = bpm
+        case let .startCountdown(id):
+            if let s = set(id), s.status == .planned, Countdown.shared.setID != id {
+                Countdown.shared.start(s, seconds: s.durationS ?? s.targetDurationS ?? 60, in: workout, context)
+            }
+        case let .stopCountdown(log):
+            if log { Countdown.shared.finish() } else { Countdown.shared.cancel() }
+            update(workout)
         case .snapshot, .haptic: break
         }
     }
@@ -141,7 +148,10 @@ final class WatchLink: NSObject {
         return WatchSnapshot(workoutID: w.uid, name: w.title, startedAt: w.startedAt ?? .now, restEnds: w.restEndsAt,
                              ended: w.status == .completed, sets: sets, paused: w.pausedAt != nil,
                              test: w.isTest ? true : nil, clockStart: w.clockStart,
-                             pausedElapsed: w.pausedAt != nil ? w.elapsed() : nil)
+                             pausedElapsed: w.pausedAt != nil ? w.elapsed() : nil,
+                             countdown: Countdown.shared.running(in: w).flatMap { s in
+                                 Countdown.shared.started.flatMap { a in Countdown.shared.ends.map { WatchCountdown(set: s.uid, starts: a, ends: $0) } }
+                             })
     }
 }
 
