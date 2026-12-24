@@ -1282,6 +1282,7 @@ struct SetRow: View {
                                     following = laterTwins
                                     seconds = String($0)
                                     keep()
+                                    shareChange()
                                 }
                             }
                             // A loaded hold (isometric leg extension) shows its weight, as the Watch does.
@@ -1363,7 +1364,7 @@ struct SetRow: View {
         // Only what's typed here is kept: writing back a number that came from another row undid that row's change.
         .onChange(of: [reps, weight, seconds, repsRight, weightRight]) { _, _ in if editing != nil { keep() } }
         .onChange(of: editing) { _, box in
-            if box != nil { following = laterTwins } else { keep(); prefill() }
+            if box != nil { following = laterTwins } else { keep(); prefill(); shareChange() }
         }
         .onChange(of: self.set.statusRaw) { editing = nil }
         // Another set's change reached this one (change one, change all): show it, unless it's being typed in.
@@ -1429,6 +1430,11 @@ struct SetRow: View {
             if let r = Int(repsRight), r != (s.repsRight ?? s.reps ?? s.targetRepsTop) { s.repsRight = r }
             if let kg = number(weightRight), kg != (s.weightKgRight ?? s.weightKg ?? s.targetWeightKg) { s.weightKgRight = kg }
         }
+    }
+
+    /// The Watch and Lock Screen show a changed set's new numbers too.
+    private func shareChange() {
+        if active, self.set.status == .planned { LiveWorkout.update(workout) }
     }
 
     /// Planned sets after this one in its exercise, of the same kind, set up the same (reps, weight, time).
