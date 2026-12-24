@@ -16,10 +16,13 @@ enum HealthWorkout {
 
     /// Only workouts logged in the app; FitBod history and hand-added workouts may already be in Health.
     static func belongsInHealth(_ w: Workout) -> Bool {
-        w.statusRaw == WorkoutStatus.completed.rawValue && w.startedAt != nil && w.endedAt != nil
+        !w.isTest && w.statusRaw == WorkoutStatus.completed.rawValue && w.startedAt != nil && w.endedAt != nil
             && (w.sourceRaw == WorkoutSource.app.rawValue || w.sourceRaw == WorkoutSource.plan.rawValue)
             && w.executionOrder.contains { $0.status == .completed }
     }
+
+    /// Kept out of Apple Health (James, 15 Dec); he deletes them from the app after trying something.
+    nonisolated static func isTestPlan(_ planID: String?) -> Bool { planID?.hasPrefix("test-") == true }
 
     static func authorise() async -> Bool {
         guard HKHealthStore.isHealthDataAvailable() else { return false }
@@ -367,4 +370,9 @@ enum HealthWorkout {
                 && (min(hk.endDate, end).timeIntervalSince(max(hk.startDate, start))) / length > 0.5
         }
     }
+}
+
+extension Workout {
+    /// Started from Home's "Start test workout".
+    var isTest: Bool { HealthWorkout.isTestPlan(planID) }
 }

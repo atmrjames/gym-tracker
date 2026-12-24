@@ -58,8 +58,10 @@ enum WorkoutEdit {
 
     static func delete(_ set: WorkoutSet, _ context: ModelContext) {
         let workout = set.workoutExercise?.block?.workout
-        context.delete(set)
-        save(context, workout)
+        Background.delete {
+            context.delete(set)
+            save(context, workout)
+        }
     }
 
     /// A new single block at the end with one set to fill in.
@@ -157,10 +159,12 @@ enum WorkoutEdit {
     static func delete(_ entry: WorkoutExercise, _ context: ModelContext) {
         let block = entry.block
         let workout = block?.workout
-        context.delete(entry)
-        if let block, (block.exercises ?? []).allSatisfy({ $0 === entry }) { context.delete(block) }
-        else if let block { tidy(block) }
-        save(context, workout)
+        Background.delete {
+            context.delete(entry)
+            if let block, (block.exercises ?? []).allSatisfy({ $0 === entry }) { context.delete(block) }
+            else if let block { tidy(block) }
+            save(context, workout)
+        }
     }
 
     // MARK: Routine changes (planned or active workouts)
@@ -194,11 +198,13 @@ enum WorkoutEdit {
         guard let i = blocks.firstIndex(where: { $0 === block }), blocks.indices.contains(i + 1) else { return }
         let next = blocks[i + 1]
         var order = block.orderedExercises.count
-        for e in next.orderedExercises { e.block = block; e.order = order; order += 1 }
-        context.delete(next)
-        block.kindRaw = BlockType.superset.rawValue
-        tidy(block)
-        save(context, workout)
+        Background.delete {
+            for e in next.orderedExercises { e.block = block; e.order = order; order += 1 }
+            context.delete(next)
+            block.kindRaw = BlockType.superset.rawValue
+            tidy(block)
+            save(context, workout)
+        }
     }
 
     /// Takes an exercise out of its superset into its own block just after it.
@@ -476,8 +482,11 @@ struct WorkoutEditForm: View {
             }
             .onDelete { offsets in
                 let sets = extra + entry.orderedSets
-                for i in offsets { context.delete(sets[i]) }
-                WorkoutEdit.save(context, workout)
+                let doomed = offsets.map { sets[$0] }
+                Background.delete {
+                    for s in doomed { context.delete(s) }
+                    WorkoutEdit.save(context, workout)
+                }
             }
             Button("Add set", systemImage: "plus") { WorkoutEdit.addSet(to: entry, kind: .working, context) }
     }

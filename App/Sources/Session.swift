@@ -129,7 +129,7 @@ enum Session {
     /// The floating bar's Log: the next set at what's typed for it, else its target. A timed set starts its
     /// countdown instead. Also used by the Live Activity and AirPods.
     static func logNext(_ workout: Workout, _ context: ModelContext) {
-        guard workout.status == .active, let set = workout.nextSet else { return }
+        guard workout.status == .active, workout.pausedAt == nil, let set = workout.nextSet else { return }
         if set.isTimed {
             Countdown.shared.start(set, seconds: set.durationS ?? set.targetDurationS ?? 60, in: workout, context)
             return

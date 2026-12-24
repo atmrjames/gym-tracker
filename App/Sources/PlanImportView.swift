@@ -184,12 +184,30 @@ struct PlanImportView: View {
             }
             waiting = []
         }
-        return ForEach(Array(record.blocks.enumerated()).filter { !hidden.contains($0.offset) }, id: \.offset) { index, block in
-            Section(block.kind == .single ? "Block \(index + 1)" : "Block \(index + 1) · \(block.kind.rawValue) × \(block.rounds)") {
-                ForEach(Array(block.exercises.enumerated()), id: \.offset) { _, entry in
+        // Blocks numbered as shown, and the warm-up and mobility singles at the start in one block (James, 15 Dec).
+        struct Group { var title: String; var items: [(index: Int, entry: ExerciseEntry)] }
+        var groups: [Group] = []
+        var warming = true
+        for (i, block) in record.blocks.enumerated() where !hidden.contains(i) {
+            let warm = block.kind == .single && block.exercises.allSatisfy { e in
+                !e.sets.isEmpty && e.sets.allSatisfy { $0.kind == .warmup || $0.kind == .mobility }
+            }
+            let items = block.exercises.map { (index: i, entry: $0) }
+            if warm && warming {
+                if groups.first?.title == "Warm-up" { groups[0].items += items }
+                else { groups.append(Group(title: "Warm-up", items: items)) }
+                continue
+            }
+            warming = false
+            let n = groups.filter { $0.title != "Warm-up" }.count + 1
+            groups.append(Group(title: block.kind == .single ? "Block \(n)" : "Block \(n) · \(block.kind.rawValue) × \(block.rounds)", items: items))
+        }
+        return ForEach(Array(groups.enumerated()), id: \.offset) { _, group in
+            Section(group.title) {
+                ForEach(Array(group.items.enumerated()), id: \.offset) { _, item in
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(entry.exercise).font(.headline)
-                        ForEach(Array(((extra["\(index)|\(entry.exercise.lowercased())"] ?? []) + entry.sets).enumerated()), id: \.offset) { _, set in
+                        Text(item.entry.exercise).font(.headline)
+                        ForEach(Array(((extra["\(item.index)|\(item.entry.exercise.lowercased())"] ?? []) + item.entry.sets).enumerated()), id: \.offset) { _, set in
                             Text(target(set)).font(.callout).foregroundStyle(set.kind == .working ? .primary : .secondary)
                         }
                     }

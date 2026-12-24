@@ -119,9 +119,12 @@ struct HeartRateChart: View {
                     VStack(alignment: .leading, spacing: 0) {
                         Text("\(Int(current.bpm.rounded())) bpm").font(.title3.bold().monospacedDigit())
                             .foregroundStyle(HeartZones.colour(zones.zone(for: current.bpm)))
-                        Text((span?.name ?? "Between exercises") + (mark.map { " · " + $0.label } ?? "") + " · "
+                        // In a superset the set's own label already names its exercise: no need for the whole pairing too.
+                        Text((mark.map { m in (span.map { $0.marks.contains { $0.label.contains(" · ") } } ?? false) ? m.label : (span?.name ?? "") + " · " + m.label }
+                              ?? span?.name ?? "Between exercises") + " · "
                              + current.date.formatted(date: .omitted, time: .shortened))
-                            .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                            .font(.caption).foregroundStyle(.secondary).lineLimit(3)
+                            .fixedSize(horizontal: false, vertical: true)   // wraps, not "…" (James, 15 Dec)
                     }
                 } else {
                     stat("Average", avg)
@@ -129,7 +132,7 @@ struct HeartRateChart: View {
                     stat("Peak", bpm.max()!)
                 }
             }
-            .frame(minHeight: 40, alignment: .leading)
+            .frame(minHeight: 56, alignment: .topLeading)
 
             Chart {
                 ForEach(spans) { s in
