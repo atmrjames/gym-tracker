@@ -797,9 +797,8 @@ struct ExerciseHeader: View {
                 // One size for every header: it shrank where the row was tight, so some looked bigger than others (James, 17 Dec).
                 Text(entry.exerciseName).font(.title3.bold()).foregroundStyle(.tint).lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
-                if entry.exercise?.preferenceRaw == ExercisePreference.low.rawValue {
-                    Text("Low priority").font(.caption2).padding(.horizontal, 4).background(.quaternary, in: .capsule)
-                }
+                // Low or Avoid by the name; Preferred isn't worth the room here.
+                if entry.exercise?.preferenceRaw != ExercisePreference.preferred.rawValue { PriorityTag(exercise: entry.exercise, iconOnly: true) }
                 Spacer()
                 if eachSide {
                     // Each-side exercises are logged once for both sides unless this is on.

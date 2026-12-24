@@ -2,6 +2,7 @@
 //   POST /mcp      MCP (streamable HTTP, JSON responses, stateless) for the Claude custom connector. Key: CLAUDE_KEY.
 //   /api/...       sync for the app. Key: APP_KEY.
 // Each key only opens its own side, and both are compared in constant time.
+import { LIBRARY_KINDS, type LibraryItem } from "./library";
 import { checkActivity, checkWorkout, InputError } from "./model";
 import * as store from "./store";
 import type { Env } from "./store";
@@ -12,7 +13,9 @@ const SERVER = { name: "gym-tracker", title: "Gym tracker", version: "1.0.0" };
 const INSTRUCTIONS =
   "James's personal gym log from his iPhone app (and his FitBod history), plus runs and walks from Apple Health. " +
   "Call get_context first: it has his exercise names, gym loads and the plan CSV rules. Plans go to the app with save_plan. " +
-  "Log edits are recorded and undoable; say what you changed and why.";
+  "A planned workout can be changed until it starts (save_plan again under its PlanID, or edit it set by set). The exercise " +
+  "library (including Avoid), equipment, calendar days and settings are read with get_library and changed with edit_library. " +
+  "Every change is recorded, shown in the app and undoable; say what you changed and why.";
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
@@ -110,8 +113,15 @@ async function api(request: Request, env: Env, path: string): Promise<Response> 
     return json({ saved: true });
   }
   if (path === "/api/changes" && m === "GET") {
-    const after = Number(new URL(request.url).searchParams.get("after") ?? 0) || 0;
-    return json({ changes: await store.listChanges(env, { afterSeq: after, unackedOnly: true, limit: 500 }) });
+    const q = new URL(request.url).searchParams;
+    const after = Number(q.get("after") ?? 0) || 0;
+    // v=2: the app reads library changes and exercises taken out of a plan (James, 18 Dec).
+    return json({ changes: await store.listChanges(env, { afterSeq: after, unackedOnly: true, limit: 500, oldApp: q.get("v") !== "2" }) });
+  }
+  if (path === "/api/library" && m === "PUT") {
+    const list = (await body()).items;
+    if (!Array.isArray(list) || list.length > 1000) throw new InputError("items must be an array of up to 1000");
+    return json(await store.putLibrary(env, list.map(checkLibraryItem)));
   }
   if (path === "/api/changes/ack" && m === "POST") {
     const upTo = (await body()).upTo;
@@ -135,6 +145,14 @@ async function api(request: Request, env: Env, path: string): Promise<Response> 
     return json({ planId: id, status });
   }
   return json({ error: "Not found" }, 404);
+}
+
+function checkLibraryItem(v: unknown): LibraryItem {
+  const i = v as LibraryItem;
+  if (!i || typeof i !== "object" || !LIBRARY_KINDS.includes(i.kind) || typeof i.key !== "string" || !i.key)
+    throw new InputError("each item needs kind (exercise, equipment, day or setting) and key");
+  if (!i.deleted && (typeof i.doc !== "object" || i.doc === null)) throw new InputError(`${i.kind} ${i.key}: doc is required`);
+  return { kind: i.kind, key: i.key, doc: i.doc ?? {}, deleted: i.deleted === true };
 }
 
 export default {

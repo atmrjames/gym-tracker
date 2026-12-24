@@ -50,7 +50,22 @@ export interface PlanCheck {
   csv: string;
 }
 
-export function checkPlan(input: string, knownExercises: Set<string> = new Set()): PlanCheck {
+/** The exercises he has set to Avoid, with his reason, from the context pack's "## Avoided exercises" list. */
+export function avoidedExercises(contextMarkdown: string | null | undefined): Map<string, string> {
+  const out = new Map<string, string>();
+  if (!contextMarkdown) return out;
+  const lines = contextMarkdown.split("\n");
+  const start = lines.findIndex((l) => l.trim() === "## Avoided exercises");
+  if (start < 0) return out;
+  for (const line of lines.slice(start + 1)) {
+    if (line.startsWith("## ")) break;
+    const m = /^- (.+?)(?:: (.*))?$/.exec(line.trim());
+    if (m) out.set(m[1].trim().toLowerCase(), (m[2] ?? "").trim());
+  }
+  return out;
+}
+
+export function checkPlan(input: string, knownExercises: Set<string> = new Set(), avoided: Map<string, string> = new Map()): PlanCheck {
   const csv = input.replace(/^\s*```[a-z]*\s*\n/i, "").replace(/\n\s*```\s*$/, "").trim();
   const errors: string[] = [];
   const warnings: string[] = [];
@@ -103,6 +118,12 @@ export function checkPlan(input: string, knownExercises: Set<string> = new Set()
     const known = new Set([...knownExercises].map((e) => e.toLowerCase()));
     const fresh = result.exercises.filter((e) => !known.has(e.toLowerCase()));
     if (fresh.length) warnings.push(`Not in the logged history, so check the names match the library: ${fresh.join(", ")}.`);
+  }
+  // He set these to Avoid in the app (an injury, a physio's advice): a plan with one isn't saved (James, 18 Dec).
+  for (const e of result.exercises) {
+    if (!avoided.has(e.toLowerCase())) continue;
+    const why = avoided.get(e.toLowerCase());
+    errors.push(`${e} is set to Avoid in the app${why ? ` (${why})` : ""}. Use an alternative for the same muscles.`);
   }
   if (errors.length > 20) errors.splice(20, errors.length - 20, `…and ${errors.length - 20} more.`);
   return result;

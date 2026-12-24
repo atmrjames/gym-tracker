@@ -1,7 +1,8 @@
 // The MCP tools Claude sees. Reads cover the whole log; writes are plans and recorded, undoable log edits.
-import { deleteSetChange, EDITABLE, insertSetChange, inverse, updateChange } from "./edits";
+import { deleteSetChange, EDITABLE, insertSetChange, inverse, removeExerciseChange, updateChange } from "./edits";
+import { DAY_PLANS, FIELDS, isLibraryChange, kindFor, LIBRARY_KINDS, libraryChange, type LibraryKind, SETTINGS } from "./library";
 import { type Change, InputError, type WorkoutDoc } from "./model";
-import { checkPlan } from "./plan";
+import { avoidedExercises, checkPlan } from "./plan";
 import * as store from "./store";
 import type { Env } from "./store";
 
@@ -53,7 +54,8 @@ function summary(doc: WorkoutDoc) {
   const sets = doc.blocks.flatMap((b) => b.exercises.flatMap((e) => e.sets));
   const minutes = doc.startedAt && doc.endedAt ? Math.round((Date.parse(doc.endedAt) - Date.parse(doc.startedAt)) / 60000) : null;
   return {
-    uid: doc.uid, name: doc.name, startedAt: doc.startedAt ?? null, minutes, status: doc.status, source: doc.source,
+    uid: doc.uid, name: doc.name, startedAt: doc.startedAt ?? null, plannedFor: doc.plannedFor ?? null, planID: (doc.planID as string | undefined) ?? null,
+    minutes, status: doc.status, source: doc.source,
     sessionRPE: doc.sessionRPE ?? null, setsDone: sets.filter((s) => s.status === "completed").length,
     exercises: [...new Set(doc.blocks.flatMap((b) => b.exercises.map((e) => e.name)))],
   };
@@ -63,7 +65,7 @@ export const TOOLS: Tool[] = [
   {
     name: "get_context",
     title: "Read the gym context pack",
-    description: "Start here. The app's context pack (GymApp_Context.md): exercise library and names to use, gym equipment and available loads, plan CSV rules and example, cycle, streak, recovery, recent training. Also says when the app last synced.",
+    description: "Start here. The app's context pack (GymApp_Context.md): exercise library and names to use, gym equipment and available loads, plan CSV rules and example, cycle, streak, recovery, recent training. Also says when the app last synced. You can change nearly everything in the app: plans (save_plan, and edit_set, add_set, delete_set, remove_exercise on a planned workout), the exercise library, equipment, days on the calendar and settings (get_library, edit_library), and logged workouts. Every change is listed in the app and can be undone.",
     inputSchema: obj({}),
     annotations: read,
     async run(env) {
@@ -77,14 +79,15 @@ export const TOOLS: Tool[] = [
   {
     name: "list_workouts",
     title: "List gym workouts",
-    description: "Gym workouts logged in the app (and imported from FitBod), newest first: uid, start, minutes, session RPE, sets done, exercises. Use get_workout for sets.",
-    inputSchema: obj({ from: day, to: day, limit: { type: "integer", description: "Most to return, default 20, max 100." }, include_deleted: { type: "boolean" } }),
+    description: "Gym workouts logged in the app (and imported from FitBod), newest first: uid, start, minutes, session RPE, sets done, exercises. status planned lists the workouts waiting to be done, with their PlanID and day. Use get_workout for sets.",
+    inputSchema: obj({ from: day, to: day, status: { type: "string", enum: ["planned", "active", "completed"] }, limit: { type: "integer", description: "Most to return, default 20, max 100." }, include_deleted: { type: "boolean" } }),
     annotations: read,
     async run(env, a) {
       const where = ["1=1"];
       const binds: unknown[] = [];
       if (!a.include_deleted) where.push("deleted = 0");
-      const from = str(a, "from", false), to = str(a, "to", false);
+      const from = str(a, "from", false), to = str(a, "to", false), status = str(a, "status", false);
+      if (status) { where.push("status = ?"); binds.push(status); }
       if (from) { where.push("substr(COALESCE(started_at, planned_for), 1, 10) >= ?"); binds.push(from); }
       if (to) { where.push("substr(COALESCE(started_at, planned_for), 1, 10) <= ?"); binds.push(to); }
       binds.push(int(a, "limit", 20, 100));
@@ -181,11 +184,17 @@ export const TOOLS: Tool[] = [
   {
     name: "save_plan",
     title: "Send a workout plan to the app",
-    description: "Saves a workout plan for the app, as the app's plan CSV (FormatVersion 1, one row per set; the rules and an example are in get_context). Checked straight away: errors come back to fix, and nothing is saved until it passes. The app offers the plan when he taps Start on its WorkoutDate (or any day if blank), with its own review first. Saving the same PlanID again replaces it.",
+    description: "Saves a workout plan for the app, as the app's plan CSV (FormatVersion 1, one row per set; the rules and an example are in get_context). Checked straight away: errors come back to fix, and nothing is saved until it passes. The app offers the plan when he taps Start on its WorkoutDate (or any day if blank), with its own review first. Saving the same PlanID again replaces it, also after he has opened it in the app, as long as he hasn't started it: on its next sync the app swaps the planned workout for the new version (his own edits to it go too, so read it first: list_workouts with status planned, then get_workout). A workout already started keeps its version, and the new one shows as dismissed in list_plans. For a small change to a planned workout (a weight, reps, rest), edit_set on its target fields is quicker and can be undone. Exercises he has set to Avoid are refused.",
     inputSchema: obj({ csv: { type: "string", description: "The plan CSV, header row first." }, note: { type: "string", description: "Optional note shown with the plan in the app." } }, ["csv"]),
     annotations: write(false),
     async run(env, a) {
-      const check = checkPlan(str(a, "csv")!, await store.knownExercises(env));
+      const context = (await store.getContext(env)) as { markdown?: string } | null;
+      const avoided = avoidedExercises(context?.markdown);
+      for (const i of await store.getLibrary(env, "exercise")) {
+        if (i.deleted || i.doc?.preference !== "avoid") continue;
+        for (const n of [i.doc.name as string, ...((i.doc.aliases as string[] | undefined) ?? [])]) avoided.set(n.toLowerCase(), String(i.doc.notes ?? "").split("\n")[0]);
+      }
+      const check = checkPlan(str(a, "csv")!, await store.knownExercises(env), avoided);
       if (check.errors.length) throw new InputError(`Plan not saved. Fix these and send it again:\n- ${check.errors.join("\n- ")}`);
       await store.savePlan(env, { planId: check.planId!, name: check.name, date: check.date, csv: check.csv, note: str(a, "note", false) });
       return { saved: true, planId: check.planId, workoutName: check.name, workoutDate: check.date ?? null, rows: check.rows, exercises: check.exercises, warnings: check.warnings };
@@ -228,7 +237,7 @@ export const TOOLS: Tool[] = [
   {
     name: "edit_set",
     title: "Edit a logged set",
-    description: `Changes one set, by its uid from get_workout. Editable fields: ${EDITABLE.set.join(", ")}. status is planned, completed or skipped. Weights in kg.`,
+    description: `Changes one set, by its uid from get_workout. Editable fields: ${EDITABLE.set.join(", ")}. status is planned, completed or skipped. Weights in kg. On a planned workout, the target fields (targetRepsMin, targetRepsMax, targetWeightKg, targetDurationS, targetRIR, restS) change what he's asked to do.`,
     inputSchema: obj({ workout_uid: { type: "string" }, set_uid: { type: "string" }, fields: { type: "object" }, reason }, ["workout_uid", "set_uid", "fields", "reason"]),
     annotations: write(false),
     async run(env, a) {
@@ -238,21 +247,23 @@ export const TOOLS: Tool[] = [
   },
   {
     name: "add_set",
-    title: "Add a missed set",
-    description: `Adds a set to an exercise (by key, like b2e1) after its last set, for a set that was done but not logged. Fields as edit_set; status defaults to completed and kind to working.`,
+    title: "Add a set",
+    description: `Adds a set to an exercise (by key, like b2e1) after its last set, for a set that was done but not logged. Fields as edit_set; status defaults to completed (planned on a planned workout) and kind to working. On a planned workout, give the target fields.`,
     inputSchema: obj({ workout_uid: { type: "string" }, exercise_key: { type: "string" }, fields: { type: "object" }, reason }, ["workout_uid", "exercise_key", "fields", "reason"]),
     annotations: write(false),
     async run(env, a) {
       const doc = await workout(env, a);
       const m = /^b(\d+)e(\d+)$/.exec(str(a, "exercise_key")!);
       if (!m) throw new InputError("exercise_key looks like b2e1 (from get_workout)");
-      return edit(env, doc, insertSetChange(doc, Number(m[1]), Number(m[2]), fields(a), crypto.randomUUID().toUpperCase(), str(a, "reason", false)));
+      const f = fields(a);
+      if (doc.status === "planned" && f.status === undefined) f.status = "planned";   // a planned workout's sets are still to do
+      return edit(env, doc, insertSetChange(doc, Number(m[1]), Number(m[2]), f, crypto.randomUUID().toUpperCase(), str(a, "reason", false)));
     },
   },
   {
     name: "delete_set",
-    title: "Delete a logged set",
-    description: "Removes one set (by uid). The whole set is kept in the change log, so undo_change puts it back.",
+    title: "Delete a set",
+    description: "Removes one set (by uid), logged or planned. The whole set is kept in the change log, so undo_change puts it back. To take a whole exercise out of a planned workout, use remove_exercise instead: deleting its last set leaves an empty entry.",
     inputSchema: obj({ workout_uid: { type: "string" }, set_uid: { type: "string" }, reason }, ["workout_uid", "set_uid", "reason"]),
     annotations: write(true),
     async run(env, a) {
@@ -273,9 +284,67 @@ export const TOOLS: Tool[] = [
     },
   },
   {
+    name: "remove_exercise",
+    title: "Take an exercise out of a planned workout",
+    description: "Takes one exercise and its sets out of a planned workout that hasn't started (by key from get_workout, like b6e1). The block's later exercises move up one, so read get_workout again before the next edit in that block. Undoable. To restructure a plan more (reorder, supersets, new exercises), send the whole plan again with save_plan under its PlanID.",
+    inputSchema: obj({ workout_uid: { type: "string" }, exercise_key: { type: "string" }, reason }, ["workout_uid", "exercise_key", "reason"]),
+    annotations: write(true),
+    async run(env, a) {
+      const doc = await workout(env, a);
+      return edit(env, doc, removeExerciseChange(doc, str(a, "exercise_key")!, str(a, "reason", false)));
+    },
+  },
+  {
+    name: "get_library",
+    title: "Read the app's library",
+    description: "What's set up in the app: exercise (the exercise library: names, other names, muscles, equipment, how it's measured, preference incl. avoid, notes, precautions, how many workouts use it), equipment (the gym's equipment and the weights each offers), day (days planned on the calendar: gym, a run, rest, injured…) or setting. query filters by name. As of the app's last sync, with your own unapplied changes included.",
+    inputSchema: obj({ kind: { type: "string", enum: LIBRARY_KINDS }, query: { type: "string", description: "Part of a name (exercises, equipment) or a date prefix (days)." } }, ["kind"]),
+    annotations: read,
+    async run(env, a) {
+      const kind = str(a, "kind") as LibraryKind;
+      if (!LIBRARY_KINDS.includes(kind)) throw new InputError(`kind is one of ${LIBRARY_KINDS.join(", ")}`);
+      const q = str(a, "query", false)?.toLowerCase();
+      const items = (await store.getLibrary(env, kind)).filter((i) => !i.deleted)
+        .filter((i) => !q || i.key.toLowerCase().startsWith(q) || String(i.doc?.name ?? "").toLowerCase().includes(q)
+          || ((i.doc?.aliases as string[] | undefined) ?? []).some((n) => n.toLowerCase().includes(q)));
+      if (!items.length && !q) return { items: [], note: "Nothing uploaded yet: the app sends its library on its next sync after it's updated." };
+      const out: Record<string, unknown> = { items: items.map((i) => ({ key: i.key, ...i.doc })) };
+      if (kind === "setting") out.settings = SETTINGS;
+      return out;
+    },
+  },
+  {
+    name: "edit_library",
+    title: "Change the app's library",
+    description: `Creates, changes or deletes an exercise or a piece of equipment, plans a day on the calendar, or changes a setting. Recorded with before and after; the app applies it on its next sync and lists it under Edits from Claude, and undo_change reverses it.
+- exercise: key is its key or name (from get_library). Fields: ${Object.keys(FIELDS.exercise).join(", ")}. preference: preferred, occasional (normal), low, avoid, or null for normal; avoided exercises are refused in plans. Muscles: chest, frontDelts, sideDelts, rearDelts, rotatorCuff, lats, upperBack, traps, lowerBack, biceps, triceps, forearms, abs, obliques, hipFlexors, glutes, quads, hamstrings, adductors, abductors, calves. notes are his own notes: read them first and keep what's there. An exercise any workout uses can't be deleted; avoid it instead.
+- equipment: key is its key or name. Fields: ${Object.keys(FIELDS.equipment).join(", ")}. kind: weightStack, freeWeights, station, cardio, accessory. availableKg: every weight it offers, in kg (per dumbbell, or per side when perSide).
+- day: key is the date (2026-12-19), action update with fields {plan}, one of ${DAY_PLANS.join(", ")}; delete clears it.
+- setting: key is its name, fields {value}: ${Object.entries(SETTINGS).map(([k, v]) => `${k} (${v})`).join("; ")}`,
+    inputSchema: obj({
+      kind: { type: "string", enum: LIBRARY_KINDS },
+      action: { type: "string", enum: ["create", "update", "delete"] },
+      key: { type: "string", description: "Which one: its key or name; a day's date; a setting's name. Not for create of an exercise or equipment." },
+      fields: { type: "object", description: "field: new value" },
+      reason,
+    }, ["kind", "action", "reason"]),
+    annotations: write(true),
+    async run(env, a) {
+      const kind = str(a, "kind") as LibraryKind;
+      if (!LIBRARY_KINDS.includes(kind)) throw new InputError(`kind is one of ${LIBRARY_KINDS.join(", ")}`);
+      const action = str(a, "action") as "create" | "update" | "delete";
+      if (!["create", "update", "delete"].includes(action)) throw new InputError("action is create, update or delete");
+      const f = action === "delete" ? {} : fields(a);
+      const items = await store.getLibrary(env, kind);
+      const change = libraryChange(items, kind, action, str(a, "key", false), f, crypto.randomUUID().toUpperCase(), str(a, "reason", false));
+      const seq = await store.saveLibraryEdit(env, items, change);
+      return { saved: true, change: seq, key: change.targetKey, before: change.before, after: change.after, note: "The app applies this on its next sync. undo_change reverses it." };
+    },
+  },
+  {
     name: "list_changes",
-    title: "List log edits",
-    description: "Edits made to logged workouts through this connector, newest first, with before and after values and whether the app has applied them.",
+    title: "List edits",
+    description: "Edits made through this connector, to workouts (planned or logged) and to the library (workout_uid \"library\"), newest first, with before and after values and whether the app has applied them.",
     inputSchema: obj({ workout_uid: { type: "string" }, limit: { type: "integer", description: "Default 20, max 100." } }),
     annotations: read,
     async run(env, a) {
@@ -288,14 +357,19 @@ export const TOOLS: Tool[] = [
   },
   {
     name: "undo_change",
-    title: "Undo a log edit",
-    description: "Reverses an earlier edit (by its change number from list_changes) by recording the opposite change.",
+    title: "Undo an edit",
+    description: "Reverses an earlier edit, to a workout or to the library, (by its change number from list_changes) by recording the opposite change.",
     inputSchema: obj({ change: { type: "integer" } }, ["change"]),
     annotations: write(false),
     async run(env, a) {
       const seq = int(a, "change", 0, Number.MAX_SAFE_INTEGER);
       const c = await store.getChange(env, seq);
       if (!c) throw new InputError(`No change ${seq}`);
+      if (isLibraryChange(c)) {
+        const items = await store.getLibrary(env, kindFor(c.target));
+        const seq2 = await store.saveLibraryEdit(env, items, inverse(c));
+        return { saved: true, change: seq2, note: "The app applies this on its next sync." };
+      }
       const doc = await store.getWorkout(env, c.workoutUid);
       if (!doc) throw new InputError(`Workout ${c.workoutUid} is gone`);
       return edit(env, doc, inverse(c));

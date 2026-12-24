@@ -166,7 +166,7 @@ struct ExercisePreferenceSection: View {
         switch priority {
         case ExercisePreference.preferred.rawValue: "Claude picks this one first when it fits the day."
         case ExercisePreference.low.rawValue: "Claude uses this one only when there's nothing better."
-        case ExercisePreference.avoid.rawValue: "Claude leaves this one out of plans."
+        case ExercisePreference.avoid.rawValue: "Claude leaves this one out of plans. Say why in Your notes (an injury, a physio's advice): Claude reads them."
         default: "Claude uses this one as normal."
         }
     }
@@ -198,6 +198,31 @@ struct ExerciseNotesSection: View {
         exercise.notes = t.isEmpty ? nil : t
         try? context.save()
         Exporter.shared.schedule()
+    }
+}
+
+/// A small tag by an exercise's name for his priority: red for Avoid, so one that slips into a plan stands out
+/// (James, 18 Dec: avoiding leg press for his knee).
+struct PriorityTag: View {
+    let exercise: Exercise?
+    /// Just the red hand, where the name needs the room (a workout's exercise headers).
+    var iconOnly = false
+
+    var body: some View {
+        switch exercise?.preferenceRaw {
+        case ExercisePreference.avoid.rawValue? where iconOnly:
+            Image(systemName: "hand.raised.circle.fill").font(.title3).foregroundStyle(.white, .red)
+                .accessibilityLabel("Set to avoid")
+        case ExercisePreference.avoid.rawValue?:
+            HStack(spacing: 3) { Image(systemName: "hand.raised.fill"); Text("Avoid") }
+                .font(.caption2.weight(.bold)).foregroundStyle(.white)
+                .padding(.horizontal, 6).padding(.vertical, 2).background(.red, in: .capsule).fixedSize()
+        case ExercisePreference.low.rawValue?:
+            Text("Low priority").font(.caption2).padding(.horizontal, 4).background(.quaternary, in: .capsule).fixedSize()
+        case ExercisePreference.preferred.rawValue?:
+            Text("Preferred").font(.caption2).padding(.horizontal, 4).background(.quaternary, in: .capsule).fixedSize()
+        default: EmptyView()
+        }
     }
 }
 
