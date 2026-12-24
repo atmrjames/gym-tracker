@@ -343,6 +343,7 @@ struct ActivityRowLayout: View {
 /// A Health workout's page: its numbers and heart rate.
 struct HealthActivityView: View {
     let activity: Activity
+    @State private var details: HealthDetails?
 
     var body: some View {
         let style = ActivityStyle(activity: activity)
@@ -371,7 +372,16 @@ struct HealthActivityView: View {
                 if let t = activity.temperatureC {
                     stat("Weather", "thermometer.medium", WorkoutSummary.weatherText(temperatureC: t, humidity: activity.humidity, condition: activity.weatherCondition))
                 }
+                // Where it started, from its route (James, 16 Dec). Indoor and pool workouts have no route.
+                if let c = details?.coordinate {
+                    LabeledContent {
+                        if let url = WorkoutPlace.mapsURL(latitude: c.latitude, longitude: c.longitude, name: details?.placeName) {
+                            Link(details?.placeName ?? String(format: "%.4f, %.4f", c.latitude, c.longitude), destination: url)
+                        }
+                    } label: { Label("Location", systemImage: "mappin.and.ellipse") }
+                }
             }
+            if let swim = details?.swim { SwimSections(swim: swim) }
             Section("Heart rate") { HeartRateChart(start: activity.date, end: activity.end) }
             // The same effort row as a gym workout's, in the same place (James, 16 Dec).
             if let e = activity.effort {
@@ -385,6 +395,9 @@ struct HealthActivityView: View {
         }
         .navigationTitle(activity.date.formatted(.dateTime.day().month().year()))
         .navigationBarTitleDisplayMode(.inline)
+        .task(id: activity.healthID) {
+            if let id = activity.healthID { details = await HealthDetails.load(id) }
+        }
     }
 
     private func stat(_ title: String, _ icon: String, _ value: String) -> some View {
