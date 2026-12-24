@@ -578,7 +578,7 @@ struct LiveHeartSheet: View {
 }
 
 /// A gym workout's recovery figures, after its last exercise (James, 24 Dec). Live while the Watch still measures it.
-struct RecoverySection: View {
+struct HeartRecoverySection: View {
     let workout: Workout
 
     var body: some View {

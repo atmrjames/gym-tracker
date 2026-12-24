@@ -131,7 +131,7 @@ struct SummarySections<Exercises: View>: View {
         }
         exercises
         // Recovery, then the Watch's motion, after the last exercise (James, 24 Dec).
-        RecoverySection(workout: workout)
+        HeartRecoverySection(workout: workout)
         WatchRestSection(workout: workout)
         // Overall notes below the exercise list; each exercise's notes sit under it in the list (James, 20 Dec).
         Section("Notes") {
