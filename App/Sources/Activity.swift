@@ -404,11 +404,12 @@ extension Activity {
         case .traditionalStrengthTraining, .functionalStrengthTraining: .gym
         default: .other
         }
-        let distance = [HKQuantityType(.distanceWalkingRunning), HKQuantityType(.distanceSwimming)]
+        let distance = [HKQuantityType(.distanceWalkingRunning), HKQuantityType(.distanceSwimming), HKQuantityType(.distanceCycling)]
             .compactMap { w.statistics(for: $0)?.sumQuantity()?.doubleValue(for: .meter()) }.first ?? 0
         self.init(date: w.startDate, kind: kind, name: type.displayName, minutes: w.duration / 60, km: distance / 1000)
         (avgHR, maxHR) = HealthWorkout.heartRate(of: w)
         calories = w.statistics(for: HKQuantityType(.activeEnergyBurned))?.sumQuantity()?.doubleValue(for: .kilocalorie())
+        measured = ActivityMetrics(w)
         healthID = w.uuid
     }
 }

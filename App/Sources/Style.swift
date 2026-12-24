@@ -225,6 +225,7 @@ extension Exercise {
         var ref = ExerciseRef(name: name, measurement: GymCore.Measurement(rawValue: measurementRaw) ?? .repsWeight)
         ref.primaryMuscles = primaryMuscles.compactMap(Muscle.init(rawValue:))
         ref.secondaryMuscles = secondaryMuscles.compactMap(Muscle.init(rawValue:))
+        ref.equipmentNames = equipmentNames
         return ExerciseClass(ref)
     }
 }

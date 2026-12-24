@@ -376,6 +376,7 @@ struct HealthActivityView: View {
                 if let c = activity.calories { stat("Active calories", "flame.fill", "\(Int(c.rounded())) kcal") }
                 if let t = activity.temperatureC {
                     stat("Weather", "thermometer.medium", WorkoutSummary.weatherText(temperatureC: t, humidity: activity.humidity, condition: activity.weatherCondition))
+                    if let h = activity.humidity { stat("Sweatiness", "humidity", Comfort.text(temperatureC: t, humidity: h)) }
                 }
                 // Where it started, from its route (James, 16 Dec). Indoor and pool workouts have no route.
                 if let c = details?.coordinate {
@@ -388,6 +389,9 @@ struct HealthActivityView: View {
             }
             if let swim = details?.swim { SwimSections(swim: swim) }
             Section("Heart rate") { HeartRateChart(start: activity.date, end: activity.end) }
+            if activity.kind != .swim {
+                RunSections(track: details?.track, metrics: details?.metrics ?? activity.measured, onFoot: activity.kind == .run || activity.kind == .walk)
+            }
             // The same effort row as a gym workout's, in the same place (James, 16 Dec).
             if let e = activity.effort {
                 let n = Int(e.rounded())

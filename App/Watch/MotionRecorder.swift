@@ -78,6 +78,18 @@ final class MotionRecorder: @unchecked Sendable {
         }
     }
 
+    /// A test workout: stops and keeps nothing (James, 17 Dec).
+    func discard() {
+        manager.stopDeviceMotionUpdates()
+        queue.addOperation { [self] in
+            try? handle?.close()
+            handle = nil
+            buffer = Data()
+            if let url { try? FileManager.default.removeItem(at: url) }
+            url = nil
+        }
+    }
+
     /// Recordings whose transfer never finished (they're deleted once it does) are sent again.
     func resendLeftovers() {
         queue.addOperation { [self] in

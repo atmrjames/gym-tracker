@@ -18,6 +18,8 @@ public struct Activity: Hashable, Sendable, Codable {
     public var avgHR: Double? = nil
     public var maxHR: Double? = nil
     public var calories: Double? = nil
+    /// The rest of what the Watch measured, as HealthFit exports it (James, 14 Dec).
+    public var measured: ActivityMetrics? = nil
     /// Apple Health's workout, to open it again for its heart rate.
     public var healthID: UUID? = nil
     public var end: Date { date.addingTimeInterval(minutes * 60) }
@@ -35,6 +37,38 @@ public struct Activity: Hashable, Sendable, Codable {
         case .golf: false
         case .other: minutes >= 20
         }
+    }
+}
+
+/// A workout's averages beyond time, distance and heart rate. Each is nil when the Watch didn't measure it.
+public struct ActivityMetrics: Hashable, Sendable, Codable {
+    public var climbM: Double?
+    public var descentM: Double?
+    public var avgSpeedKmh: Double?
+    public var maxSpeedKmh: Double?
+    public var avgPowerW: Double?
+    public var maxPowerW: Double?
+    /// Steps a minute on foot, pedal turns a minute on a bike.
+    public var cadence: Double?
+    public var strideM: Double?
+    public var verticalOscillationCm: Double?
+    public var groundContactMs: Double?
+    public var steps: Double?
+    public var totalKcal: Double?
+    public var avgMETs: Double?
+
+    public init() {}
+    public var isEmpty: Bool { self == ActivityMetrics() }
+
+    /// "climb 84 m", "power 251 W (max 340)", … for the context pack.
+    public var parts: [String] {
+        func n(_ v: Double, _ d: Int = 0) -> String { String(format: "%.\(d)f", v) }
+        return [climbM.map { "climb \(n($0)) m" },
+                avgPowerW.map { "power \(n($0)) W" + (maxPowerW.map { " (max \(n($0)))" } ?? "") },
+                cadence.map { "cadence \(n($0))/min" },
+                strideM.map { "stride \(n($0, 2)) m" },
+                verticalOscillationCm.map { "vertical oscillation \(n($0, 1)) cm" },
+                groundContactMs.map { "ground contact \(n($0)) ms" }].compactMap { $0 }
     }
 }
 
@@ -81,7 +115,11 @@ public extension Activity {
             let band = switch n { case ...3: "Easy"; case 4...6: "Moderate"; case 7...8: "Hard"; default: "All out" }
             out.append("effort \(n) (" + band + (effortEstimated ? ", estimated" : "") + ")")
         }
-        if let t = temperatureC { out.append(WorkoutSummary.weatherText(temperatureC: t, humidity: humidity, condition: weatherCondition)) }
+        if let t = temperatureC {
+            out.append(WorkoutSummary.weatherText(temperatureC: t, humidity: humidity, condition: weatherCondition))
+            if let h = humidity { out.append("dew point \(Int(Comfort.dewPoint(temperatureC: t, humidity: h).rounded()))°C") }
+        }
+        if let measured { out += measured.parts }
         return out
     }
 }

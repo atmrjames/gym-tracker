@@ -66,7 +66,7 @@ final class WatchWorkout: NSObject {
                     builder.dataSource = HKLiveWorkoutDataSource(healthStore: me.store, workoutConfiguration: session.workoutConfiguration)
                 }
                 me.attach(session, builder)
-                MotionRecorder.shared.begin()   // a new file: the old one is sent on its own
+                if me.snapshot?.test == true { me.isTest = true } else { MotionRecorder.shared.begin() }   // a new file: the old one is sent on its own
                 try? await session.startMirroringToCompanionDevice()
                 me.flush()
             }
@@ -179,7 +179,8 @@ final class WatchWorkout: NSObject {
             }
         }
         snapshot = s
-        if s.test == true { isTest = true }
+        // Recording starts before the iPhone says which workout it is; a test one isn't kept (James, 17 Dec).
+        if s.test == true, !isTest { isTest = true; MotionRecorder.shared.discard() }
         if let session, !s.ended {
             if s.paused == true, session.state == .running { session.pause() }
             else if s.paused != true, session.state == .paused { session.resume() }
@@ -209,8 +210,7 @@ final class WatchWorkout: NSObject {
     }
 
     private func finish(at date: Date) async {
-        // A test workout's motion is kept too: it's handy for trying out the analysis later.
-        MotionRecorder.shared.end(workoutID: snapshot?.workoutID)
+        if isTest { MotionRecorder.shared.discard() } else { MotionRecorder.shared.end(workoutID: snapshot?.workoutID) }
         if let builder {
             try? await builder.endCollection(at: date)
             if isTest { builder.discardWorkout() } else { _ = try? await builder.finishWorkout() }
