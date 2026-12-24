@@ -79,6 +79,9 @@ struct HistorySections: View {
                 }
             }
         }
+        // Blank room below the list, so a short or empty one (a quiet day, a new month) never shrinks the page
+        // and makes it jump while you're scrolling the calendar (James, 14 Dec).
+        Section { Color.clear.frame(height: 480).listRowBackground(Color.clear).listRowSeparator(.hidden) }
         .task { await activity.refresh(context.container) }
         .onChange(of: kind) { recentDays = 14 }
     }
@@ -639,7 +642,10 @@ struct WorkoutDetailView: View {
         let finished = workout.status == .completed
         let blocks = workout.orderedBlocks
         let times = finished ? BlockTimes.durations(blocks, start: workout.startedAt) : [:]
-        ForEach(Array(blocks.enumerated()), id: \.element.persistentModelID) { i, block in
+        // Ramps done inside a superset show in its card, under their exercise (James, 14 Dec), as in the workout.
+        let ramps = workout.carriedRamps
+        ForEach(Array(blocks.enumerated()).filter { !ramps.hidden.contains($0.element.persistentModelID) },
+                id: \.element.persistentModelID) { i, block in
             Section {
                 // A superset needs no heading: its exercises share the card (James, 11 Dec). Its time sits on the first.
                 let firstID = block.orderedExercises.first?.persistentModelID
@@ -653,7 +659,7 @@ struct WorkoutDetailView: View {
                                 Text(Fmt.minutes(t)).font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
                             }
                         }
-                        ForEach(entry.orderedSets) { set in
+                        ForEach((ramps.extra[entry.persistentModelID] ?? []) + entry.orderedSets) { set in
                             HStack {
                                 Text(set.marker).font(.caption.bold()).frame(width: 16)
                                 Text(set.summary.isEmpty ? "–" : set.summary)

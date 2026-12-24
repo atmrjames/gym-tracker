@@ -36,6 +36,8 @@ struct WidgetSnapshot: Codable, Equatable {
         var symbol: String?
         var rgb: [Double]?
         var date: Date
+        /// "Gym", "Run Z2"
+        var label: String? = nil
     }
 
     struct LastWorkout: Codable, Equatable {
