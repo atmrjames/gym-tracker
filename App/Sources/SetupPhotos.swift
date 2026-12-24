@@ -45,7 +45,7 @@ struct SetupSheet: View {
                 .navigationTitle(exercise.name).navigationBarTitleDisplayMode(.inline)
                 .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
         }
-        .presentationDetents([.medium, .large])
+        // Full height only: from half height it moved as the keyboard went, so Take a photo missed its first tap.
     }
 }
 

@@ -29,7 +29,9 @@ import GymStore
     /// "14 tracks, mostly Fred again.. and Bicep".
     nonisolated static func summary(_ lines: [String]) -> String {
         let artists = lines.compactMap { $0.components(separatedBy: " · ").dropFirst().last }
-        let counts = Dictionary(artists.map { ($0, 1) }, uniquingKeysWith: +).sorted { $0.value > $1.value }
+        // Equal counts go by who played first: a dictionary's order changes each time, so the line changed as it was opened.
+        let counts = Dictionary(artists.map { ($0, 1) }, uniquingKeysWith: +)
+            .sorted { ($0.value, artists.firstIndex(of: $1.key)!) > ($1.value, artists.firstIndex(of: $0.key)!) }
         let top = counts.prefix(2).filter { $0.value > 1 }.map(\.key)
         let n = "\(lines.count) track\(lines.count == 1 ? "" : "s")"
         return top.isEmpty ? n : n + ", mostly " + top.joined(separator: " and ")
