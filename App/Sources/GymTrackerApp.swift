@@ -82,6 +82,8 @@ struct RootView: View {
             await HealthWorkout.backfill(context)
             await ActivityLog.shared.loadHealth()
             Estimates.shared.refresh(context.container)   // workout length and effort from his history
+            MotionFiles.container = context.container
+            await MotionFiles.analyse()   // Watch recordings that arrived while the app was closed
             Exporter.shared.catchUp()   // anything changed since the last export
             CloudSync.shared.schedule(after: 1)   // Claude's edits and plans since last time, then anything new
         }
