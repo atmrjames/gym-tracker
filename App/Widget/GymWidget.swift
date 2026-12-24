@@ -104,8 +104,11 @@ struct CycleWidgetView: View {
                 VStack(alignment: .leading, spacing: 6) {
                     status(detailed: true)
                     Spacer(minLength: 0)
-                    if s.hideStart != true { startButton }
-                    else { upNext }   // no Start today: what's next instead (James, 14 Dec)
+                    // Nothing to tap mid-workout: the whole widget opens it (James, 14 Dec).
+                    if s.liveName == nil {
+                        if s.hideStart != true { startButton }
+                        else { upNext }   // no Start today: what's next instead (James, 14 Dec)
+                    }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -119,7 +122,7 @@ struct CycleWidgetView: View {
                 Spacer(minLength: 0)
                 status(detailed: false)
                 // No Start on a rest day or once today's done (James, 14 Dec).
-                if s.hideStart != true { startButton }
+                if s.hideStart != true && s.liveName == nil { startButton }
             }
             .foregroundStyle(.white)
         }
@@ -241,7 +244,7 @@ struct CycleWidgetView: View {
 
     private var startButton: some View {
         Button(intent: StartWorkoutIntent()) {
-            Label(s.liveName == nil ? "Start workout" : "Open workout", systemImage: s.liveName == nil ? "play.fill" : "arrow.up.forward.app")
+            Label("Start workout", systemImage: "play.fill")
                 .font(.caption.bold())
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
