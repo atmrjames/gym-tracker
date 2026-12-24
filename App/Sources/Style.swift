@@ -241,9 +241,12 @@ struct ExerciseIcon: View {
 
     var body: some View {
         let c = exercise?.exerciseClass
-        let image = Image(systemName: Self.checked(c?.symbol(name: name) ?? "dumbbell.fill"))
+        let image = Image(systemName: Self.checked(exercise?.symbol ?? c?.symbol(name: name) ?? "dumbbell.fill"))
         Group {
-            if let box {
+            // A drawn icon for his most-done exercises, unless he picked a symbol (James, 17 Dec).
+            if exercise?.symbol == nil, let glyph = ExerciseGlyph.named(exercise?.name ?? name) {
+                ExerciseGlyphView(glyph: glyph).frame(width: Self.side(box: box, size: size), height: Self.side(box: box, size: size))
+            } else if let box {
                 image.resizable().scaledToFit().frame(width: box, height: box * 0.8)
             } else {
                 image.font(size).frame(minWidth: 26)
@@ -251,6 +254,19 @@ struct ExerciseIcon: View {
         }
         .foregroundStyle(tint ?? exercise?.colour ?? .secondary)
         .accessibilityLabel(exercise.map { $0.muscleGroup.label } ?? "Exercise")
+    }
+
+    /// The drawn icon's side for a font size (about an SF Symbol's height at it), or the box.
+    static func side(box: CGFloat?, size: Font) -> CGFloat {
+        if let box { return box }
+        switch size {
+        case .largeTitle: return 38
+        case .title: return 32
+        case .title2: return 27
+        case .title3: return 24
+        case .headline, .body: return 21
+        default: return 18
+        }
     }
 
     /// A symbol this iOS doesn't have would draw nothing: fall back to the dumbbell.

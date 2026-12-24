@@ -54,8 +54,10 @@ public enum Recovery {
     /// One workout's load on each muscle, with the exercises behind it.
     struct Hit { var date: Date; var load: [Muscle: Double]; var exercises: [Muscle: [String: Double]] }
 
-    public static func compute(_ workouts: [WorkoutRecord], library: ExerciseLibrary, now: Date = .now) -> [MuscleRecovery] {
-        let hits = hits(workouts, library: library, from: now.addingTimeInterval(-window), to: now)
+    public static func compute(_ workouts: [WorkoutRecord], library: ExerciseLibrary, now: Date = .now,
+                               cardio: [Activity] = []) -> [MuscleRecovery] {
+        let hits = (hits(workouts, library: library, from: now.addingTimeInterval(-window), to: now)
+                    + cardioHits(cardio, from: now.addingTimeInterval(-window), to: now)).sorted { $0.date > $1.date }
         return Muscle.allCases.map { m in
             var load = 0.0
             for h in hits { if let l = h.load[m] { load += l * exp(-now.timeIntervalSince(h.date) / 3600 / tau(m)) } }
@@ -132,6 +134,29 @@ public enum Recovery {
         }
         hits.sort { $0.date > $1.date }
         return hits
+    }
+
+    /// Runs, swims, rides and games from Apple Health tire muscles too (James, 14 Dec: cardio into recovery).
+    /// Each 10 minutes counts like a working set times the share below; harder sessions (effort 7+) a third more.
+    static let cardioLoad: [Activity.Kind: [Muscle: Double]] = [
+        .run: [.quads: 0.6, .hamstrings: 0.4, .calves: 0.8, .glutes: 0.4, .hipFlexors: 0.3],
+        .football: [.quads: 0.7, .hamstrings: 0.6, .calves: 0.8, .glutes: 0.5, .hipFlexors: 0.4, .adductors: 0.4],
+        .swim: [.lats: 0.6, .frontDelts: 0.4, .sideDelts: 0.3, .upperBack: 0.4, .triceps: 0.3],
+        .walk: [.calves: 0.15, .quads: 0.1],
+        .golf: [.obliques: 0.3, .lowerBack: 0.2],
+    ]
+
+    static func cardioHits(_ cardio: [Activity], from: Date, to now: Date) -> [Hit] {
+        cardio.compactMap { a in
+            guard a.date > from, a.date <= now, let shares = cardioLoad[a.kind], a.minutes >= 10 else { return nil }
+            let units = a.minutes / 10 * ((a.effort ?? 5) >= 7 ? 1.33 : 1)
+            var hit = Hit(date: a.date, load: [:], exercises: [:])
+            for (m, share) in shares {
+                hit.load[m] = units * share
+                hit.exercises[m] = [a.name: units * share]
+            }
+            return hit
+        }
     }
 
     /// Freshness of a group: its least recovered muscle, so "Shoulders 50%" means at least one head is that tired.

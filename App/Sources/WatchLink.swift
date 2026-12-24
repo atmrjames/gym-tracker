@@ -111,6 +111,12 @@ final class WatchLink: NSObject {
         case let .stopCountdown(log):
             if log { Countdown.shared.finish() } else { Countdown.shared.cancel() }
             update(workout)
+        case let .rir(id, value):
+            if let entry = set(id)?.workoutExercise { Session.setEffort(rir: value, right: false, entry, context) }
+            update(workout)
+        case let .tag(id, tag):
+            if let entry = set(id)?.workoutExercise { Session.toggle(tag: tag, entry, context) }
+            update(workout)
         case .snapshot, .haptic: break
         }
     }
@@ -151,6 +157,11 @@ final class WatchLink: NSObject {
                              pausedElapsed: w.pausedAt != nil ? w.elapsed() : nil,
                              countdown: Countdown.shared.running(in: w).flatMap { s in
                                  Countdown.shared.started.flatMap { a in Countdown.shared.ends.map { WatchCountdown(set: s.uid, starts: a, ends: $0) } }
+                             },
+                             rir: Session.awaitingRIR(w).flatMap { e in
+                                 e.orderedSets.last { $0.status == .completed }.map {
+                                     WatchRIR(set: $0.uid, exercise: e.exerciseName, tags: Session.feedbackTags, chosenTags: e.feedbackTags)
+                                 }
                              })
     }
 }

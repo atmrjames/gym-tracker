@@ -308,7 +308,13 @@ public enum ContextPack {
         out += ["", "## Muscle recovery", "",
                 "Estimated from the last 7 days of working sets (primary muscles count 1, secondary 0.5; easy sets and cardio "
                 + "machines less), fading over about 2 days for large muscles and 1.5 for small ones. Least recovered first.", ""]
-        out += Recovery.lines(Recovery.compute(input.workouts, library: input.library, now: now), now: now, calendar: c)
+        out += Recovery.lines(Recovery.compute(input.workouts, library: input.library, now: now, cardio: input.cardio ?? []), now: now, calendar: c)
+        let neglected = Neglect.lines(Neglect.compute(input.workouts, library: input.library, now: now))
+        if !neglected.isEmpty {
+            out += ["", "## Neglected lately", "",
+                    "Muscles trained well under their usual amount: the last 14 days against the 8 weeks before. Consider working them in.", ""]
+            out += neglected
+        }
         let feedback = PlanFeedback.lines(input.workouts, now: now)
         if !feedback.isEmpty {
             out += ["", "## How James adjusts planned workouts, last 8 weeks", "",

@@ -191,14 +191,12 @@ struct SummarySections<Exercises: View>: View {
                     }
                 }
                 .buttonStyle(.borderless)
-                // What each band means, as in Fitness.
-                VStack(alignment: .leading, spacing: 4) {
+                // The band names only, no descriptions (James, 17 Dec).
+                HStack {
                     ForEach(EffortBand.allCases, id: \.self) { band in
-                        HStack(alignment: .firstTextBaseline, spacing: 6) {
-                            Text("\(band.scores.lowerBound)–\(band.scores.upperBound) \(band.name)").font(.caption.bold())
-                                .foregroundStyle(EffortScale.colour(band.scores.lowerBound))
-                            Text(band.meaning).font(.caption).foregroundStyle(.secondary)
-                        }
+                        Text("\(band.scores.lowerBound)–\(band.scores.upperBound) \(band.name)").font(.caption2.bold())
+                            .foregroundStyle(EffortScale.colour(band.scores.lowerBound))
+                            .frame(maxWidth: .infinity)
                     }
                 }
             }

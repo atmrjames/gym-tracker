@@ -94,7 +94,45 @@ enum WorkoutEdit {
         try? context.save()
     }
 
+    /// A header dropped on another exercise: its whole block (a superset moves together) goes to where that
+    /// exercise's block is, before it when moving up and after it when moving down. Ramp-only blocks linked to it
+    /// move with it.
+    static func drop(_ entry: WorkoutExercise, onto target: WorkoutExercise, in workout: Workout, _ context: ModelContext) -> Bool {
+        guard let moving = entry.block, let targetBlock = target.block, moving !== targetBlock else { return false }
+        let blocks = workout.orderedBlocks
+        guard let from = blocks.firstIndex(of: moving), let to = blocks.firstIndex(of: targetBlock) else { return false }
+        let group = blocks.filter { $0 === moving || ($0.linkedToOrder == moving.order && $0 !== targetBlock) }
+        var rest = blocks.filter { b in !group.contains { $0 === b } }
+        guard let at = rest.firstIndex(of: targetBlock) else { return false }
+        rest.insert(contentsOf: group, at: to > from ? at + 1 : at)
+        let moved = Dictionary(blocks.map { ($0.order, rest.firstIndex(of: $0)!) }, uniquingKeysWith: { a, _ in a })
+        for b in blocks { b.linkedToOrder = b.linkedToOrder.flatMap { moved[$0] } }
+        for (i, b) in rest.enumerated() where b.order != i { b.order = i }
+        save(context, workout)
+        return true
+    }
+
+    /// The warm-up stretches as exercises in the library, so they're found under Add exercise (James, 17 Dec).
+    static func seedStretches(_ context: ModelContext) {
+        let have = Set(((try? context.fetch(FetchDescriptor<Exercise>())) ?? []).map { $0.name.lowercased() })
+        var added = false
+        for s in Stretches.all where !have.contains(s.name.lowercased()) {
+            let e = Exercise(name: s.name)
+            e.measurementRaw = GymCore.Measurement.duration.rawValue
+            e.weightModeRaw = WeightMode.bodyweight.rawValue
+            e.primaryMuscles = s.muscles.map(\.rawValue)
+            e.equipmentNames = ["Mobility"]
+            e.notes = s.cue + (s.eachSide ? " Each side." : "")
+            e.defaultRestS = 0
+            context.insert(e)
+            added = true
+        }
+        if added { try? context.save() }
+    }
+
     static func addExercise(_ name: String, to workout: Workout, _ context: ModelContext) {
+        // A stretch goes in the warm-up at the top, as one timed set.
+        if let stretch = Stretches.named(name) { addStretch(stretch, to: workout, context); return }
         let block = WorkoutBlock(order: (workout.orderedBlocks.map(\.order).max() ?? -1) + 1)
         context.insert(block)
         block.workout = workout

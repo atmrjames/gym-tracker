@@ -140,6 +140,7 @@ struct ExerciseDetailView: View {
     @State private var metric: ExerciseProgress.Metric?
     @State private var range = Range.year
     @State private var showAll = false
+    @State private var pickingSymbol = false
 
     enum Range: String, CaseIterable {
         case quarter = "3M", year = "1Y", all = "All"
@@ -160,10 +161,23 @@ struct ExerciseDetailView: View {
             Section {
                 HStack(spacing: 16) {
                     let colour = exercise.colour
-                    Image(systemName: ExerciseIcon.checked(c.symbol(name: exercise.name)))
-                        .font(.system(size: 40)).foregroundStyle(colour)
-                        .frame(width: 64, height: 64)
-                        .background(colour.opacity(0.15), in: .rect(cornerRadius: 16))
+                    // Tap to pick another symbol (James, 14 Dec: custom symbols).
+                    Button { pickingSymbol = true } label: {
+                        Group {
+                            if exercise.symbol == nil, let glyph = ExerciseGlyph.named(exercise.name) {
+                                ExerciseGlyphView(glyph: glyph).frame(width: 46, height: 46)
+                            } else {
+                                Image(systemName: ExerciseIcon.checked(exercise.symbol ?? c.symbol(name: exercise.name)))
+                                    .font(.system(size: 40))
+                            }
+                        }
+                        .foregroundStyle(colour)
+                            .frame(width: 64, height: 64)
+                            .background(colour.opacity(0.15), in: .rect(cornerRadius: 16))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("Change the symbol")
+                    .sheet(isPresented: $pickingSymbol) { NavigationStack { SymbolPicker(exercise: exercise) } }
                     // The exercise first and biggest; its muscle group a small coloured tag above it, as on a
                     // Health workout's page (James, 16 Dec).
                     VStack(alignment: .leading, spacing: 2) {
@@ -196,17 +210,47 @@ struct ExerciseDetailView: View {
             }
             if !(exercise.primaryMuscles + exercise.secondaryMuscles + exercise.tertiaryMuscles).isEmpty {
                 Section("Muscles") {
+                    // Which muscles it works, on the body map: primary strong, secondary lighter (James, 15 Dec).
+                    let primary = Set(exercise.primaryMuscles), secondary = Set(exercise.secondaryMuscles + exercise.tertiaryMuscles)
+                    HStack(spacing: 16) {
+                        ForEach([BodyMap.Side.front, .back], id: \.self) { side in
+                            BodyMap(side: side, freshness: [:], colour: { m in
+                                primary.contains(m.rawValue) ? exercise.colour : secondary.contains(m.rawValue) ? exercise.colour.opacity(0.35) : Color.gray.opacity(0.15)
+                            })
+                        }
+                    }
+                    .frame(height: 220).frame(maxWidth: .infinity)
                     row("Primary", Fmt.muscles(exercise.primaryMuscles))
                     row("Secondary", Fmt.muscles(exercise.secondaryMuscles))
                     row("Tertiary", Fmt.muscles(exercise.tertiaryMuscles))
                 }
             }
             Section("Setup") {
+                // The machine's photo, from Settings › Gym equipment (James, 15 Dec: info about the machine).
+                let photos = (exercise.equipment ?? []).compactMap { e in e.photo.flatMap(UIImage.init(data:)).map { (e.name, $0) } }
+                if !photos.isEmpty {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack {
+                            ForEach(photos, id: \.0) { name, image in
+                                Image(uiImage: image).resizable().scaledToFill().frame(width: 160, height: 120)
+                                    .clipShape(.rect(cornerRadius: 10)).accessibilityLabel(name)
+                            }
+                        }
+                    }
+                }
                 row("Equipment", exercise.equipmentNames.joined(separator: ", "))
                 row("Measured as", Self.label(exercise.measurementRaw))
                 row("Weight", Self.label(exercise.weightModeRaw))
                 row("Sides", Self.label(exercise.sideModeRaw))
-                row("Priority", exercise.preferenceRaw?.capitalized ?? "")
+                // Your preference, changeable here (James, 15 Dec).
+                Picker("Priority", selection: Binding(get: { exercise.preferenceRaw ?? "" }, set: {
+                    exercise.preferenceRaw = $0.isEmpty ? nil : $0
+                    try? context.save()
+                    Exporter.shared.schedule()
+                })) {
+                    Text("Normal").tag("")
+                    ForEach(ExercisePreference.allCases, id: \.rawValue) { Text($0.rawValue.capitalized).tag($0.rawValue) }
+                }
                 row("Default rest", exercise.defaultRestS.map { Fmt.duration(Double($0)) } ?? "")
                 row("Also called", exercise.aliases.joined(separator: ", "))
             }
@@ -264,8 +308,12 @@ struct ExerciseDetailView: View {
                 Spacer()
                 if let trend = Self.trend(points.map { ($0.date, $0.value) }) {
                     let perMonth = trend.slopePerDay * 30.4
-                    Label(String(format: "Trend %@%.1f a month", perMonth >= 0 ? "+" : "−", abs(perMonth)), systemImage: "line.diagonal")
-                        .foregroundStyle(.orange)
+                    // Icon tight against its label (James, 17 Dec).
+                    HStack(spacing: 3) {
+                        Image(systemName: "line.diagonal")
+                        Text(String(format: "Trend %@%.1f a month", perMonth >= 0 ? "+" : "−", abs(perMonth)))
+                    }
+                    .foregroundStyle(.orange)
                 }
             }
             .font(.caption2).foregroundStyle(.secondary)
@@ -347,5 +395,52 @@ struct ExerciseDetailView: View {
 
     @ViewBuilder private func row(_ label: String, _ value: String) -> some View {
         if !value.isEmpty { LabeledContent(label, value: value) }
+    }
+}
+
+/// Apple's fitness symbols to choose from for an exercise; Automatic goes back to the one worked out from it.
+struct SymbolPicker: View {
+    let exercise: Exercise
+    @Environment(\.modelContext) private var context
+    @Environment(\.dismiss) private var dismiss
+
+    static let symbols = [
+        "dumbbell.fill", "figure.strengthtraining.traditional", "figure.strengthtraining.functional", "figure.cross.training",
+        "figure.core.training", "figure.highintensity.intervaltraining", "figure.step.training", "figure.stairs",
+        "figure.arms.open", "figure.flexibility", "figure.yoga", "figure.pilates", "figure.rolling", "figure.cooldown",
+        "figure.mixed.cardio", "figure.rower", "figure.indoor.cycle", "figure.elliptical", "figure.run", "figure.run.treadmill",
+        "figure.walk", "figure.walk.treadmill", "figure.stair.stepper", "figure.jumprope", "figure.boxing", "figure.kickboxing",
+        "figure.climbing", "figure.pool.swim", "figure.hand.cycling", "figure.martial.arts", "figure.barre", "figure.taichi",
+        "figure.wrestling", "figure.gymnastics", "figure.play", "figure.mind.and.body", "scalemass.fill", "bolt.heart.fill",
+        "flame.fill", "heart.fill", "lungs.fill", "hand.raised.fill", "hand.point.up.left.fill", "arrow.up.and.down",
+        "arrow.left.and.right", "arrow.triangle.2.circlepath", "circle.grid.cross.fill", "target",
+    ]
+
+    var body: some View {
+        ScrollView {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 64))], spacing: 12) {
+                ForEach(Self.symbols.filter { UIImage(systemName: $0) != nil }, id: \.self) { name in
+                    Button { set(name) } label: {
+                        Image(systemName: name).font(.title).frame(width: 60, height: 60)
+                            .foregroundStyle(exercise.colour)
+                            .background(exercise.symbol == name ? exercise.colour.opacity(0.25) : Color(.secondarySystemFill), in: .rect(cornerRadius: 12))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding()
+        }
+        .navigationTitle("Symbol")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .cancellationAction) { Button("Automatic") { set(nil) } }
+            ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
+        }
+    }
+
+    private func set(_ name: String?) {
+        exercise.symbol = name
+        try? context.save()
+        dismiss()
     }
 }

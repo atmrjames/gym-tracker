@@ -257,9 +257,6 @@ struct RecoveryView: View {
                 }
             }
             Section {
-                NavigationLink { StrengthView() } label: { Label("Strength map", systemImage: "figure.strengthtraining.traditional") }
-            }
-            Section {
                 Text("Worked out from the last 7 days of working sets. Primary muscles count a full set, secondary half; easy sets (more than 3 reps in reserve) and cardio machines count less. Large muscles take about 2 days to recover, small ones about a day and a half.")
                     .font(.footnote).foregroundStyle(.secondary)
             }
