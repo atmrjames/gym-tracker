@@ -670,6 +670,12 @@ struct WorkoutDetailView: View {
     @State private var summary: WorkoutSummary?
     @Environment(\.modelContext) private var context
 
+    /// The Apple Health session this workout was made from with "Add to the gym log as a workout", if any.
+    private var healthSession: Activity? {
+        guard let id = workout.healthSessionID else { return nil }
+        return ActivityLog.shared.health.first { $0.healthID == id }
+    }
+
     var body: some View {
         Group {
             if editing { WorkoutEditForm(workout: workout) } else { details }
@@ -723,15 +729,21 @@ struct WorkoutDetailView: View {
         // Ramps done inside a superset show in its card, under their exercise (James, 14 Dec), as in the workout.
         let ramps = workout.carriedRamps
         let records = finished ? (summary?.records ?? []) : []
-        ForEach(Array(blocks.enumerated()).filter { !ramps.hidden.contains($0.element.persistentModelID) },
-                id: \.element.persistentModelID) { i, block in
-            let grouped = block.orderedExercises.count > 1
+        // A finished workout's warm-ups (cards with no working sets, in a row) share one card, as a superset does
+        // (James, 20 Dec).
+        let cards = Self.cards(blocks.filter { !ramps.hidden.contains($0.persistentModelID) }, warmUpsTogether: finished)
+        ForEach(Array(cards.enumerated()), id: \.element[0].persistentModelID) { i, card in
+            let warmUps = card.count > 1
+            let grouped = warmUps || card[0].orderedExercises.count > 1
             Section {
+              ForEach(card) { block in
                 // A superset's time sits in its heading (James, 15 Dec); a single exercise's on its own line.
                 let firstID = grouped ? nil : block.orderedExercises.first?.persistentModelID
                 ForEach(block.orderedExercises) { entry in
                     // Two columns (James, 16 Dec): icon and set letters centred in a narrow gutter; the name, sets,
                     // RIR and notes all start on one line beside it.
+                    // A workout made from a Health session: tap the exercise for the session's own stats (James, 20 Dec).
+                    HealthSessionLink(session: healthSession) {
                     VStack(alignment: .leading, spacing: 4) {
                         HStack(spacing: Self.gap) {
                             ExerciseIcon(exercise: entry.exercise, name: entry.exerciseName, box: Self.gutter)
@@ -770,21 +782,49 @@ struct WorkoutDetailView: View {
                                     .padding(.leading, Self.gutter + Self.gap)
                             }
                         }
+                        // The exercise's own notes under it (James, 20 Dec), rather than in a section of their own.
+                        if finished, let note = entry.notes, !note.isEmpty {
+                            Text(note).font(.subheadline).foregroundStyle(.secondary)
+                                .padding(.leading, Self.gutter + Self.gap)
+                        }
                         if !finished, let e = lines[entry.persistentModelID], let vs = WorkoutSummary.versusLast(e) {
                             Text(vs).font(.caption).foregroundStyle(.secondary).padding(.leading, Self.gutter + Self.gap)
                         }
                     }
+                    }
                 }
+              }
             } header: {
                 if grouped {
+                    let t = card.compactMap { times[$0.persistentModelID] }
                     HStack {
-                        Text(block.heading)
+                        Text(warmUps ? "Warm-up • \(card.count) exercises" : card[0].heading)
                         Spacer()
-                        if let t = times[block.persistentModelID] { Text(Fmt.minutes(t)).monospacedDigit() }
+                        // The same style as a single exercise's time (James, 20 Dec).
+                        if !t.isEmpty {
+                            Text(Fmt.minutes(t.reduce(0, +))).font(.subheadline.monospacedDigit()).fontWeight(.regular)
+                                .foregroundStyle(.secondary)
+                        }
                     }
                 } else if i == 0 && finished { Text("Exercises") }
             }
         }
+    }
+
+    /// The summary's cards: one per block, except that warm-up blocks in a row (one exercise, no working sets)
+    /// share a card when the workout is finished.
+    static func cards(_ blocks: [WorkoutBlock], warmUpsTogether: Bool) -> [[WorkoutBlock]] {
+        func isWarmUp(_ b: WorkoutBlock) -> Bool {
+            let entries = b.orderedExercises
+            let sets = entries.flatMap(\.orderedSets)
+            return entries.count == 1 && !sets.isEmpty && !sets.contains { $0.kind == .working }
+        }
+        var out: [[WorkoutBlock]] = []
+        for b in blocks {
+            if warmUpsTogether, isWarmUp(b), let last = out.last?.last, isWarmUp(last) { out[out.count - 1].append(b) }
+            else { out.append([b]) }
+        }
+        return out
     }
 
     /// The summary's left column (icon, set letters) and the gap to the text column.
@@ -883,7 +923,7 @@ private struct DeleteWorkout: ViewModifier {
     func body(content: Content) -> some View {
         content.confirmationDialog("Delete this workout?", isPresented: Binding(get: { workout != nil }, set: { if !$0 { workout = nil } }),
                                    titleVisibility: .visible, presenting: workout) { w in
-            Button("Delete workout", role: .destructive) {
+            Button(w.healthSessionID != nil ? "Remove from the gym log" : "Delete workout", role: .destructive) {
                 workout = nil
                 if fromList {
                     // Gone from the list at once, even if the delete waits for a sync to finish (James, 15 Dec).
@@ -910,7 +950,12 @@ private struct DeleteWorkout: ViewModifier {
                 }
             }
         } message: { w in
-            Text("\(w.title), \(w.completedSets.count) sets. This can't be undone, and the exports will drop it too.")
+            if w.healthSessionID != nil {
+                // Made from a Health session (James, 20 Dec): say plainly what goes and what stays.
+                Text("Only the gym log's copy of \(w.title) is removed. The session itself stays in Apple Health and shows in History on its own again.")
+            } else {
+                Text("\(w.title), \(w.completedSets.count) sets. This can't be undone, and the exports will drop it too.")
+            }
         }
     }
 }
@@ -922,6 +967,28 @@ private struct DeleteWorkout: ViewModifier {
 }
 
 /// Turns an Apple Health session into an app workout (Claude, 20 Dec).
+extension Workout {
+    /// The Health session's ID when this workout was made from it in the app (its ID is derived from the session's).
+    var healthSessionID: UUID? {
+        guard let id = healthKitWorkoutID, uid == StableID.make("health|\(id.uuidString)") else { return nil }
+        return id
+    }
+}
+
+/// Wraps an exercise row in a link to its Health session's own page, when there is one.
+struct HealthSessionLink<Content: View>: View {
+    let session: Activity?
+    @ViewBuilder var content: Content
+
+    var body: some View {
+        if let session {
+            NavigationLink { HealthActivityView(activity: session) } label: { content }
+        } else {
+            content
+        }
+    }
+}
+
 @MainActor enum HealthToWorkout {
     static func add(_ a: Activity, _ context: ModelContext) -> Bool {
         let store = GymStore(context)
