@@ -25,6 +25,18 @@ struct WidgetSnapshot: Codable, Equatable {
     var todayPlanned: Bool? = nil
     /// The latest workout or Health activity, shown on the day of it and the day after (James, 12 Dec).
     var last: LastWorkout? = nil
+    /// The four days after today as planned on the calendar (James, 14 Dec).
+    var nextDays: [NextDay]? = nil
+    /// "Gym today", "Rest day", "Done today": the inline Lock Screen widget beside the date.
+    var todayLabel: String? = nil
+    /// Today is a rest day or already done: the widget's Start button hides (James, 14 Dec).
+    var hideStart: Bool? = nil
+
+    struct NextDay: Codable, Equatable {
+        var symbol: String?
+        var rgb: [Double]?
+        var date: Date
+    }
 
     struct LastWorkout: Codable, Equatable {
         var symbol: String
@@ -174,6 +186,36 @@ struct BarbellLogo: View {
     }
 }
 
+/// The next four days' plans as dashed tiles, a faint plus where nothing's planned.
+struct NextDayIcons: View {
+    let days: [WidgetSnapshot.NextDay]
+    var size: CGFloat = 12
+    var labels = false
+    @Environment(\.widgetRenderingMode) private var renderingMode
+
+    var body: some View {
+        HStack(spacing: size * 0.4) {
+            ForEach(days.indices, id: \.self) { i in
+                let d = days[i]
+                let colour = renderingMode == .fullColor ? d.rgb.map { Color(red: $0[0], green: $0[1], blue: $0[2]) } ?? Color.white : Color.white
+                VStack(spacing: 2) {
+                    Image(systemName: d.symbol ?? "plus")
+                        .font(.system(size: size * (d.symbol == nil ? 0.8 : 1), weight: .semibold))
+                        .opacity(d.symbol == nil ? 0.5 : 1)
+                        .frame(maxWidth: .infinity, minHeight: size * 2.2)
+                        .background(colour.opacity(d.symbol == nil ? 0 : 0.3), in: .rect(cornerRadius: size * 0.6))
+                        .overlay(RoundedRectangle(cornerRadius: size * 0.6)
+                            .strokeBorder(.white.opacity(d.symbol == nil ? 0.35 : 0.7), style: StrokeStyle(lineWidth: 1, dash: [3, 2])))
+                    if labels {
+                        Text(d.date.formatted(.dateTime.weekday(.abbreviated))).font(.system(size: 9)).opacity(0.8)
+                    }
+                }
+                .frame(maxWidth: .infinity)
+            }
+        }
+    }
+}
+
 /// The last four days as activity icons (James, 12 Dec: "gym, gym, run, rest"): the three days before today, then
 /// today, which is its activity once done, the rest day after three on, else a dashed circle still to do.
 struct CycleDayIcons: View {
@@ -182,11 +224,11 @@ struct CycleDayIcons: View {
     var labels = false
     @Environment(\.widgetRenderingMode) private var renderingMode
 
-    /// A light tile in the day's activity colour, indigo for rest; plain white when the widget is tinted.
+    /// A light tile in the day's activity colour, grey for rest; plain white when the widget is tinted.
     private func tile(_ i: Int, _ symbol: String?, planned: Bool) -> AnyShapeStyle {
         let rgb = s.dayColours.flatMap { $0.indices.contains(i) ? $0[i] : nil }
         guard renderingMode == .fullColor, s.dayColours != nil else { return AnyShapeStyle(.white.opacity(symbol == nil ? 0.1 : 0.22)) }
-        let colour = rgb.map { Color(red: $0[0], green: $0[1], blue: $0[2]) } ?? .indigo
+        let colour = rgb.map { Color(red: $0[0], green: $0[1], blue: $0[2]) } ?? .gray   // rest: monochrome
         return AnyShapeStyle(colour.opacity(planned ? 0.3 : rgb == nil ? 0.4 : 0.5))
     }
 

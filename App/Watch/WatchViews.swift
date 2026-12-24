@@ -8,9 +8,11 @@ struct WatchRootView: View {
     var body: some View {
         if let snapshot = workout.snapshot, !snapshot.ended {
             TabView(selection: $page) {
-                ControlsPage(workout: workout).tag(0)
+                // Left: End and the overview; middle: the set; right: Now Playing, as in the Workout app (James, 14 Dec).
+                ControlsPage(workout: workout, snapshot: snapshot).tag(0)
                 SetPage(workout: workout, snapshot: snapshot).tag(1)
-                UpNextPage(snapshot: snapshot).tag(2)
+                // The system's own player: see and control what's playing; the Digital Crown sets the volume.
+                NowPlayingView().tag(2)
             }
             .tabViewStyle(.page)
         } else {
@@ -27,6 +29,7 @@ struct WatchRootView: View {
 /// Like the Workout app's left page: end the workout (with its session effort), from anywhere.
 struct ControlsPage: View {
     let workout: WatchWorkout
+    let snapshot: WatchSnapshot
 
     /// Apple Fitness's effort labels.
     static func label(_ n: Int) -> String {
@@ -37,10 +40,13 @@ struct ControlsPage: View {
     @State private var effort = 7
 
     var body: some View {
-        VStack(spacing: 10) {
-            if let hr = workout.heartRate { Label("\(Int(hr))", systemImage: "heart.fill").foregroundStyle(.red).font(.title3) }
-            Button(role: .destructive) { confirming = true } label: { Label("End workout", systemImage: "xmark") }
-                .tint(.red)
+        List {
+            Section {
+                if let hr = workout.heartRate { Label("\(Int(hr))", systemImage: "heart.fill").foregroundStyle(.red).font(.title3) }
+                Button(role: .destructive) { confirming = true } label: { Label("End workout", systemImage: "xmark") }
+                    .tint(.red)
+            }
+            UpNextPage.sections(snapshot)
         }
         .confirmationDialog("End the workout?", isPresented: $confirming) {
             Button("End workout", role: .destructive) { askingEffort = true }
@@ -176,6 +182,8 @@ struct LogSetView: View {
                 HStack {
                     Button { workout.log(set, reps: set.timed ? nil : Int(reps), kg: set.timed ? nil : kg, seconds: set.timed ? seconds : nil) }
                         label: { Label("Log", systemImage: "checkmark") }
+                        // Double tap (finger and thumb) logs the set; deliberate enough not to fire mid-lift.
+                        .handGestureShortcut(.primaryAction)
                         .tint(.green)
                     Button { workout.skip(set) } label: { Image(systemName: "forward.end") }.frame(width: 44)
                 }
@@ -204,11 +212,9 @@ struct LogSetView: View {
     static func kg(_ v: Double) -> String { (v == v.rounded() ? String(Int(v)) : String(format: "%.1f", v)) + " kg" }
 }
 
-struct UpNextPage: View {
-    let snapshot: WatchSnapshot
-
-    var body: some View {
-        List {
+enum UpNextPage {
+    @MainActor static func sections(_ snapshot: WatchSnapshot) -> some View {
+        Group {
             Section("\(snapshot.done) of \(snapshot.sets.filter { $0.status != .skipped }.count) done") {
                 ForEach(snapshot.sets.filter { $0.status == .planned }.prefix(8)) { s in
                     VStack(alignment: .leading) {

@@ -60,7 +60,7 @@ final class ActivityLog {
             let day = Calendar.current.startOfDay(for: a.date)
             if a.minutes > (best[day]?.minutes ?? -1) { best[day] = a }
         }
-        return best.mapValues { ActivityStyle(kind: $0.kind, name: $0.name) }
+        return best.mapValues { ActivityStyle(activity: $0) }
     }
 
     /// The last gym and Health days, kept on disk so the calendar and streak open as they were instead of filling
