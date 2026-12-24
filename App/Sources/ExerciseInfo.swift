@@ -74,7 +74,7 @@ struct ExerciseInfoSheet: View {
                 }
                 if part == .all || part == .equipment {
                     Section("Equipment") {
-                        if e?.equipmentNames == ["Mobility"] {
+                        if let e, e.equipmentNames.isEmpty || e.equipmentNames == ["Mobility"], e.categoryRaw == ExerciseCategory.mobility.rawValue || e.weightModeRaw == WeightMode.bodyweight.rawValue {
                             Text("None needed.").foregroundStyle(.secondary)
                         } else if let e, !e.equipmentNames.isEmpty {
                             EquipmentPhotos(exercise: e)
@@ -121,11 +121,15 @@ struct EquipmentPhotos: View {
     let exercise: Exercise
 
     var body: some View {
-        let photos = (exercise.equipment ?? []).compactMap { e in e.photo.flatMap(UIImage.init(data:)).map { (e.name, $0) } }
+        // Every photo of every piece it uses; a setup's own photos first when it was done on that setup.
+        let photos = (exercise.equipment ?? []).flatMap { e in
+            e.orderedPhotos.filter { p in p.setupName == nil || exercise.equipmentNames.contains(p.setupName!) }
+                .compactMap { p in p.data.flatMap(UIImage.init(data:)).map { (p.setupName ?? e.name, $0, p.uid) } }
+        }
         if !photos.isEmpty {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack {
-                    ForEach(photos, id: \.0) { name, image in
+                    ForEach(photos, id: \.2) { name, image, _ in
                         Image(uiImage: image).resizable().scaledToFill().frame(width: 160, height: 120)
                             .clipShape(.rect(cornerRadius: 10)).accessibilityLabel(name)
                     }
@@ -155,10 +159,37 @@ struct ExercisePreferenceSection: View {
             }
             .pickerStyle(.segmented)
             .listRowSeparator(.hidden)
+            // A temporary priority (an Avoid until the physio review) comes up for a look on its date (Claude, 19 Dec).
+            if !exercise.priority.isEmpty {
+                Toggle("Review on a date", isOn: Binding(get: { exercise.reviewOn != nil }, set: { on in
+                    exercise.reviewOn = on ? DayPlan.key(Calendar.current.date(byAdding: .day, value: 7, to: .now)!) : nil
+                    save()
+                }))
+                if let key = exercise.reviewOn, let date = DayPlan.date(fromKey: key) {
+                    DatePicker("Review", selection: Binding(get: { date }, set: { exercise.reviewOn = DayPlan.key($0); save() }),
+                               displayedComponents: .date)
+                    if date <= .now { Label("Due for review", systemImage: "exclamationmark.circle").foregroundStyle(.orange) }
+                }
+            }
         } header: {
             Text("Priority")
         } footer: {
             Text(Self.explain(exercise.priority))
+        }
+    }
+
+    private func save() {
+        try? context.save()
+        Exporter.shared.schedule()
+    }
+
+    /// "Avoid with this", "Low priority with this", for one way of doing an exercise.
+    static func label(_ p: ExercisePreference) -> String {
+        switch p {
+        case .avoid: "Avoid with this"
+        case .low: "Low priority with this"
+        case .preferred: "Preferred with this"
+        case .occasional: "Normal with this"
         }
     }
 

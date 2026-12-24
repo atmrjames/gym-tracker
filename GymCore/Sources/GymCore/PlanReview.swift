@@ -16,11 +16,20 @@ public enum PlanReview {
     public static func loadProblems(_ plan: Plan, library: ExerciseLibrary) -> [LoadProblem] {
         plan.rows.compactMap { row in
             guard let kg = row.targetWeightKg,
-                  let equipment = library.equipment(for: row.exercise, weightMode: row.weightMode ?? library.match(row.exercise)?.weightMode),
+                  let equipment = equipment(for: row, library: library),
                   !equipment.isAvailable(kg) else { return nil }
             let (lower, higher) = equipment.nearest(to: kg)
             return LoadProblem(line: row.line, exercise: row.exercise, kg: kg, equipment: equipment.name, lower: lower, higher: higher)
         }
+    }
+
+    /// The equipment a plan row means: the way its weight mode or old name points to, else the exercise's default
+    /// way (its first option). James, 20 Dec: Chest Fly at 65 kg was checked against the dumbbells, not the machine.
+    public static func equipment(for row: PlanRow, library: ExerciseLibrary) -> Equipment? {
+        guard let ref = library.match(row.exercise) else { return library.equipment(for: row.exercise, weightMode: row.weightMode) }
+        let way = ref.option(named: row.exercise, weightMode: row.weightMode) ?? ref.options.first
+        if let way, let e = way.equipment.compactMap({ Equipment.named($0) }).first(where: { !$0.availableKg.isEmpty }) { return e }
+        return library.equipment(for: row.exercise, weightMode: row.weightMode ?? way?.weightMode ?? ref.weightMode)
     }
 
     /// Exercise names the library doesn't know, in plan order.

@@ -42,6 +42,16 @@ import Testing
         #expect(zip(h.points, h.points.dropFirst()).allSatisfy { $0.date <= $1.date })
     }
 
+    @Test func historyListsWhatLoadedTheMuscleNewestFirst() {
+        let w = [workout(hoursAgo: 72, [("Chest Press", 4, 8)]), workout(hoursAgo: 24, [("Upright Bike", 2, nil)])]
+        let ride = Activity(date: now.addingTimeInterval(-2 * 3600), kind: .other, name: "Cycling", minutes: 30)
+        let quads = Recovery.history(w, library: library, muscle: .quads, from: now.addingTimeInterval(-7 * 86_400), to: now, cardio: [ride])
+        #expect(quads.entries.map(\.name) == ["Cycling", "Upright Bike"])
+        #expect(quads.entries[0].fromHealth && !quads.entries[1].fromHealth)
+        let triceps = Recovery.history(w, library: library, muscle: .triceps, from: now.addingTimeInterval(-7 * 86_400), to: now)
+        #expect(triceps.entries.count == 1 && triceps.entries[0].sets == 2)   // secondary counts half
+    }
+
     @Test func hardSetsFadeOverTwoDays() {
         let fresh = recovery([workout(hoursAgo: 0, [("Chest Press", 6, 8)])])
         #expect(fresh[.chest]!.percent == 40)                 // ramps don't count

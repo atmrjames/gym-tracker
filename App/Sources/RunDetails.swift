@@ -98,7 +98,6 @@ struct RunSections: View {
             ("Stride", "ruler", f(m.strideM, "%.2f m")),
             ("Vertical oscillation", "arrow.up.and.down", f(m.verticalOscillationCm, "%.1f cm")),
             ("Ground contact", "shoe.fill", f(m.groundContactMs, "%.0f ms")),
-            ("Steps", "shoeprints.fill", f(m.steps, "%.0f")),
             ("Total calories", "flame", f(m.totalKcal, "%.0f kcal")),
             ("Average METs", "gauge.with.needle", f(m.avgMETs, "%.1f")),
         ]

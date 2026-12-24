@@ -19,10 +19,12 @@ public enum PlanFormat {
         r.append("SetType: \(setTypes). SetNo counts separately for each exercise and SetType within a block: ramps 1, 2 then working 1, 2, 3.")
         r.append("Ramp sets for a superset exercise go in their own single block just before the superset. The app moves them into the superset and lines them up so every exercise's ramps finish in the same round, then its working sets likewise (the exercise with most sets starts, the others join).")
         r.append("WeightMode: \(weightModes) (perSide = the weight of one dumbbell or kettlebell, one in each hand). SideMode: \(sideModes) (eachSide = all reps on one side, then the other; TargetReps is per side). They're independent: Standing Leg Curl is stack + eachSide.")
+        r.append("Exercise names carry no equipment (Bench Press, not Machine Bench Press). An exercise done with several kinds of equipment is told apart by WeightMode: stack for a station, perSide for dumbbell pairs, total for one weight. Old names (Dumbbell Bench Press) still work and pick that equipment.")
         r.append("TargetReps is a number or range (10-12). TargetWeightKg must be a load the gym has. TargetDurationS is seconds for timed sets (leave TargetReps blank). TargetRIR is 0-4.")
         r.append("RestS is the rest after that row: 0 between exercises within a superset round, the round's rest on its last row. A RestS above 0 on a working row mid-round is a rest between superset exercises.")
         r.append("SideRestS (optional) is a rest in seconds between the two sides of an eachSide exercise, e.g. 60; give it on the exercise's first row. The app times it after the first side.")
         r.append("Cue and Progression go on the first row of each exercise; PlanNote is for anything else.")
+        r.append("Gym (optional, the same on every row) is the gym's name, when he has more than one; the workout is linked to it.")
         return r
     }
 

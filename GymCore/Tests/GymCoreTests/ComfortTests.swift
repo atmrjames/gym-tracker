@@ -16,7 +16,7 @@ import Foundation
 @Suite struct StretchSearchTests {
     @Test func foundByWhatTheyAre() {
         for q in ["stretch", "stretches", "stretching", "mobility", "warm up", "warm-up"] { #expect(Stretches.all.allSatisfy { $0.matches(q) }, "\(q)") }
-        #expect(Stretches.all.filter { $0.matches("cat") }.map(\.name) == ["Cat-cow"])
+        #expect(Stretches.all.filter { $0.matches("cat") }.map(\.name) == ["Cat Cow"])
         // The usual ones by body part.
         for part in ["shoulder", "hamstring", "hip flexor", "quad", "calf", "chest", "lat", "glute", "piriformis", "thoracic", "neck", "wrist", "lower back"] {
             #expect(Stretches.all.contains { $0.matches(part + " stretch") }, "\(part)")

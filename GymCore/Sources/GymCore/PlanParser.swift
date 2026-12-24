@@ -59,6 +59,7 @@ public enum PlanParser {
         let planID = workoutField("PlanID", required: true) ?? ""
         let workoutName = workoutField("WorkoutName", required: true) ?? ""
         let workoutDate = workoutField("WorkoutDate", required: false)
+        let gym = workoutField("Gym", required: false)
         let estText = workoutField("EstMinutes", required: false)
         let estMinutes = estText.flatMap { Int($0) }
         if estText != nil && estMinutes == nil { error(nil, "EstMinutes isn't a whole number.") }
@@ -129,8 +130,9 @@ public enum PlanParser {
         checkExerciseFields(rows, linked: linked, warn: warn)
         checkLibrary(rows, library: library, warn: warn)
 
-        let plan = Plan(formatVersion: version, planID: planID, workoutName: workoutName, workoutDate: workoutDate,
+        var plan = Plan(formatVersion: version, planID: planID, workoutName: workoutName, workoutDate: workoutDate,
                         estMinutes: estMinutes, rows: rows, linkedBlocks: linked)
+        plan.gym = gym
         return PlanImport(plan: plan, issues: issues)
     }
 
@@ -277,7 +279,7 @@ public enum PlanParser {
         }
     }
 
-    static func format(_ kg: Double) -> String {
+    public static func format(_ kg: Double) -> String {
         kg == kg.rounded() ? String(Int(kg)) : String(kg)
     }
 }

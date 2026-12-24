@@ -184,7 +184,7 @@ func fixture(_ name: String) throws -> String {
         ]), library: library)
         #expect(r.warnings.map(\.message) == [
             "130 kg isn't available on Selectorised stack for Cable Row; choose 125 or 140.",
-            "11 kg isn't available on Dumbbells for Dumbbell Lateral Raise; choose 10 or 12.5.",
+            "11 kg isn't available on Dumbbell pairs for Dumbbell Lateral Raise; choose 10 or 12.5.",
         ])
         #expect(r.plan?.rows[0].targetWeightKg == 130)
     }
@@ -205,5 +205,15 @@ func fixture(_ name: String) throws -> String {
     @Test func weightedHoldIsValid() {
         let r = PlanParser.parse(plan(["1,single,1,1,Isometric Leg Extension,stack,,working,1,,35,60,,90,,,"]))
         #expect(r.issues.isEmpty)
+    }
+}
+
+@Suite struct PlanGym {
+    @Test func anOptionalGymColumnLinksThePlan() throws {
+        let csv = "Gym," + header + "\n" + "My home gym,1,p1,Test,2026-12-10,30,1,single,1,1,Hammer Curls,perSide,,working,1,10,10,,,90,,,"
+        let p = try #require(PlanParser.parse(csv, library: library).plan)
+        #expect(p.gym == "My home gym")
+        #expect(WorkoutRecord(plan: p).gym == "My home gym")
+        #expect(try #require(PlanParser.parse(plan(["1,single,1,1,Hammer Curls,perSide,,working,1,10,10,,,90,,,"]), library: library).plan).gym == nil)
     }
 }

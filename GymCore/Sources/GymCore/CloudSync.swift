@@ -143,6 +143,7 @@ public struct SyncWorkout: Codable, Equatable, Sendable {
     public var temperatureC: Double?
     public var humidity: Double?
     public var weatherCondition: String?
+    public var gym: String?
     public var blocks: [SyncBlock]
 
     public init(_ w: WorkoutRecord, updatedAt: Date = Date(), timeZone: TimeZone = .current) {
@@ -150,7 +151,7 @@ public struct SyncWorkout: Codable, Equatable, Sendable {
         name = w.name; status = w.status.rawValue; source = w.source.rawValue; planID = w.planID; plannedFor = w.plannedFor
         startedAt = SyncDate.string(w.startedAt, timeZone: timeZone); endedAt = SyncDate.string(w.endedAt, timeZone: timeZone)
         estimatedMinutes = w.estimatedMinutes; sessionRPE = w.sessionRPE; notes = w.notes
-        temperatureC = w.temperatureC; humidity = w.humidity; weatherCondition = w.weatherCondition
+        temperatureC = w.temperatureC; humidity = w.humidity; weatherCondition = w.weatherCondition; gym = w.gym
         blocks = w.blocks.enumerated().map { bi, b in
             SyncBlock(order: bi + 1, kind: b.kind.rawValue, rounds: b.rounds, linkedTo: b.linkedTo.map { $0 + 1 },
                       exercises: b.exercises.enumerated().map { ei, e in
@@ -186,6 +187,7 @@ public struct SyncWorkout: Codable, Equatable, Sendable {
         })
         r.endedAt = SyncDate.date(endedAt); r.sessionRPE = sessionRPE; r.notes = notes
         r.temperatureC = temperatureC; r.humidity = humidity; r.weatherCondition = weatherCondition
+        r.gym = gym
         return r
     }
 
@@ -307,7 +309,7 @@ public struct SyncChange: Codable, Equatable, Sendable, Identifiable {
     /// workout, exercise (in a workout) and set edit a workout; exerciseDef (the library's exercise), equipment, day
     /// (planned on the calendar) and setting edit the library (James, 18 Dec). Anything newer is skipped, not fatal.
     public enum Target: String, Codable, Sendable {
-        case workout, exercise, set, exerciseDef, equipment, day, setting, unknown
+        case workout, exercise, set, exerciseDef, equipment, gym, day, setting, unknown
         public init(from decoder: Decoder) throws { self = Target(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .unknown }
     }
     public enum Op: String, Codable, Sendable {
@@ -376,6 +378,7 @@ public struct SyncChange: Codable, Equatable, Sendable, Identifiable {
             switch target {
             case .exerciseDef: return "exercise"
             case .equipment: return "equipment"
+            case .gym: return "gym"
             default: return ""
             }
         }()
@@ -384,8 +387,11 @@ public struct SyncChange: Codable, Equatable, Sendable, Identifiable {
         case (.exercise, .insert): return "Put \(after?["exercise"]?.object?["name"]?.string ?? "an exercise") back"
         case (.day, .insert), (.day, .update): return "Planned \(targetKey): \(after?["doc"]?.object?["plan"]?.string ?? after?["plan"]?.string ?? "")"
         case (.day, .delete): return "Cleared the plan for \(targetKey)"
-        case (.exerciseDef, .insert), (.equipment, .insert): return "Added \(thing) \(after?["doc"]?.object?["name"]?.string ?? "")"
-        case (.exerciseDef, .delete), (.equipment, .delete): return "Deleted \(thing) \(before?["doc"]?.object?["name"]?.string ?? "")"
+        case (.exerciseDef, .update) where after?["mergeFrom"] != nil:
+            return "Merged \(show(after?["mergeFrom"])) into this exercise"
+        case (.exerciseDef, .update) where after?["splitMerge"] != nil: return "Split the merged exercise back"
+        case (.exerciseDef, .insert), (.equipment, .insert), (.gym, .insert): return "Added \(thing) \(after?["doc"]?.object?["name"]?.string ?? "")"
+        case (.exerciseDef, .delete), (.equipment, .delete), (.gym, .delete): return "Deleted \(thing) \(before?["doc"]?.object?["name"]?.string ?? "")"
         case (.setting, .insert): return "\(targetKey) → \(show(after?["doc"]?.object?["value"]))"
         case (_, .unknown), (.unknown, _): return "An edit this version of the app can't show"
         default: break

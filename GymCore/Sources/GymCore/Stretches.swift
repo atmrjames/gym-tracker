@@ -12,6 +12,8 @@ public struct Stretch: Sendable, Equatable, Identifiable {
     public var automatic = true
     /// Other names it's searched by.
     public var aliases: [String] = []
+    /// A loading exercise kept with the stretches for convenience (the physio's wall sit), not a stretch.
+    public var strength = false
     public var id: String { name }
 
     public func matches(_ query: String) -> Bool { Stretches.matches(query, name: name) }
@@ -21,7 +23,7 @@ public enum Stretches {
     public static let all: [Stretch] = [
         .init(name: "Arm circles", muscles: [.frontDelts, .sideDelts, .rotatorCuff], seconds: 30, eachSide: false,
               cue: "Small to big circles, forwards then backwards."),
-        .init(name: "Wall slides", muscles: [.upperBack, .rearDelts, .rotatorCuff, .traps], seconds: 30, eachSide: false,
+        .init(name: "Wall Slide", muscles: [.upperBack, .rearDelts, .rotatorCuff, .traps], seconds: 30, eachSide: false,
               cue: "Back and arms against the wall, slide up and down slowly."),
         .init(name: "Doorway chest stretch", muscles: [.chest, .frontDelts, .biceps], seconds: 30, eachSide: true,
               cue: "Forearm on the frame at shoulder height, step through gently."),
@@ -31,9 +33,9 @@ public enum Stretches {
               cue: "Hand down the back, ease the elbow back with the other hand."),
         .init(name: "Kneeling lat stretch", muscles: [.lats, .upperBack], seconds: 30, eachSide: false,
               cue: "Hands on a bench, sit the hips back, chest down."),
-        .init(name: "Cat-cow", muscles: [.lowerBack, .upperBack, .abs], seconds: 30, eachSide: false,
+        .init(name: "Cat Cow", muscles: [.lowerBack, .upperBack, .abs], seconds: 30, eachSide: false,
               cue: "On all fours, round then arch the back with the breath."),
-        .init(name: "Thoracic rotations", muscles: [.upperBack, .obliques, .chest], seconds: 30, eachSide: true,
+        .init(name: "Thoracic Rotation", muscles: [.upperBack, .obliques, .chest], seconds: 30, eachSide: true,
               cue: "On your side, knees bent, open the top arm across to the floor."),
         .init(name: "Wrist circles", muscles: [.forearms], seconds: 20, eachSide: false,
               cue: "Fingers laced, circle both ways."),
@@ -45,15 +47,15 @@ public enum Stretches {
               cue: "Lunge, elbow to the instep, rotate the arm up."),
         .init(name: "Half-kneeling hip flexor stretch", muscles: [.hipFlexors, .quads], seconds: 30, eachSide: true,
               cue: "Squeeze the back glute, shift forward a little."),
-        .init(name: "Bodyweight squats", muscles: [.quads, .glutes, .adductors], seconds: 30, eachSide: false,
+        .init(name: "Warm-up Squat", muscles: [.quads, .glutes, .adductors], seconds: 30, eachSide: false,
               cue: "Slow and deep, knees out over the toes."),
-        .init(name: "Glute bridges", muscles: [.glutes, .hamstrings, .lowerBack], seconds: 30, eachSide: false,
+        .init(name: "Glute Bridge", muscles: [.glutes, .hamstrings, .lowerBack], seconds: 30, eachSide: false,
               cue: "Drive through the heels, pause at the top."),
         .init(name: "Inchworms", muscles: [.hamstrings, .abs, .frontDelts, .chest], seconds: 30, eachSide: false,
               cue: "Walk the hands out to a plank and back."),
         .init(name: "Ankle rocks", muscles: [.calves], seconds: 30, eachSide: true,
               cue: "Knee forward over the toes, heel down."),
-        .init(name: "Dead bugs", muscles: [.abs, .obliques, .hipFlexors], seconds: 30, eachSide: false,
+        .init(name: "Dead Bug", muscles: [.abs, .obliques, .hipFlexors], seconds: 30, eachSide: false,
               cue: "Low back flat, opposite arm and leg out slowly."),
         .init(name: "Biceps wall stretch", muscles: [.biceps, .chest, .forearms], seconds: 30, eachSide: true,
               cue: "Palm on the wall behind you, turn away gently."),
@@ -109,12 +111,13 @@ public enum Stretches {
         hold("Wrist flexor stretch", [.forearms], "Arm straight, palm up, ease the fingers back.", ["forearm stretch"]),
         // Physio rehab (James, 18 Dec): an isometric hold, one leg at a time, often in the warm-up.
         hold("Single Leg Wall Sit", [.quads, .glutes], "Back flat on the wall, knees bent, lift one foot and hold; the knee stays over the toes.",
-             ["single-leg wall sit", "wall sit", "isometric squat", "one leg wall sit"]),
+             ["single-leg wall sit", "wall sit", "isometric squat", "one leg wall sit"], strength: true),
         hold("Wrist extensor stretch", [.forearms], "Arm straight, palm down, ease the hand towards you.", ["forearm stretch"]),
     ]
 
-    private static func hold(_ name: String, _ muscles: [Muscle], _ cue: String, _ aliases: [String] = [], eachSide: Bool = true) -> Stretch {
-        Stretch(name: name, muscles: muscles, seconds: 30, eachSide: eachSide, cue: cue, automatic: false, aliases: aliases)
+    private static func hold(_ name: String, _ muscles: [Muscle], _ cue: String, _ aliases: [String] = [], eachSide: Bool = true,
+                             strength: Bool = false) -> Stretch {
+        Stretch(name: name, muscles: muscles, seconds: 30, eachSide: eachSide, cue: cue, automatic: false, aliases: aliases, strength: strength)
     }
 
     /// Whether the query finds a stretch, by name or by what it is: "stretch", "mobility" and "warm up" find every
@@ -124,7 +127,16 @@ public enum Stretches {
             + ["warm up stretch", "warmup stretches", "stretching", "mobility drill"])
     }
 
-    public static func named(_ name: String) -> Stretch? { all.first { $0.name.caseInsensitiveCompare(name) == .orderedSame } }
+    /// Names the stretches had before they were merged with the library's own entries (Claude's review, 19 Dec),
+    /// so old plans and logs still find them.
+    public static let renamed = ["wall slides": "Wall Slide", "wall slide stretch": "Wall Slide", "cat-cow": "Cat Cow",
+                                 "thoracic rotations": "Thoracic Rotation", "glute bridges": "Glute Bridge", "dead bugs": "Dead Bug",
+                                 "bodyweight squats": "Warm-up Squat", "squats": "Warm-up Squat"]
+
+    public static func named(_ name: String) -> Stretch? {
+        let n = renamed[name.lowercased()] ?? name
+        return all.first { $0.name.caseInsensitiveCompare(n) == .orderedSame }
+    }
 
     /// Picks stretches that cover the day's muscles (weight: how much each is worked), the most-worked first and
     /// each muscle counted once; a general back drill starts every list.
@@ -139,7 +151,7 @@ public enum Stretches {
             chosen.append(s)
             for m in s.muscles { left[m] = (left[m] ?? 0) * 0.2 }
         }
-        if let general = named("Cat-cow"), !chosen.contains(general) { chosen.insert(general, at: 0); if chosen.count > count { chosen.removeLast() } }
+        if let general = named("Cat Cow"), !chosen.contains(general) { chosen.insert(general, at: 0); if chosen.count > count { chosen.removeLast() } }
         return chosen
     }
 

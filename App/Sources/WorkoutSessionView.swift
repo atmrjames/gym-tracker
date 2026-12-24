@@ -105,12 +105,12 @@ struct WorkoutSessionView: View {
             if !workout.orderedBlocks.isEmpty {
                 Section {
                     Button { addingExercise = true } label: {
-                        Label("Add exercise", systemImage: "plus.circle.fill").font(.headline)
-                            .frame(maxWidth: .infinity, minHeight: 52)
-                            // A box like the exercises' own cards (James, 18 Dec).
-                            .background(Color(.secondarySystemGroupedBackground), in: .rect(cornerRadius: 16))
+                        Label("Add exercise", systemImage: "plus.circle").font(.subheadline)
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                            // Quieter than the exercises' cards (James, 20 Dec: lower contrast).
+                            .background(Color(.secondarySystemGroupedBackground).opacity(0.5), in: .rect(cornerRadius: 16))
                     }
-                    .buttonStyle(.plain).foregroundStyle(.tint)
+                    .buttonStyle(.plain).foregroundStyle(.secondary)
                 }
                 .listRowBackground(Color.clear)
                 .listRowInsets(EdgeInsets())
@@ -954,6 +954,30 @@ struct ExerciseHeader: View {
                 .accessibilityLabel("Exercise options")
             }
             .buttonStyle(.borderless)
+            // An exercise done several ways: what it's being done with, tap to change (James, 19 Dec).
+            if let options = entry.exercise?.options, options.count > 1 {
+                let current = entry.equipment ?? GymStore.pickEquipment(for: entry)
+                Menu {
+                    ForEach(options, id: \.self) { o in
+                        Button {
+                            Session.setEquipment(o, entry: entry, context); LiveWorkout.update(workout)
+                            last = entry.lastTime(excluding: workout)
+                        } label: {
+                            if o.label == current { Label(o.label, systemImage: "checkmark") } else { Text(o.label) }
+                        }
+                    }
+                } label: {
+                    Label(current ?? "Pick equipment", systemImage: "dumbbell").font(.subheadline)
+                        .padding(.horizontal, 8).padding(.vertical, 3)
+                        .background(Color.accentColor.opacity(0.12), in: .capsule)
+                }
+                .accessibilityLabel("Equipment: \(current ?? "not picked")")
+            } else if let only = entry.exercise?.options.first, !only.equipment.isEmpty {
+                // Only one way: shown, not a menu (James, 20 Dec: Tricep Pushdown showed no equipment).
+                Label(only.label, systemImage: "dumbbell").font(.subheadline).foregroundStyle(.secondary)
+                    .padding(.horizontal, 8).padding(.vertical, 3)
+                    .background(Color.secondary.opacity(0.1), in: .capsule)
+            }
             if let summary, !summary.isEmpty {
                 Text(summary).font(.subheadline.monospacedDigit()).lineLimit(2)
             }
@@ -968,7 +992,12 @@ struct ExerciseHeader: View {
         // No grey band any more, in either view (James, 18 Dec: the headers stand out enough).
         // Press and hold, then drag: it can go anywhere, in or out of a superset (James, 14, 15 and 17 Dec).
         .gesture(HoldAndDrag(entry: entry, whole: false, workout: workout, reorder: reorder, context: context))
-        .task(id: entry.exerciseName) { last = entry.lastTime(excluding: workout) }
+        .task(id: entry.exerciseName) {
+            if entry.equipment == nil, entry.exercise.map({ $0.options.count > 1 }) == true {
+                entry.equipment = GymStore.pickEquipment(for: entry)
+            }
+            last = entry.lastTime(excluding: workout)
+        }
         .sheet(item: $info) { ExerciseInfoSheet(entry: entry, part: $0) }
         .sheet(isPresented: $pickingRest) {
             DurationPickerSheet(title: "Rest before next exercise", seconds: entry.orderedSets.first { $0.kind == .working }?.restS ?? 0, maxSeconds: Limits.restS) {

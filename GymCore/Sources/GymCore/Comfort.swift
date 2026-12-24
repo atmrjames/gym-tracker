@@ -26,6 +26,17 @@ public enum Comfort {
         }
     }
 
+    /// Just the word ("Comfortable"), the row's value; detail(...) goes under it.
+    public static func short(temperatureC t: Double, humidity: Double) -> String {
+        sweatiness(dewPoint: dewPoint(temperatureC: t, humidity: humidity))
+    }
+
+    /// "Dew point 19°C · 16 g/m³", the line under the word (James, 19 Dec: keep the detail, lay it out better).
+    public static func detail(temperatureC t: Double, humidity: Double) -> String {
+        let d = dewPoint(temperatureC: t, humidity: humidity)
+        return "Dew point \(Int(d.rounded()))°C · \(Int(absoluteHumidity(temperatureC: t, humidity: humidity).rounded())) g/m³"
+    }
+
     /// "Sticky · dew point 19°C · 16 g/m³"
     public static func text(temperatureC t: Double, humidity: Double) -> String {
         let d = dewPoint(temperatureC: t, humidity: humidity)

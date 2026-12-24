@@ -231,8 +231,12 @@ struct RecoveryView: View {
                 if let m = selected.flatMap({ byMuscle[$0] }) {
                     MuscleRecoveryRow(recovery: m, detailed: true)
                     if let history { FatigueChart(history: history) }
-                    // Its exercises, most used first, each opening its page (James, 15 Dec).
-                    MuscleExerciseLinks(muscle: m.muscle)
+                    // What loaded it lately, newest first (James, 19 Dec).
+                    if let history, !history.entries.isEmpty { MuscleRecentList(entries: history.entries).id(m.muscle) }
+                    // Its exercises, most used first, each opening its page (James, 15 Dec), only when there's no
+                    // recent list: under the recent list's Show more they read as more of it (James, 19 Dec: hide).
+                    if history?.entries.isEmpty ?? true { MuscleExerciseLinks(muscle: m.muscle) }
+                    else { MuscleExerciseLinks(muscle: m.muscle, allOnly: true) }
                 } else {
                     legend
                 }
@@ -242,6 +246,8 @@ struct RecoveryView: View {
                     ForEach(muscles.sorted { $0.freshness < $1.freshness }, id: \.muscle) { m in
                         Button { withAnimation(.snappy) { selected = m.muscle } } label: { MuscleRecoveryRow(recovery: m) }
                             .tint(.primary)
+                            // The selected muscle stands out in the list too (James, 20 Dec).
+                            .listRowBackground(selected == m.muscle ? Color.accentColor.opacity(0.15) : nil)
                     }
                 }
             }
@@ -252,6 +258,8 @@ struct RecoveryView: View {
                         ForEach(rows, id: \.muscle) { m in
                             Button { withAnimation(.snappy) { selected = m.muscle } } label: { MuscleRecoveryRow(recovery: m) }
                                 .tint(.primary)
+                            // The selected muscle stands out in the list too (James, 20 Dec).
+                            .listRowBackground(selected == m.muscle ? Color.accentColor.opacity(0.15) : nil)
                         }
                     }
                 }
@@ -265,10 +273,11 @@ struct RecoveryView: View {
             history = nil
             guard let m = selected else { return }
             let to = Date.now, from = to.addingTimeInterval(-28 * 86_400)
+            let cardio = ActivityLog.shared.cardio ?? []
             history = try? await Background.run(context.container) { ctx in
                 let store = GymStore(ctx)
                 return Recovery.history(try store.completedRecords(since: from.addingTimeInterval(-Recovery.window)),
-                                        library: try store.library(), muscle: m, from: from, to: to)
+                                        library: try store.library(), muscle: m, from: from, to: to, cardio: cardio)
             }
         }
         .navigationTitle("Recovery")
@@ -344,9 +353,14 @@ struct FatigueChart: View {
                     .foregroundStyle(.green.opacity(0.5)).lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 3]))
                 ForEach(history.workouts, id: \.date) { w in
                     RuleMark(x: .value("Workout", w.date)).foregroundStyle(.secondary.opacity(0.25))
+                    let style = w.fromHealth ? ActivityStyle.cardio(exerciseName: w.name) : .gym
                     PointMark(x: .value("Workout", w.date), y: .value("Recovery", 104))
                         .symbol(.circle).symbolSize(20 + 6 * min(w.sets, 10))
-                        .foregroundStyle(ActivityStyle.gym.colour)
+                        .foregroundStyle(style.colour)
+                        // Its type's small icon above the dot (James, 19 Dec).
+                        .annotation(position: .top, spacing: 2) {
+                            Image(systemName: style.symbol).font(.system(size: 9, weight: .semibold)).foregroundStyle(style.colour)
+                        }
                 }
                 ForEach(history.points, id: \.date) { p in
                     AreaMark(x: .value("Time", p.date), y: .value("Recovery", p.freshness * 100))
@@ -360,22 +374,86 @@ struct FatigueChart: View {
             .chartYAxis { AxisMarks(values: [0, 50, 100]) { v in AxisGridLine(); AxisValueLabel { Text("\(v.as(Int.self) ?? 0)%") } } }
             .chartXAxis { AxisMarks(values: .stride(by: .day, count: 7)) { _ in AxisGridLine(); AxisValueLabel(format: .dateTime.day().month()) } }
             .frame(height: 150)
+            .padding(.top, 10)
             Text("Dots mark workouts that worked it; bigger means more sets.").font(.caption2).foregroundStyle(.secondary)
         }
         .padding(.vertical, 4)
     }
 }
 
+/// The exercises and Health workouts that loaded the selected muscle in the last 4 weeks, newest first: the last
+/// week's (five at most), then "Show more" adds ten at a time (James, 19 Dec).
+struct MuscleRecentList: View {
+    let entries: [FatigueHistory.Entry]
+    @Query(sort: \Exercise.name) private var exercises: [Exercise]
+    /// The last week's, at most five, above Show more (James, 19 Dec).
+    @State private var shown: Int
+
+    init(entries: [FatigueHistory.Entry]) {
+        self.entries = entries
+        let weekAgo = Date.now.addingTimeInterval(-7 * 86_400)
+        _shown = State(initialValue: min(5, entries.prefix { $0.date >= weekAgo }.count))
+    }
+
+    var body: some View {
+        let byName = Dictionary(exercises.map { ($0.name, $0) }, uniquingKeysWith: { a, _ in a })
+        Text("Recent").font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+        ForEach(Array(entries.prefix(shown).enumerated()), id: \.offset) { _, e in
+            if !e.fromHealth, let ex = byName[e.name] {
+                NavigationLink(value: ex) { row(e, icon: AnyView(ExerciseIcon(exercise: ex, name: ex.name))) }
+            } else {
+                let style = ActivityStyle.cardio(exerciseName: e.name)
+                row(e, icon: AnyView(Image(systemName: e.fromHealth ? style.symbol : "dumbbell")
+                    .font(.title3).foregroundStyle(e.fromHealth ? style.colour : .secondary).frame(minWidth: 26)))
+            }
+        }
+        if entries.count > shown {
+            Button { withAnimation(.snappy) { shown += 10 } } label: {
+                Label("Show more (\(entries.count - shown))", systemImage: "chevron.down")
+            }
+        }
+    }
+
+    private func row(_ e: FatigueHistory.Entry, icon: AnyView) -> some View {
+        HStack(spacing: 10) {
+            icon
+            VStack(alignment: .leading, spacing: 1) {
+                Text(e.name)
+                Text(Self.day(e.date)).font(.caption).foregroundStyle(.secondary)
+            }
+            Spacer()
+            Text(Self.sets(e.sets)).font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
+        }
+    }
+
+    /// "Today 7:10 am", "Yesterday", "Thu 17 Dec".
+    static func day(_ d: Date) -> String {
+        let cal = Calendar.current
+        if cal.isDateInToday(d) { return "Today, " + d.formatted(date: .omitted, time: .shortened) }
+        if cal.isDateInYesterday(d) { return "Yesterday" }
+        return d.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated))
+    }
+
+    /// Set-equivalents, to the half: "3 sets", "1.5 sets" (a secondary muscle counts half; a ride counts per 10 min).
+    static func sets(_ x: Double) -> String {
+        let r = (x * 2).rounded() / 2
+        let n = r == r.rounded() ? String(Int(r)) : String(format: "%.1f", r)
+        return n + (r == 1 ? " set" : " sets")
+    }
+}
+
 /// The selected muscle's most used exercises, and the whole list filtered to it.
 struct MuscleExerciseLinks: View {
     let muscle: Muscle
+    /// Just the link to the whole list.
+    var allOnly = false
     @Query(sort: \Exercise.name) private var exercises: [Exercise]
     @State private var activity = ActivityLog.shared
 
     var body: some View {
         let mine = exercises.filter { $0.primaryMuscles.contains(muscle.rawValue) }
             .sorted { (activity.usage[$0.persistentModelID]?.count ?? 0) > (activity.usage[$1.persistentModelID]?.count ?? 0) }
-        ForEach(mine.prefix(5)) { e in
+        ForEach(allOnly ? [] : Array(mine.prefix(5))) { e in
             NavigationLink(value: e) {
                 HStack(spacing: 10) {
                     ExerciseIcon(exercise: e, name: e.name)
@@ -387,12 +465,39 @@ struct MuscleExerciseLinks: View {
                 }
             }
         }
+        // Swims, runs, rides and other Health workouts that work it too (James, 19 Dec), with the last 4 weeks' count.
+        let kinds = allOnly ? [] : Recovery.activities(for: muscle)
+        let since = Date.now.addingTimeInterval(-28 * 86_400)
+        ForEach(kinds, id: \.self) { name in
+            let recent = activity.health.filter { $0.date >= since && Recovery.load(for: $0)?[muscle] != nil && ActivityName.matches($0, name) }
+            HStack(spacing: 10) {
+                let style = ActivityStyle.cardio(exerciseName: name)
+                Image(systemName: style.symbol).font(.title3).foregroundStyle(style.colour).frame(minWidth: 26)
+                Text(name)
+                Spacer()
+                Text(recent.isEmpty ? "none in 4 weeks" : "\(recent.count)× in 4 weeks").font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
+            }
+        }
         // Counted as the list it opens does, secondary muscles too.
         let all = exercises.filter { $0.primaryMuscles.contains(muscle.rawValue) || $0.secondaryMuscles.contains(muscle.rawValue) }.count
-        if all > 5 {
+        if all > 5 || (allOnly && all > 0) {
             NavigationLink { LibraryView(muscle: muscle) } label: {
                 Label("All \(all) \(muscle.displayName.lowercased()) exercises", systemImage: "list.bullet")
             }
+        }
+    }
+}
+
+/// A Health workout's kind by the name Recovery lists it under ("Running" is a run, "Cycling" a ride).
+enum ActivityName {
+    static func matches(_ a: Activity, _ name: String) -> Bool {
+        switch name {
+        case "Running": a.kind == .run
+        case "Swimming": a.kind == .swim
+        case "Walking": a.kind == .walk
+        case "Football": a.kind == .football
+        case "Golf": a.kind == .golf
+        default: a.name.lowercased() == name.lowercased()
         }
     }
 }

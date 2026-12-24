@@ -23,6 +23,26 @@ final class PlanStore {
 
     func plan(for day: Date) -> DayPlan? { plans[DayPlan.key(day)] }
 
+    // A short note on a day, "physio 8 am" (Claude, 19 Dec), kept beside the plans.
+    nonisolated private static let notesKey = "plans.notes"
+    private(set) var notes: [String: String] = PlanStore.loadNotes()
+
+    nonisolated static func loadNotes() -> [String: String] {
+        guard let data = defaults?.data(forKey: notesKey), let n = try? JSONDecoder().decode([String: String].self, from: data) else { return [:] }
+        return n
+    }
+
+    func note(for day: Date) -> String? { notes[DayPlan.key(day)] }
+
+    func setNote(_ note: String?, for day: Date) {
+        let text = note?.trimmingCharacters(in: .whitespacesAndNewlines)
+        notes[DayPlan.key(day)] = (text?.isEmpty ?? true) ? nil : text
+        let cutoff = DayPlan.key(Calendar.current.date(byAdding: .day, value: -14, to: .now)!)
+        notes = notes.filter { $0.key >= cutoff }
+        if let data = try? JSONEncoder().encode(notes) { Self.defaults?.set(data, forKey: Self.notesKey) }
+        Exporter.shared.schedule()
+    }
+
     func set(_ plan: DayPlan?, for day: Date) {
         plans[DayPlan.key(day)] = plan
         // Past plans have done their job: keep a fortnight back, no more.
@@ -61,8 +81,8 @@ extension DayPlan {
         case .sick: ActivityStyle("facemask.fill", .gray, "Sick")
         case .holiday: ActivityStyle("airplane", .gray, "Holiday")
         case .busy: ActivityStyle("briefcase.fill", .gray, "Busy")
-        case .cycleIndoor: ActivityStyle("figure.indoor.cycle", .green, "Indoor ride")
-        case .cycleOutdoor: ActivityStyle("figure.outdoor.cycle", .green, "Outdoor ride")
+        case .cycleIndoor: ActivityStyle("figure.indoor.cycle", .green, "Indoor cycle")
+        case .cycleOutdoor: ActivityStyle("figure.outdoor.cycle", .green, "Outdoor cycle")
         }
     }
 }
@@ -71,11 +91,17 @@ extension DayPlan {
 struct DayPlanRow: View {
     let day: Date
     @State private var store = PlanStore.shared
+    @State private var editingNote = false
+    @State private var noteText = ""
 
     var body: some View {
         let plan = store.plan(for: day)
         Menu {
             DayPlanMenuItems(day: day)
+            Divider()
+            Button { noteText = store.note(for: day) ?? ""; editingNote = true } label: {
+                Label(store.note(for: day) == nil ? "Add note" : "Edit note", systemImage: "note.text")
+            }
         } label: {
             HStack(spacing: 12) {
                 if let plan {
@@ -85,16 +111,26 @@ struct DayPlanRow: View {
                         let confirmedRest = plan.isRestLike && Calendar.current.isDateInToday(day)
                         Text(confirmedRest ? "Confirmed" : "Planned").font(.caption).foregroundStyle(.secondary)
                         Text(confirmedRest && plan == .rest ? "Rest day" : plan.label).font(.body.weight(.semibold)).foregroundStyle(.primary)
+                        if let note = store.note(for: day) { Text(note).font(.caption).foregroundStyle(.secondary) }
                     }
                 } else {
                     Image(systemName: "calendar.badge.plus").font(.title3).foregroundStyle(.tint).frame(width: 36, height: 36)
-                    Text(Calendar.current.isDateInToday(day) ? "Plan today or rest" : "Plan this day").foregroundStyle(.primary)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(Calendar.current.isDateInToday(day) ? "Plan today or rest" : "Plan this day").foregroundStyle(.primary)
+                        if let note = store.note(for: day) { Text(note).font(.caption).foregroundStyle(.secondary) }
+                    }
                 }
                 Spacer()
                 Image(systemName: "chevron.up.chevron.down").font(.footnote).foregroundStyle(.tertiary)
             }
         }
         .sensoryFeedback(.selection, trigger: plan)
+        .alert("Note for this day", isPresented: $editingNote) {
+            TextField("Physio 8 am", text: $noteText)
+            Button("Save") { store.setNote(noteText, for: day) }
+            if store.note(for: day) != nil { Button("Remove", role: .destructive) { store.setNote(nil, for: day) } }
+            Button("Cancel", role: .cancel) {}
+        }
     }
 }
 

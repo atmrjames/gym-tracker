@@ -166,7 +166,7 @@ extension Exercise {
     var progress: ExerciseProgress {
         ExerciseProgress((uses ?? []).compactMap { use in
             guard let w = use.block?.workout, w.statusRaw == WorkoutStatus.completed.rawValue, let date = w.startedAt else { return nil }
-            return .init(id: w.uid, date: date, sets: use.orderedSets.map(\.record), effortRPE: use.effortRPE)
+            return .init(id: w.uid, date: date, sets: use.orderedSets.map(\.record), effortRPE: use.effortRPE, equipment: use.equipment)
         })
     }
 }
@@ -181,6 +181,10 @@ struct ExerciseDetailView: View {
     @State private var range = Range.year
     @State private var showAll = false
     @State private var pickingSymbol = false
+    /// Charts and records for one kind of equipment, for an exercise done several ways (James, 19 Dec).
+    @State private var gear: String?
+    @State private var newAlias = ""
+    @State private var confirmSplit = false
 
     enum Range: String, CaseIterable {
         case quarter = "3M", year = "1Y", all = "All"
@@ -194,7 +198,8 @@ struct ExerciseDetailView: View {
     }
 
     var body: some View {
-        let progress = loaded?.progress ?? ExerciseProgress([])
+        let all = loaded?.progress ?? ExerciseProgress([])
+        let progress = all.only(gear.flatMap { all.equipmentUsed.contains($0) ? $0 : nil })
         let workouts = loaded?.workouts ?? [:]
         List {
             let c = exercise.exerciseClass
@@ -204,7 +209,7 @@ struct ExerciseDetailView: View {
                     // Tap to pick another symbol (James, 14 Dec: custom symbols).
                     Button { pickingSymbol = true } label: {
                         Group {
-                            if exercise.symbol == nil, let glyph = ExerciseGlyph.named(exercise.name) {
+                            if exercise.symbol == nil, let glyph = exercise.glyph {
                                 ExerciseGlyphView(glyph: glyph).frame(width: 46, height: 46)
                             } else {
                                 Image(systemName: ExerciseIcon.checked(exercise.symbol ?? c.symbol(name: exercise.name)))
@@ -236,6 +241,14 @@ struct ExerciseDetailView: View {
             }
             // His priority near the top, where it's seen, and changeable here (James, 18 Dec).
             ExercisePreferenceSection(exercise: exercise)
+            if !all.equipmentUsed.isEmpty {
+                Section {
+                    Picker("Equipment", selection: $gear) {
+                        Text("All equipment").tag(String?.none)
+                        ForEach(all.equipmentUsed, id: \.self) { Text($0).tag(Optional($0)) }
+                    }
+                } footer: { Text("Weights on different equipment don't compare, so charts and records can show one at a time.") }
+            }
             if !progress.sessions.isEmpty {
                 Section { chart(progress) }
                 records(progress)
@@ -243,7 +256,7 @@ struct ExerciseDetailView: View {
                     ForEach(showAll ? progress.sessions : Array(progress.sessions.prefix(10))) { s in
                         let row = VStack(alignment: .leading, spacing: 2) {
                             Text(s.date, format: .dateTime.weekday(.abbreviated).day().month().year()).font(.caption).foregroundStyle(.secondary)
-                            Text(s.line)
+                            Text((gear == nil && !all.equipmentUsed.isEmpty ? (s.equipment.map { "\($0): " } ?? "") : "") + s.line)
                         }
                         if let id = workouts[s.id], let w = context.model(for: id) as? Workout { NavigationLink(value: w) { row } } else { row }
                     }
@@ -257,18 +270,59 @@ struct ExerciseDetailView: View {
             }
             Section("Setup") {
                 EquipmentPhotos(exercise: exercise)
-                row("Equipment", exercise.equipmentNames.joined(separator: ", "))
+                let options = exercise.options
+                if options.count > 1 {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("Done with").foregroundStyle(.secondary)
+                        ForEach(options, id: \.self) { o in
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text("• " + o.label + (o.weightMode.map { " (\(Self.label($0.rawValue).lowercased()))" } ?? ""))
+                                // This way's own say (Claude, 19 Dec): dumbbells low while the machine is fine.
+                                if let p = o.preference {
+                                    Text(ExercisePreferenceSection.label(p)).font(.caption).foregroundStyle(p == .avoid ? .red : .secondary)
+                                }
+                                if let pre = o.precautions { Text(pre).font(.caption).foregroundStyle(.secondary) }
+                            }
+                        }
+                    }
+                } else {
+                    row("Equipment", exercise.equipmentNames.joined(separator: ", "))
+                }
                 row("Measured as", Self.label(exercise.measurementRaw))
                 row("Weight", Self.label(exercise.weightModeRaw))
                 row("Sides", Self.label(exercise.sideModeRaw))
                 row("Default rest", exercise.defaultRestS.map { Fmt.duration(Double($0)) } ?? "")
-                row("Also called", exercise.aliases.joined(separator: ", "))
+            }
+            // Its other names (James, 19 Dec): what plans and old history may call it. Editable.
+            Section {
+                ForEach(exercise.aliases, id: \.self) { Text($0) }
+                    .onDelete { i in exercise.aliases.remove(atOffsets: i); try? context.save(); Exporter.shared.schedule() }
+                HStack {
+                    TextField("Add another name", text: $newAlias).submitLabel(.done).onSubmit(addAlias)
+                    if !newAlias.isEmpty { Button("Add", action: addAlias) }
+                }
+            } header: { Text("Also known as") } footer: {
+                Text("Plans and history under any of these names count as \(exercise.name).")
+            }
+            if let from = exercise.mergedFrom, !from.isEmpty {
+                Section {
+                    Button(from.count > 1 ? "Split back into \(from.joined(separator: ", "))" : "Undo the rename to \(exercise.name)",
+                           systemImage: "arrow.triangle.branch") { confirmSplit = true }
+                } footer: {
+                    Text(from.count > 1 ? "Merged from these on 19 Dec. Splitting puts each back with the history logged under its name." : "Was \(from[0]).")
+                }
             }
             ExerciseNotesSection(exercise: exercise)
             if let link = exercise.link, let url = URL(string: link) { Section { Link("Video or guide", destination: url) } }
         }
         .navigationTitle(exercise.name)
         .navigationBarTitleDisplayMode(.inline)
+        .confirmationDialog("Split \(exercise.name) back?", isPresented: $confirmSplit, titleVisibility: .visible) {
+            Button("Split back") {
+                try? GymStore(context).split(exercise)
+                Exporter.shared.schedule()
+            }
+        }
         .task {
             let id = exercise.persistentModelID
             loaded = try? await Background.run(context.container) { ctx in
@@ -277,6 +331,15 @@ struct ExerciseDetailView: View {
                 return (e.progress, ids)
             }
         }
+    }
+
+    private func addAlias() {
+        let n = newAlias.trimmingCharacters(in: .whitespaces)
+        newAlias = ""
+        guard !n.isEmpty, n.lowercased() != exercise.name.lowercased(), !exercise.aliases.contains(where: { $0.lowercased() == n.lowercased() }) else { return }
+        exercise.aliases.append(n)
+        try? context.save()
+        Exporter.shared.schedule()
     }
 
     @ViewBuilder private func chart(_ progress: ExerciseProgress) -> some View {

@@ -121,7 +121,7 @@ public enum LibraryCSV {
                     warn(line, "\(name): equipment '\(item)' isn't in your gym; kept as written.")
                 }
                 // The piece that carries the load is the one checked against plan weights.
-                e.equipment = equipment.compactMap(Equipment.named).first { !$0.availableKg.isEmpty }
+                e.equipment = equipment.compactMap { Equipment.named($0) }.first { !$0.availableKg.isEmpty }
             }
             if let measurement { e.measurement = measurement }
             if let weightMode { e.weightMode = weightMode; e.needsConfirmation = false }

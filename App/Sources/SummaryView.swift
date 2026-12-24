@@ -81,7 +81,7 @@ struct SummarySections<Exercises: View>: View {
                         Text(WorkoutSummary.weatherText(temperatureC: t, humidity: workout.humidity, condition: workout.weatherCondition))
                     }
                 } label: { Label("Weather", systemImage: "thermometer.medium") }
-                if let h = workout.humidity { info("Sweatiness", "humidity", Comfort.text(temperatureC: t, humidity: h)) }
+                if let h = workout.humidity { info("Sweatiness", "humidity", Comfort.short(temperatureC: t, humidity: h), detail: Comfort.detail(temperatureC: t, humidity: h)) }
             } else if let weatherProblem {
                 info("Weather", "thermometer.medium", weatherProblem).foregroundStyle(.secondary)
             }
@@ -94,6 +94,8 @@ struct SummarySections<Exercises: View>: View {
             }
             if let s = summary, !s.musclesWorked.isEmpty {
                 info("Muscles", "figure.strengthtraining.traditional", s.musclesWorked.map(\.displayName).joined(separator: ", "))
+                // Where the work landed, on the body map (James, 19 Dec).
+                WorkoutMuscleMap(workout: workout)
             }
         }
         .task(id: workout.uid) { weatherProblem = await WorkoutWeather.fill(workout, context) }
@@ -212,8 +214,8 @@ struct SummarySections<Exercises: View>: View {
         }
     }
 
-    private func info(_ title: String, _ icon: String, _ value: String) -> some View {
-        LabeledContent { Text(value) } label: { Label(title, systemImage: icon) }
+    private func info(_ title: String, _ icon: String, _ value: String, detail: String? = nil) -> some View {
+        InfoRow(title: title, icon: icon, value: value, detail: detail)
     }
 
     private var notesBinding: Binding<String> {
@@ -261,5 +263,46 @@ struct WatchRestSection: View {
                 Text("Experimental: when each set started and stopped, from how the Watch moved. Sets where your Watch hand holds a handle aren't seen.")
             }
         }
+    }
+}
+
+/// A workout's muscles on the front and back figures, darker for more sets: primary muscles count a set each,
+/// secondary half and tertiary a quarter, as Recovery counts them (James, 19 Dec).
+struct WorkoutMuscleMap: View {
+    let workout: Workout
+
+    var body: some View { MuscleLoadMap(load: Self.load(workout)) }
+
+    static func load(_ w: Workout) -> [Muscle: Double] {
+        var out: [Muscle: Double] = [:]
+        for e in w.orderedBlocks.flatMap(\.orderedExercises) {
+            guard let ex = e.exercise else { continue }
+            let sets = Double(e.orderedSets.filter { $0.status == .completed && $0.kind == .working }.count)
+            guard sets > 0 else { continue }
+            var best: [Muscle: Double] = [:]
+            for (names, weight) in [(ex.primaryMuscles, 1.0), (ex.secondaryMuscles, 0.5), (ex.tertiaryMuscles, 0.25)] {
+                for m in names.compactMap(Muscle.init(rawValue:)) { best[m] = max(best[m] ?? 0, weight) }
+            }
+            for (m, weight) in best { out[m, default: 0] += sets * weight }
+        }
+        return out
+    }
+}
+
+/// Muscles on the front and back figures, darker for more load.
+struct MuscleLoadMap: View {
+    let load: [Muscle: Double]
+
+    var body: some View {
+        let most = load.values.max() ?? 1
+        HStack(spacing: 16) {
+            ForEach([BodyMap.Side.front, .back], id: \.self) { side in
+                BodyMap(side: side, freshness: [:], colour: { m in
+                    load[m].map { Color.accentColor.opacity(0.25 + 0.75 * $0 / most) } ?? Color.gray.opacity(0.15)
+                })
+            }
+        }
+        .frame(height: 220).frame(maxWidth: .infinity)
+        .accessibilityHidden(true)
     }
 }

@@ -18,6 +18,21 @@ import Testing
         #expect(PlanReview.loadProblems(fixed, library: library).isEmpty)
     }
 
+    // James, 20 Dec: Chest Fly at 65 kg was checked against the dumbbells, not the machine (its default way).
+    @Test func loadsAreCheckedAgainstTheDefaultWay() throws {
+        var p = try plan()
+        let i = try #require(p.rows.firstIndex { $0.exercise == "Cable Row" && $0.setType == .working })
+        p.rows[i].exercise = "Chest Fly"; p.rows[i].weightMode = nil; p.rows[i].targetWeightKg = 65
+        var fly = ExerciseRef(name: "Chest Fly", weightMode: .stack)
+        fly.equipmentNames = ["Dumbbell pairs", "Adjustable bench", "Chest fly"]
+        fly.equipmentOptions = [EquipmentOption(["Chest fly"], weightMode: .stack),
+                                EquipmentOption(["Dumbbell pairs", "Adjustable bench"], weightMode: .perSide)]
+        fly.equipment = Equipment.named("Dumbbell pairs")
+        #expect(PlanReview.loadProblems(p, library: ExerciseLibrary([fly])).filter { $0.exercise == "Chest Fly" }.isEmpty)
+        p.rows[i].weightMode = .perSide
+        #expect(PlanReview.loadProblems(p, library: ExerciseLibrary([fly])).first { $0.exercise == "Chest Fly" }?.equipment == "Dumbbell pairs")
+    }
+
     @Test func unknownExercisesMapOrCreate() throws {
         let p = try plan()
         let library = ExerciseLibrary(p.rows.map(\.exercise).filter { $0 != "Thoracic Rotation" && $0 != "Upright Bike" }

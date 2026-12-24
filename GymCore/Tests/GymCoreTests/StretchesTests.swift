@@ -5,7 +5,7 @@ import Foundation
 @Suite struct StretchesTests {
     @Test func picksForTheDaysMuscles() {
         let picked = Stretches.pick(for: [.chest: 6, .triceps: 3, .frontDelts: 3])
-        #expect(picked.first?.name == "Cat-cow")
+        #expect(picked.first?.name == "Cat Cow")
         #expect(picked.contains { $0.name == "Doorway chest stretch" })
         #expect(picked.contains { $0.name == "Overhead triceps stretch" })
         #expect(picked.count <= 5)

@@ -1,5 +1,7 @@
 import Foundation
+import ImageIO
 import Security
+import UniformTypeIdentifiers
 import SwiftData
 import SwiftUI
 import GymCore
@@ -44,6 +46,8 @@ final class CloudSync {
     private static let keyAccount = "cloud.appKey"
     private var container: ModelContainer?
     private var pending: Task<Void, Never>?
+    /// A sync was asked for while one was running.
+    @ObservationIgnored private var again = false
     private let defaults = UserDefaults.standard
     private static var folder: URL { URL.applicationSupportDirectory }
     private static var stateURL: URL { folder.appending(path: "cloud-sync.json") }
@@ -102,30 +106,44 @@ final class CloudSync {
         pending = Task {
             try? await Task.sleep(for: .seconds(seconds))
             guard !Task.isCancelled else { return }
-            await syncNow()
+            // In a task of its own: cancelling `pending` only stops the wait, never a sync under way. Applying
+            // Claude's edit to a calendar day schedules a sync, which used to cancel the one applying it before it
+            // could confirm the edit or fetch plans, over and over (James, 20 Dec: a plan not showing).
+            Task { await syncNow() }
         }
     }
 
     func syncNow() async {
-        guard let container, isSetUp, !running else { return }
+        guard let container, isSetUp else { return }
+        // Asked for during a sync: run once more after it, for what changed meanwhile.
+        guard !running else { again = true; return }
         running = true
-        defer { running = false; progress = nil }
-        do {
-            let changed = try await pullEdits(container)
-            try await uploadWorkouts(container)
-            try await uploadActivities()
-            try await uploadLibrary(container)
-            try await uploadContext(container)
-            try await fetchPlans()
+        again = false
+        defer {
+            running = false; progress = nil
+            if again { again = false; schedule() }
+        }
+        // Each step on its own, so one failing step can't stop the others (defence in depth after a
+        // plan went missing on 20 Dec). Plans come first: they're what James is waiting for.
+        var problems: [String] = []
+        func step(_ name: String, _ work: () async throws -> Void) async {
+            do { try await work() } catch { problems.append("\(name): \(error.localizedDescription)") }
+        }
+        var changed = false
+        await step("Plans") { try await fetchPlans() }
+        await step("Claude's edits") { changed = try await pullEdits(container) }
+        await step("Workouts") { try await uploadWorkouts(container) }
+        await step("Health activities") { try await uploadActivities() }
+        await step("Library") { try await uploadLibrary(container) }
+        await step("Context") { try await uploadContext(container) }
+        if problems.isEmpty {
             lastSync = .now
             defaults.set(lastSync, forKey: "cloud.last")
-            problem = nil
-            if changed {
-                Exporter.shared.schedule()
-                await ActivityLog.shared.refresh(container, force: true)
-            }
-        } catch {
-            problem = error.localizedDescription
+        }
+        problem = problems.isEmpty ? nil : problems.joined(separator: "\n")
+        if changed {
+            Exporter.shared.schedule()
+            await ActivityLog.shared.refresh(container, force: true)
         }
     }
 
@@ -136,12 +154,15 @@ final class CloudSync {
         guard !page.changes.isEmpty else { return false }
         progress = "Applying \(page.changes.count) edit\(page.changes.count == 1 ? "" : "s") from Claude"
         var applied: [AppliedEdit] = []
+        var failure: Error?, upTo: Int?
         for change in page.changes {
+          do {
             // Days on the calendar and settings live outside the store.
             if change.isLibrary, change.target == .day || change.target == .setting {
                 if applyOutsideStore(change) {
                     applied.append(AppliedEdit(change: change, workoutName: change.target == .day ? "Calendar" : "Settings", appliedAt: .now))
                 }
+                upTo = change.seq
                 continue
             }
             let (result, name, copy) = try await Background.write(container) { context in
@@ -158,12 +179,18 @@ final class CloudSync {
             if result != .skipped {
                 applied.append(AppliedEdit(change: change, workoutName: name.isEmpty ? (copy?.name ?? "") : name, appliedAt: .now, deletedCopy: copy))
             }
+            upTo = change.seq
+          } catch {
+            // Keep what applied; the failing edit and those after it are tried again next sync.
+            failure = error
+            break
+          }
         }
         for edit in applied where !edit.change.isLibrary { noteUpdate(edit.change.workoutUid) }
-        let upTo = page.changes.map(\.seq).max()!
-        _ = try await request("POST", "/api/changes/ack", body: ["upTo": upTo])
+        if let upTo { _ = try await request("POST", "/api/changes/ack", body: ["upTo": upTo]) }
         edits = Array((applied.reversed() + edits).prefix(100))
         saveEdits()
+        if let failure { throw failure }
         return !applied.isEmpty
     }
 
@@ -195,9 +222,15 @@ final class CloudSync {
         switch change.target {
         case .day:
             guard let date = DayPlan.date(fromKey: change.targetKey) else { return false }
-            if change.op == .delete { PlanStore.shared.set(nil, for: date); return true }
-            guard let plan = value?.string.flatMap(DayPlan.init(rawValue:)) else { return false }
-            PlanStore.shared.set(plan, for: date)
+            if change.op == .delete { PlanStore.shared.set(nil, for: date); PlanStore.shared.setNote(nil, for: date); return true }
+            // A note on the day (Claude, 19 Dec), with or without a plan.
+            let fields = change.op == .insert ? change.after?["doc"]?.object : change.after
+            if let note = fields?["note"] { PlanStore.shared.setNote(note.string, for: date) }
+            if fields?["plan"] != nil {
+                if fields?["plan"]?.string == nil { PlanStore.shared.set(nil, for: date) }
+                else if let plan = value?.string.flatMap(DayPlan.init(rawValue:)) { PlanStore.shared.set(plan, for: date) }
+                else { return false }
+            } else if fields?["note"] == nil { return false }
         case .setting:
             guard change.targetKey == "stretches.auto", let b = value?.bool else { return false }
             defaults.set(b, forKey: change.targetKey)
@@ -209,15 +242,37 @@ final class CloudSync {
     /// Exercises, equipment, planned days and settings, for Claude to read and change (James, 18 Dec).
     private func uploadLibrary(_ container: ModelContainer) async throws {
         var items = try await Background.run(container) { try GymStore($0).libraryItems() }
-        for (day, plan) in PlanStore.load() { items.append(SyncLibraryItem(kind: "day", key: day, doc: ["plan": .string(plan.rawValue)])) }
+        // Equipment photos, small, so Claude can look at a setup (Claude's review, 19 Dec). Sent once each: the
+        // upload only sends what changed.
+        items += try await Background.run(container) { ctx in
+            try ctx.fetch(FetchDescriptor<GymEquipmentPhoto>()).compactMap { p -> SyncLibraryItem? in
+                guard let e = p.equipment, let data = p.data, let jpeg = PhotoThumb.base64(data, id: p.uid) else { return nil }
+                var doc: [String: JSONValue] = ["equipment": .string(e.uid.uuidString), "equipmentName": .string(e.name),
+                                                "order": .number(Double(p.order)), "jpeg": .string(jpeg)]
+                if let s = p.setupName { doc["setupName"] = .string(s) }
+                if let c = p.caption { doc["caption"] = .string(c) }
+                if let t = p.takenAt { doc["takenAt"] = .string(String(SyncDate.string(t)!.prefix(10))) }
+                return SyncLibraryItem(kind: "photo", key: p.uid.uuidString, doc: doc)
+            }
+        }
+        let plans = PlanStore.load(), notes = PlanStore.loadNotes()
+        for day in Set(plans.keys).union(notes.keys) {
+            var doc: [String: JSONValue] = [:]
+            if let p = plans[day] { doc["plan"] = .string(p.rawValue) }
+            if let n = notes[day] { doc["note"] = .string(n) }
+            items.append(SyncLibraryItem(kind: "day", key: day, doc: doc))
+        }
         items.append(SyncLibraryItem(kind: "setting", key: "stretches.auto",
                                      doc: ["value": .bool(defaults.object(forKey: "stretches.auto") as? Bool ?? true)]))
         var state = loadState()
         let plan = SyncPlan(items: items, uid: \.uid, fingerprint: \.fingerprint, previous: state.library ?? [:])
         let all = plan.upload + plan.deleted.map { SyncLibraryItem(deleted: $0) }
         guard !all.isEmpty else { return }
-        for start in stride(from: 0, to: all.count, by: 500) {
-            let page = Array(all[start..<min(start + 500, all.count)])
+        // Photos (about 100 KB each) go ten to a request; the rest 500 at a time.
+        let photos = all.filter { $0.kind == "photo" }, rest = all.filter { $0.kind != "photo" }
+        let pages = stride(from: 0, to: rest.count, by: 500).map { Array(rest[$0..<min($0 + 500, rest.count)]) }
+            + stride(from: 0, to: photos.count, by: 10).map { Array(photos[$0..<min($0 + 10, photos.count)]) }
+        for page in pages {
             _ = try await request("PUT", "/api/library", body: ["items": page])
             var done = state.library ?? [:]
             for item in page { done[item.uid] = item.deleted == true ? nil : plan.fingerprints[item.uid] }
@@ -507,5 +562,27 @@ struct ClaudeEditsView: View {
             }
         }
         .navigationTitle("Edits from Claude")
+    }
+}
+
+
+/// An equipment photo as a small JPEG for the server: 768 px on its long side, kept in Caches so it's made once.
+enum PhotoThumb {
+    nonisolated static func base64(_ data: Data, id: UUID) -> String? {
+        let dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("claude-photos", isDirectory: true)
+        let file = dir.appendingPathComponent("\(id.uuidString)-\(data.count).jpg")
+        if let cached = try? Data(contentsOf: file) { return cached.base64EncodedString() }
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                  kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,
+                  kCGImageSourceThumbnailMaxPixelSize: 768,
+              ] as CFDictionary) else { return nil }
+        let out = NSMutableData()
+        guard let dest = CGImageDestinationCreateWithData(out, UTType.jpeg.identifier as CFString, 1, nil) else { return nil }
+        CGImageDestinationAddImage(dest, image, [kCGImageDestinationLossyCompressionQuality: 0.6] as CFDictionary)
+        guard CGImageDestinationFinalize(dest) else { return nil }
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try? (out as Data).write(to: file)
+        return (out as Data).base64EncodedString()
     }
 }

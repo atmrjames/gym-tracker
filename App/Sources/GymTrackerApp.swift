@@ -2,6 +2,7 @@ import SwiftUI
 import UserNotifications
 import SwiftData
 import GymStore
+import GymCore
 
 enum AppConfig {
     static let appGroup = "group.com.atmrjames.gymtracker"
@@ -72,6 +73,7 @@ struct RootView: View {
         .task {
             KeyboardDismisser.shared.install()
             _ = try? GymStore(context).seedGym()
+            Rework.runOnce(context)   // 19 Dec: gyms, setups and plain exercise names, once
             WorkoutEdit.seedStretches(context)
             Exporter.shared.attach(context.container)
             CloudSync.shared.attach(context.container)
@@ -114,5 +116,25 @@ struct RootView: View {
         .alert("Can't open that", isPresented: Binding(get: { router.notice != nil }, set: { if !$0 { router.notice = nil } })) {
             Button("OK") { router.notice = nil }
         } message: { Text(router.notice ?? "") }
+    }
+}
+
+/// The 19 Dec equipment and library rework (James), run once on this phone (the store's own steps are safe twice).
+enum Rework {
+    static let key = "rework.version"
+
+    @MainActor static func runOnce(_ context: ModelContext) {
+        let previous = UserDefaults.standard.integer(forKey: key)
+        guard previous < LibraryRework.version else { return }
+        do {
+            let store = GymStore(context)
+            try store.reworkEquipment()
+            let merges = try store.reworkLibrary(from: previous)
+            UserDefaults.standard.set(LibraryRework.version, forKey: key)
+            UserDefaults.standard.set(merges.count, forKey: "rework.merges")
+            Exporter.shared.schedule()
+        } catch {
+            // Tried again on the next launch.
+        }
     }
 }

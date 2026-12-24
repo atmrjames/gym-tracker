@@ -22,6 +22,10 @@ public struct Activity: Hashable, Sendable, Codable {
     public var measured: ActivityMetrics? = nil
     /// Apple Health's workout, to open it again for its heart rate.
     public var healthID: UUID? = nil
+    /// Indoors (Health's indoor flag): an indoor ride, a treadmill run (James, 19 Dec).
+    public var indoor: Bool? = nil
+    /// "Indoor Cycling" for an indoor ride, else the name (James, 19 Dec).
+    public var title: String { indoor == true && kind != .swim && kind != .gym ? "Indoor " + name : name }
     public var end: Date { date.addingTimeInterval(minutes * 60) }
 
     public init(date: Date, kind: Kind, name: String, minutes: Double = 0, km: Double = 0) {

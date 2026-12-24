@@ -74,7 +74,7 @@ export interface ActivityDoc {
   [extra: string]: unknown;
 }
 
-export type Target = "workout" | "exercise" | "set" | "exerciseDef" | "equipment" | "day" | "setting";
+export type Target = "workout" | "exercise" | "set" | "exerciseDef" | "equipment" | "gym" | "day" | "setting";
 export type Op = "update" | "insert" | "delete";
 
 /** One edit to a logged workout. `before` and `after` hold only the fields that changed (or the whole set for

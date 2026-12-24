@@ -7,9 +7,12 @@ public struct ExerciseProgress: Equatable, Sendable {
         public var date: Date
         public var sets: [SetRecord] // completed, in order
         public var effortRPE: Double?
+        /// What it was done with, for an exercise done several ways ("Press station", "Dumbbell pairs + Adjustable bench").
+        public var equipment: String?
 
-        public init(id: UUID, date: Date, sets: [SetRecord], effortRPE: Double? = nil) {
+        public init(id: UUID, date: Date, sets: [SetRecord], effortRPE: Double? = nil, equipment: String? = nil) {
             self.id = id; self.date = date; self.sets = sets.filter { $0.status == .completed }; self.effortRPE = effortRPE
+            self.equipment = equipment
         }
 
         public var working: [SetRecord] { sets.filter { $0.kind == .working } }
@@ -45,6 +48,18 @@ public struct ExerciseProgress: Equatable, Sendable {
             if var m = merged[s.id] { m.sets += s.sets; m.effortRPE = s.effortRPE ?? m.effortRPE; merged[s.id] = m } else { merged[s.id] = s }
         }
         self.sessions = merged.values.filter { !$0.sets.isEmpty }.sorted { $0.date > $1.date }
+    }
+
+    /// The equipment its sessions used, most recent first (only when it was done more than one way).
+    public var equipmentUsed: [String] {
+        let names = sessions.compactMap(\.equipment).reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }
+        return names.count > 1 ? names : []
+    }
+
+    /// Only the sessions done with this equipment: dumbbell kg per hand and stack kg don't belong on one chart.
+    public func only(_ equipment: String?) -> ExerciseProgress {
+        guard let equipment else { return self }
+        return ExerciseProgress(sessions.filter { $0.equipment == equipment })
     }
 
     /// Heaviest working set (most reps at that weight breaks ties).

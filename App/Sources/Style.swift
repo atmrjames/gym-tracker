@@ -77,14 +77,17 @@ struct ActivityStyle: Hashable {
 
     /// As init(kind:name:), with a run shaded by its average heart rate.
     init(activity a: Activity) {
-        if a.kind == .run, a.avgHR != nil { self = DayPlan.run(avgHR: a.avgHR).style } else { self.init(kind: a.kind, name: a.name) }
+        if a.kind == .run, a.avgHR != nil { self = DayPlan.run(avgHR: a.avgHR).style }
+        // An indoor ride has the indoor bike's badge, as an indoor ride planned on Home does (James, 19 Dec).
+        else if a.indoor == true, a.name == "Cycling" { self = ActivityStyle("figure.indoor.cycle", .green, "Cycle") }
+        else { self.init(kind: a.kind, name: a.name) }
     }
     static let walk = ActivityStyle("figure.walk", .yellow, "Walk")
     static let hike = ActivityStyle("figure.hiking", .yellow, "Hike")
     static let swim = ActivityStyle("figure.pool.swim", .blue, "Swim")
     static let football = ActivityStyle("figure.soccer", Color(red: 0.20, green: 0.62, blue: 0.36), "Football")
     static let golf = ActivityStyle("figure.golf", .mint, "Golf")
-    static let ride = ActivityStyle("figure.outdoor.cycle", .green, "Ride")
+    static let ride = ActivityStyle("figure.outdoor.cycle", .green, "Cycle")   // "Cycle", not "Ride" (James, 19 Dec)
     static let bike = ActivityStyle("figure.indoor.cycle", .green, "Bike")
     static let row = ActivityStyle("figure.rower", .cyan, "Row")
     static let elliptical = ActivityStyle("figure.elliptical", .pink, "Elliptical")
@@ -131,9 +134,37 @@ struct ActivityStyle: Hashable {
         return .other
     }
 
-    /// Plural label for filters: "Runs", "Walks".
-    static let filters: [(label: String, kind: Activity.Kind)] =
-        [("Gym", .gym), ("Runs", .run), ("Walks", .walk), ("Swims", .swim), ("Football", .football), ("Golf", .golf), ("Other", .other)]
+    /// The History filter an activity falls under: "Gym", "Runs", "Cycling", "Rowing" (James, 19 Dec).
+    static func filterLabel(kind: Activity.Kind, name: String) -> String {
+        switch kind {
+        case .gym: "Gym"
+        case .run: "Runs"
+        case .walk: "Walks"
+        case .swim: "Swims"
+        case .football: "Football"
+        case .golf: "Golf"
+        case .other:
+            switch ActivityStyle(kind: .other, name: name).tag {
+            case "Cycle": "Cycling"
+            case "Row": "Rowing"
+            case let t: t
+            }
+        }
+    }
+
+    /// The filters for the types done in the last 90 days, Gym first, then the most often done (James, 19 Dec:
+    /// "the filter list should show all the exercise options that have been used recently").
+    static func filters(health: [Activity], keeping current: String?) -> [(label: String, style: ActivityStyle)] {
+        let since = Date.now.addingTimeInterval(-90 * 86_400)
+        var counts: [String: (n: Int, style: ActivityStyle)] = ["Gym": (Int.max, .gym)]
+        for a in health where a.date >= since && a.kind != .gym {
+            let label = filterLabel(kind: a.kind, name: a.name)
+            counts[label] = ((counts[label]?.n ?? 0) &+ 1, counts[label]?.style ?? ActivityStyle(kind: a.kind, name: a.name))
+        }
+        var list = counts.sorted { $0.value.n != $1.value.n ? $0.value.n > $1.value.n : $0.key < $1.key }.map { ($0.key, $0.value.style) }
+        if let current, !list.contains(where: { $0.0 == current }) { list.append((current, .other)) }
+        return list
+    }
 
     init(_ symbol: String, _ colour: Color, _ tag: String) { self.symbol = symbol; self.colour = colour; self.tag = tag }
 }
@@ -159,12 +190,14 @@ extension GymEquipment {
         if n.contains("elliptical") { return "figure.elliptical" }
         if n.contains("bike") { return "figure.indoor.cycle" }
         if n.contains("rowing") { return "figure.rower" }
-        if n.contains("boxing") { return "figure.boxing" }
+        if n.contains("boxing") || n.contains("speed bag") { return "figure.boxing" }
+        if n.contains("ball") || n.contains("bosu") { return "circle.circle.fill" }
+        if n.contains("barbell") || n.contains("plate") { return "scalemass.fill" }
         if n.contains("kettlebell") { return "figure.strengthtraining.functional" }
         if n.contains("dumbbell") { return "dumbbell.fill" }
         if n.contains("tower") { return "figure.core.training" }
         if n.contains("bench") { return "figure.strengthtraining.traditional" }
-        if n.contains("pulley") { return "arrow.up.and.down.circle.fill" }
+        if n.contains("pulley") || n.contains("cable") { return "arrow.up.and.down.circle.fill" }
         if n.contains("leg") { return "figure.step.training" }
         switch EquipmentKind(rawValue: kind) {
         case .weightStack: return "square.stack.3d.up.fill"
@@ -197,6 +230,18 @@ extension GymEquipment {
 }
 
 extension Exercise {
+    /// Its drawn icon, by name or by an old name (Machine Bench Press's drawing for Bench Press).
+    var glyph: ExerciseGlyph? { ExerciseGlyph.named(name) ?? aliases.lazy.compactMap { ExerciseGlyph.named($0) }.first }
+
+    /// The ways it can be done (merged exercises have several).
+    var options: [EquipmentOption] { GymStore.ref(self).options }
+
+    /// The names it was merged from or renamed from, for Split back.
+    var mergedFrom: [String]? {
+        guard let parts = LibraryRework.Variants.read(variantsJSON).mergedFrom else { return nil }
+        return parts.count > 1 ? parts.map(\.name) : parts.first.map { $0.name == name ? [] : [$0.name] }
+    }
+
     /// Cardio in its activity's colour (a walk is yellow everywhere); everything else in its muscle group's.
     var colour: Color {
         muscleGroup == .cardio ? ActivityStyle.cardio(exerciseName: name).colour : muscleGroup.colour
@@ -245,7 +290,7 @@ struct ExerciseIcon: View {
         let image = Image(systemName: Self.checked(exercise?.symbol ?? c?.symbol(name: name) ?? "dumbbell.fill"))
         Group {
             // A drawn icon for his most-done exercises, unless he picked a symbol (James, 17 Dec).
-            if exercise?.symbol == nil, let glyph = ExerciseGlyph.named(exercise?.name ?? name) {
+            if exercise?.symbol == nil, let glyph = exercise?.glyph ?? ExerciseGlyph.named(name) {
                 ExerciseGlyphView(glyph: glyph).frame(width: Self.side(box: box, size: size), height: Self.side(box: box, size: size))
             } else if let box {
                 image.resizable().scaledToFit().frame(width: box, height: box * 0.8)
@@ -315,6 +360,30 @@ extension View {
                     .background(style!.colour, in: .rect(cornerRadius: 4))
                     .padding(3)
             }
+        }
+    }
+}
+
+/// A summary row whose value can run to several lines: the title stays on one line at the top, and the value
+/// (and any detail under it) wraps on the right, as a long muscle list or the sweatiness detail does (James, 19 Dec).
+struct InfoRow: View {
+    let title: String
+    let icon: String
+    let value: String
+    var detail: String? = nil
+
+    var body: some View {
+        // The list's own row (as before), with only the value allowed to wrap: a custom HStack with fixedSize lost
+        // the titles and stretched every row (James, 19 Dec 23:19).
+        LabeledContent {
+            VStack(alignment: .trailing, spacing: 2) {
+                Text(value).multilineTextAlignment(.trailing)
+                if let detail { Text(detail).font(.caption).multilineTextAlignment(.trailing) }
+            }
+            // When a long value drops under the title, it still lines up with the row's right edge (James, 19 Dec).
+            .frame(maxWidth: .infinity, alignment: .trailing)
+        } label: {
+            Label(title, systemImage: icon).lineLimit(1).layoutPriority(1)
         }
     }
 }

@@ -74,8 +74,8 @@ import Testing
         let md = ContextPack.markdown(.init(exportedAt: w.endedAt!, equipment: Equipment.gym, library: library, workouts: [w],
                                             contextLog: ("Health context log.docx", w.endedAt!.addingTimeInterval(-20 * 86_400))))
         #expect(md.hasPrefix(ContextPack.title))
-        #expect(md.contains("- Press station: 5-35 by 5, 45-125 by 10, 140-200 by 15 kg"))
-        #expect(md.contains("- Dumbbells: 1-10 by 1, 12.5, 15 kg each"))
+        #expect(md.contains("- Press station: 10-35 by 5, 45-125 by 10, 140-200 by 15 kg"))
+        #expect(md.contains("- Dumbbell pairs: 3-10 by 1, 12.5, 15 kg per hand (pairs)"))
         #expect(md.contains("- **Cable Row** (Mid pulley; stack)"))
         #expect(md.contains("  - Recent: 2025-12-10 125 x 10, 115 x 12, 12 RIR 2"))
         #expect(md.contains("- Barbell Squat (never logged)"))
@@ -105,7 +105,7 @@ import Testing
     @Test func promptSnippetNamesColumnsAndLoads() {
         let text = PromptSnippet.text(equipment: Equipment.gym)
         #expect(text.contains(PlanWriter.columns.joined(separator: ",")))
-        #expect(text.contains("Dumbbells: 1-10 by 1, 12.5, 15 kg per hand"))
+        #expect(text.contains("Dumbbell pairs: 3-10 by 1, 12.5, 15 kg per hand"))
     }
 
     @Test func backupRoundTripsEverything() throws {
