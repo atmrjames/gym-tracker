@@ -204,7 +204,7 @@ final class WatchWorkout: NSObject {
             return
         }
         tapTask = Task { [weak self] in
-            var taps: [(at: Date, type: WKHapticType)] = [3.0, 2, 1].map { (at: c.starts.addingTimeInterval(-$0), type: .click) }
+            var taps: [(at: Date, type: WKHapticType)] = [3.0, 2, 1].map { (at: c.starts.addingTimeInterval(-$0), type: .directionUp) }
             taps += [(at: c.starts, type: .start), (at: c.ends, type: .stop)]
             // A timer carried on after an undo or a pause has begun already: no start tap then.
             for t in taps where t.at.timeIntervalSinceNow > -0.4 {
@@ -220,6 +220,16 @@ final class WatchWorkout: NSObject {
         guard Date.now.timeIntervalSince(lastTap) > 0.6 else { return }
         lastTap = .now
         WKInterfaceDevice.current().play(type)
+        // The start and end are felt more than once (James, 26 Dec: more prominent): twice to start, three times at zero.
+        // On their own, as the timer's task is cancelled when the iPhone logs the set at zero.
+        let more = type == .start ? 1 : type == .stop ? 2 : 0
+        guard more > 0 else { return }
+        Task {
+            for _ in 0..<more {
+                try? await Task.sleep(for: .seconds(0.7))   // the Watch drops a tap that comes while one is playing
+                WKInterfaceDevice.current().play(type == .stop ? .notification : type)
+            }
+        }
     }
 
     // MARK: Plumbing

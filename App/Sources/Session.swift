@@ -547,14 +547,14 @@ final class Countdown {
                 // A longer lead-in (the rest between sides) taps only for its last 3 s.
                 if leadIn > 3 { try? await Task.sleep(for: .seconds(leadIn - 3)); if Task.isCancelled { return } }
                 for _ in 0..<min(3, Int(leadIn)) {
-                    UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                    TimerTaps.tick()
                     try? await Task.sleep(for: .seconds(1))
                     if Task.isCancelled { return }
                 }
-                UINotificationFeedbackGenerator().notificationOccurred(.warning)
+                TimerTaps.start()
             }
         } else if !resumed {
-            UINotificationFeedbackGenerator().notificationOccurred(.warning)
+            TimerTaps.start()
         }
         task = Task { [weak self] in
             try? await Task.sleep(for: .seconds(total))
@@ -576,16 +576,18 @@ final class Countdown {
         // Log during the 3, 2, 1 logs it as planned, at its full time; it used to log nothing (James, 18 Dec).
         let inLeadIn = started > (heldAt ?? .now)
         let seconds = inLeadIn ? self.seconds.rounded() : max(0, min(heldAt ?? .now, ends).timeIntervalSince(started)).rounded()
+        // The strong buzz is for time being up; Log pressed early gets the ordinary tap.
+        let done = { if id != nil { TimerTaps.end() } else { UINotificationFeedbackGenerator().notificationOccurred(.success) } }
         // One side done of a hold done side by side: the other side's countdown waits for Start (James, 24 Dec: it
         // ran straight on), after any rest between sides. The set is logged after the second side.
         if Session.timedEachSide(pending.set), pending.set.firstSideAt == nil, pending.set.status == .planned {
             pending.set.firstSideAt = .now
             cancel()
-            UINotificationFeedbackGenerator().notificationOccurred(.success)
+            done()
             Session.restBetweenSides(pending.set.workoutExercise?.sideRestS ?? 0, pending.workout, pending.context)
             return
         }
-        UINotificationFeedbackGenerator().notificationOccurred(.success)
+        done()
         guard pending.set.status == .planned, seconds > 0 else { cancel(); return }
         // Logging stops the timer, once it has noted where it was in case the log is undone.
         Session.log(pending.set, reps: nil, weightKg: pending.set.weightKg ?? pending.set.targetWeightKg, durationS: seconds,

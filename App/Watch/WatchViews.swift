@@ -308,7 +308,7 @@ struct WorkoutClock: View {
     }
 }
 
-/// Heart rate with the workout time under it, for the right of a page (James, 20 Dec).
+/// Heart rate, then calories, then the workout time, for the right of a page (James, 20 and 26 Dec).
 struct HRAndClock: View {
     let workout: WatchWorkout
     var body: some View {
@@ -316,12 +316,12 @@ struct HRAndClock: View {
             if let hr = workout.heartRate {
                 Label("\(Int(hr))", systemImage: "heart.fill").font(.caption.monospacedDigit()).foregroundStyle(.red)
             }
-            if let s = workout.snapshot {
-                WorkoutClock(snapshot: s).font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
-            }
             if let kcal = workout.calories {
                 Label("\(Int(kcal.rounded()))", systemImage: "flame.fill").font(.caption2.monospacedDigit()).foregroundStyle(.orange)
                     .accessibilityLabel("\(Int(kcal.rounded())) active calories")
+            }
+            if let s = workout.snapshot {
+                WorkoutClock(snapshot: s).font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
             }
         }
         .fixedSize()
@@ -410,13 +410,19 @@ struct CooldownView: View {
     let until: Date
     var body: some View {
         VStack(spacing: 6) {
-            Text("Workout saved").font(.footnote).foregroundStyle(.secondary)
+            Text("Workout saved").font(.footnote).foregroundStyle(.secondary).lineLimit(1)
+            // Always whole: with the heart rate and the time on lines of their own there was no room left for its second
+            // line, and it was cut short (James, 26 Dec).
             Text("Recording recovery heart rate").font(.headline).multilineTextAlignment(.center)
-            if let hr = workout.heartRate {
-                Label("\(Int(hr))", systemImage: "heart.fill").font(.title2.monospacedDigit()).foregroundStyle(.red)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 10) {
+                if let hr = workout.heartRate {
+                    Label("\(Int(hr))", systemImage: "heart.fill").font(.title3.monospacedDigit()).foregroundStyle(.red).fixedSize()
+                }
+                // A timer Text takes all the width it can.
+                Text(timerInterval: Date.now...max(.now, until), countsDown: true, showsHours: false)
+                    .font(.title3.monospacedDigit()).foregroundStyle(.secondary).multilineTextAlignment(.center).frame(width: 60)
             }
-            Text(timerInterval: Date.now...max(.now, until), countsDown: true, showsHours: false)
-                .font(.title3.monospacedDigit()).foregroundStyle(.secondary)
             Button("Done") { workout.finishCooldown() }.handGestureShortcut(.primaryAction)
         }
     }
