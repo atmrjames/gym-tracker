@@ -25,8 +25,8 @@ import UIKit
     private static func buzz(_ pulses: [(at: TimeInterval, length: TimeInterval)]) -> Bool {
         guard CHHapticEngine.capabilitiesForHardware().supportsHaptics else { return false }
         do {
-            let engine = try engine ?? CHHapticEngine()
-            self.engine = engine
+            let engine = try Self.engine ?? CHHapticEngine()
+            Self.engine = engine
             engine.playsHapticsOnly = true   // no sound, so his music isn't touched
             engine.isAutoShutdownEnabled = true
             try engine.start()
@@ -40,7 +40,7 @@ import UIKit
             try engine.makePlayer(with: CHHapticPattern(events: events, parameters: [])).start(atTime: CHHapticTimeImmediate)
             return true
         } catch {
-            engine = nil   // made again next time
+            Self.engine = nil   // made again next time
             return false
         }
     }
