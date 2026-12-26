@@ -14,6 +14,12 @@ import Testing
         #expect(!Ride.isWhole([(false, [.mobility])]))
     }
 
+    @Test func aBikeSessionIsARideInTheCalendar() {
+        func a(_ names: [String]) -> Activity { Activity.workout(date: .now, name: "Zone 2", exercises: names, minutes: 40, km: 0) }
+        #expect(a(["Cycling", "Cat Cow"]).dayType == .cycleIndoor && a(["Cycling", "Cat Cow"]).name == "Cycling")
+        #expect(a(["Cycling", "Bench Press"]).kind == .gym && a(["Bicycle Crunch"]).kind == .gym && a(["Cat Cow"]).kind == .gym)
+    }
+
     @Test func levelChangesAreKeptWithTheirTimes() throws {
         var log = RideLog()
         log.change(at: 0, level: 5, rpm: nil)

@@ -208,6 +208,7 @@ struct HeartRateChart: View {
         }
 
         let traces = swimTraces
+        let length = max(1, (points.last?.date ?? .now).timeIntervalSince(points.first?.date ?? .now))
 
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .firstTextBaseline) {
@@ -256,7 +257,7 @@ struct HeartRateChart: View {
                                   yStart: .value("Low", lo), yEnd: .value("High", hi))
                         .foregroundStyle(s.colour.opacity(span?.id == s.id ? 0.28 : 0.12))
                 }
-                sections(bands, picked: band?.id, lo: lo, hi: hi, total: max(1, (points.last?.date ?? .now).timeIntervalSince(points.first?.date ?? .now)))
+                sections(bands, picked: band?.id, lo: lo, hi: hi, total: length)
                 // Each timed set's countdown as a band along the foot of the chart (James, 15 Dec).
                 ForEach(spans) { s in
                     ForEach(s.marks.filter { $0.timerStart != nil }) { m in

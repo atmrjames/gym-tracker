@@ -30,7 +30,7 @@ public enum Ride {
     }
 
     public static func stepLevel(_ now: Double?, by step: Int) -> Double {
-        guard let now else { return 1 }
+        guard let now else { return 5 }
         return min(40, max(1, now + Double(step)))
     }
 }

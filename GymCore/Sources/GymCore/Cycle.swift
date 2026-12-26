@@ -87,17 +87,25 @@ public extension Activity {
         let sets = done.flatMap(\.sets).filter { $0.status == .completed }
         let km = sets.compactMap(\.distanceM).reduce(0, +) / 1000
         let minutes = w.endedAt.map { $0.timeIntervalSince(date) / 60 } ?? sets.compactMap(\.durationS).reduce(0, +) / 60
-        self.init(date: date, kind: Activity.kind(exercises: names), name: w.name, minutes: minutes, km: km)
+        self = Activity.workout(date: date, name: w.name, exercises: Array(names), minutes: minutes, km: km)
     }
 
     /// Exercise names in lower case.
     static func kind(exercises names: Set<String>) -> Kind {
-        names == ["walking"] ? .walk : names == ["running"] ? .run : names == ["swimming"] ? .swim : .gym
+        if names == ["walking"] { return .walk }
+        if names == ["running"] { return .run }
+        if names == ["swimming"] { return .swim }
+        // Only a bike session, stretches aside: a ride, as Apple Health has it (James, 26 Dec).
+        let work = names.filter { Stretches.named($0) == nil }
+        return !work.isEmpty && work.allSatisfy { Ride.named($0, cardio: !$0.contains("crunch")) } ? .other : .gym
     }
 
     /// For the app's own models: the names of the exercises with a completed set.
     static func workout(date: Date, name: String, exercises: [String], minutes: Double, km: Double) -> Activity {
-        Activity(date: date, kind: kind(exercises: Set(exercises.map { $0.lowercased() })), name: name, minutes: minutes, km: km)
+        let kind = kind(exercises: Set(exercises.map { $0.lowercased() }))
+        var a = Activity(date: date, kind: kind, name: kind == .other ? "Cycling" : name, minutes: minutes, km: km)
+        if kind == .other { a.indoor = true }
+        return a
     }
 
     /// "Tue 8 Dec 2026 Running, 32 min, 5.1 km"
@@ -185,17 +193,13 @@ public struct CycleStatus: Equatable, Sendable {
 public enum ActivityCalendar {
     public enum Mark: Equatable, Sendable { case gym, other, notCounted }
 
-    public static func marks(_ activities: [Activity], calendar: Calendar = .current) -> [Date: Mark] {
-        var result: [Date: Mark] = [:]
-        for a in activities {
-            let day = calendar.startOfDay(for: a.date)
-            let mark: Mark = !a.counts ? .notCounted : a.kind == .gym ? .gym : .other
-            switch (result[day], mark) {
-            case (.gym, _): continue
-            case (.other, .notCounted): continue
-            default: result[day] = mark
-            }
-        }
-        return result
+    /// By each day's main activity (MainActivity): gym, or something else that counts. A day whose main one was picked
+    /// by hand and is light still counts if anything else that day does.
+    public static func marks(_ activities: [Activity], picks: [String: DayPlan] = [:], calendar: Calendar = .current) -> [Date: Mark] {
+        let active = Set(activities.filter(\.counts).map { calendar.startOfDay(for: $0.date) })
+        let main = MainActivity.byDay(activities, picks: picks, calendar: calendar)
+        return Dictionary(uniqueKeysWithValues: main.map { day, a in
+            (day, !active.contains(day) ? .notCounted : a.kind == .gym ? .gym : .other)
+        })
     }
 }

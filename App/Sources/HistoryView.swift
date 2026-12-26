@@ -43,6 +43,8 @@ struct HistorySections: View {
                 // An earlier day: what it counts as, to correct (James, 23 Dec).
                 DayEditRow(day: day)
             }
+            // More than one type today: which stands for the day (James, 26 Dec). A past day's row above has the same choice.
+            if let day = selectedDay, Calendar.current.isDateInToday(day), activity.types(on: day).count > 1 { MainActivityRow(day: day) }
             if !futureMonth && !(selectedDay.map { $0 > Calendar.current.startOfDay(for: .now) } ?? false) {
                 WorkoutListRows(range: range, health: activity.health, filter: filter, deleting: $deleting)
             }
@@ -176,15 +178,10 @@ private struct WorkoutListRows: View {
         }
         var filterLabel: String {
             switch self {
-            case .workout(_, let k, let extra): ActivityStyle.filterLabel(kind: k, name: extra?.name ?? "")
+            case .workout(_, let k, let extra): ActivityStyle.filterLabel(kind: k, name: extra?.name ?? (k == .other ? "Cycling" : ""))
             case .health(let a): ActivityStyle.filterLabel(kind: a.kind, name: a.name)
             }
         }
-    }
-
-    /// Same type and overlapping, or starting within 15 minutes of each other.
-    static func sameSession(_ a: Date, _ aEnd: Date, _ b: Date, _ bEnd: Date) -> Bool {
-        min(aEnd, bEnd) > max(a, b) || abs(a.timeIntervalSince(b)) < 15 * 60
     }
 
     /// Two copies of one Health session (the Watch's and FitBod's) become one, keeping what each has.
@@ -207,7 +204,7 @@ private struct WorkoutListRows: View {
         let rows = ActivityLog.shared.rows
         var others: [Activity] = []
         for a in health.filter({ range.contains($0.date) }).sorted(by: { $0.date < $1.date }) {
-            if let i = others.firstIndex(where: { $0.kind == a.kind && Self.sameSession($0.date, $0.end, a.date, a.end) }) {
+            if let i = others.firstIndex(where: { $0.kind == a.kind && Activity.sameSession($0.date, $0.end, a.date, a.end) }) {
                 others[i] = Self.merged(others[i], a)
             } else {
                 others.append(a)
@@ -222,7 +219,7 @@ private struct WorkoutListRows: View {
             // Its own copy in Health, when that isn't strength training (an indoor cycle): one row, not two.
             if let id = w.healthKitWorkoutID, let i = others.firstIndex(where: { $0.healthID == id }) {
                 extra = others.remove(at: i)
-            } else if k != .gym, let i = others.firstIndex(where: { $0.kind == k && Self.sameSession(start, end, $0.date, $0.end) }) {
+            } else if k != .gym, let i = others.firstIndex(where: { $0.kind == k && Activity.sameSession(start, end, $0.date, $0.end) }) {
                 extra = others.remove(at: i)
             }
             list.append(.workout(w, k, extra))

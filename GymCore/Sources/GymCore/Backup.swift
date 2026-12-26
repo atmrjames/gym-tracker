@@ -15,6 +15,8 @@ public struct Backup: Equatable, Codable, Sendable {
     /// Past days set by hand, by day key, as DayPlan raw values (23 Dec): kept as text so a type from a newer app
     /// doesn't make the whole backup unreadable. nil in older backups.
     public var dayEdits: [String: String]? = nil
+    /// Each day's main activity where it was picked by hand, the same way (26 Dec). nil in older backups.
+    public var dayMains: [String: String]? = nil
 
     public init(exportedAt: Date, library: [ExerciseRef], workouts: [WorkoutRecord]) {
         self.exportedAt = exportedAt; self.library = library; self.workouts = workouts

@@ -262,7 +262,7 @@ extension GymActions {
         let parts = [minutes.map { "\(Int($0.rounded())) min" }, w.activeCalories.map { "\(Int($0.rounded())) kcal" }].compactMap { $0 }
         let hr = w.avgHeartRate ?? info?.avgHR
         // The type ("Gym", "Run") rather than the workout's name, which for FitBod is a list of exercises (James, 12 Dec).
-        let style = ActivityStyle(kind: info?.kind ?? .gym, name: w.title)
+        let style = ActivityStyle(kind: info?.kind ?? .gym, name: info?.kind == .other ? "Cycling" : w.title)
         return .init(symbol: style.symbol, title: style.tag, date: start,
                      line: parts.joined(separator: " · "),
                      detail: names.isEmpty ? nil : names.prefix(3).joined(separator: ", ") + (names.count > 3 ? " +\(names.count - 3)" : ""),

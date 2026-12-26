@@ -81,7 +81,7 @@ extension Session {
               next.workoutExercise === set.workoutExercise, workout.restAfter(set) == 0 else { return }
         // No level planned: he's still on the one he finished at.
         if next.nowLevel == nil { next.resistanceLevel = RideLog(set.rideRaw)?.points.last?.level ?? set.resistanceLevel }
-        Countdown.shared.start(next, seconds: next.nowSeconds, leadIn: -late, in: workout, context)
+        Countdown.shared.start(next, seconds: next.nowSeconds, leadIn: -late, following: true, in: workout, context)
     }
 }
 
@@ -127,18 +127,10 @@ struct RidePanel: View {
     @AppStorage("ride.showElapsed") private var showElapsed = false
 
     var body: some View {
-        let left = (countdown.remaining() ?? 0).rounded(.up)
-        let gone = max(0, countdown.seconds - left)
-        let before = (set.workoutExercise?.orderedSets ?? []).filter { $0.status == .completed }.compactMap(\.durationS).reduce(0, +)
         VStack(spacing: 10) {
             Button { showElapsed.toggle() } label: {
-                VStack(spacing: -4) {
-                    Text(Fmt.duration(showElapsed ? gone : left))
-                        .font(.system(size: 92, weight: .heavy, design: .rounded).monospacedDigit()).lineLimit(1).minimumScaleFactor(0.5)
-                    Text((showElapsed ? Fmt.duration(left) + " left" : Fmt.duration(gone) + " elapsed")
-                         + (before > 0 ? " · " + Fmt.duration(before + gone) + " in all" : ""))
-                        .font(.headline.monospacedDigit()).opacity(0.85)
-                }
+                // Its own clock: nothing else here changes from one second to the next, so this view isn't redrawn.
+                TimelineView(.periodic(from: .now, by: 0.25)) { _ in clock }
             }
             .buttonStyle(.plain).accessibilityHint("Swaps time left and time elapsed")
             HStack(spacing: 10) {
@@ -153,6 +145,19 @@ struct RidePanel: View {
                         under: set.cadenceTarget.map { "target " + $0.replacingOccurrences(of: " rpm", with: "") }) {
                 Session.changeRide(set, rpm: Ride.stepRpm(set.cadenceRpm, by: $0, low: set.targetCadenceRpm, high: set.targetCadenceMaxRpm), context)
             }
+        }
+    }
+
+    private var clock: some View {
+        let left = (countdown.remaining() ?? 0).rounded(.up)
+        let gone = max(0, countdown.seconds - left)
+        let before = (self.set.workoutExercise?.orderedSets ?? []).filter { $0.status == .completed }.compactMap(\.durationS).reduce(0, +)
+        let under = (showElapsed ? Fmt.duration(left) + " left" : Fmt.duration(gone) + " elapsed")
+            + (before > 0 ? " · " + Fmt.duration(before + gone) + " in all" : "")
+        return VStack(spacing: -4) {
+            Text(Fmt.duration(showElapsed ? gone : left))
+                .font(.system(size: 92, weight: .heavy, design: .rounded).monospacedDigit()).lineLimit(1).minimumScaleFactor(0.5)
+            Text(under).font(.headline.monospacedDigit()).opacity(0.85)
         }
     }
 
