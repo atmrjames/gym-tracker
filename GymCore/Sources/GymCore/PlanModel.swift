@@ -60,6 +60,8 @@ public struct PlanRow: Equatable, Sendable {
     /// A cardio machine's resistance level and cadence to aim for (Claude, 20 Dec).
     public var targetLevel: Double? = nil
     public var targetCadenceRpm: Double? = nil
+    /// The top of a cadence range such as 85-95 (James, 26 Dec); targetCadenceRpm is then its bottom.
+    public var targetCadenceMaxRpm: Double? = nil
 }
 
 public struct Plan: Equatable, Sendable {

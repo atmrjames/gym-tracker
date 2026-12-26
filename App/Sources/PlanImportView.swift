@@ -228,6 +228,8 @@ struct PlanImportView: View {
         if let reps = s.targetReps { parts.append("\(reps) reps") }
         if let kg = s.targetWeightKg { parts.append(Fmt.kg(kg)) }
         if let d = s.targetDurationS { parts.append(Fmt.duration(d)) }
+        if let l = s.targetLevel { parts.append("level " + PlanParser.format(l)) }
+        if let c = Ride.rpm(s.targetCadenceRpm, s.targetCadenceMaxRpm) { parts.append(c) }
         if let rir = s.targetRIR { parts.append("RIR \(rir)") }
         if let rest = s.restS { parts.append(rest == 0 ? "no rest" : "rest \(Fmt.duration(Double(rest)))") }
         return parts.filter { !$0.isEmpty }.joined(separator: " · ")

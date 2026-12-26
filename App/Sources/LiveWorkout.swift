@@ -109,6 +109,7 @@ extension WorkoutSet {
     /// "Set 2 of 4", "Ramp set 1 of 2"
     var setLabel: String {
         let sets = workoutExercise?.orderedSets ?? []
+        if isRide { return "Section \((sets.firstIndex { $0 === self } ?? 0) + 1) of \(sets.count)" }
         return (marker.isEmpty ? "Set" : kind.rawValue.capitalized + " set") + " \((sets.firstIndex { $0 === self } ?? 0) + 1) of \(sets.count)"
     }
 }

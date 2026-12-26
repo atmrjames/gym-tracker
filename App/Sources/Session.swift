@@ -106,7 +106,13 @@ extension WorkoutSet {
     /// RestS from the plan; blank uses the exercise's default, else 90 s working, 60 s otherwise; 0 means none.
     var restSeconds: Int { restS ?? defaultRestSeconds }
 
-    var defaultRestSeconds: Int { workoutExercise?.exercise?.defaultRestS ?? (kind == .working ? 90 : 60) }
+    var defaultRestSeconds: Int {
+        // One section of a ride runs into the next (James, 26 Dec).
+        if isRide, !isLastSection { return 0 }
+        return usualRestSeconds
+    }
+
+    private var usualRestSeconds: Int { workoutExercise?.exercise?.defaultRestS ?? (kind == .working ? 90 : 60) }
 }
 
 extension WorkoutExercise {
@@ -218,7 +224,7 @@ enum Session {
               let entry = last.workoutExercise,
               entry.orderedSets.allSatisfy({ $0.status != .planned }),
               entry.orderedSets.contains(where: { $0.status == .completed && $0.kind == .working }),
-              entry.effortRPE == nil, !RIRSkips.ids.contains(entry.persistentModelID) else { return nil }
+              entry.effortRPE == nil, !entry.isRide, !RIRSkips.ids.contains(entry.persistentModelID) else { return nil }
         return entry
     }
 
@@ -275,8 +281,16 @@ enum Session {
         set.durationS = durationS
         // A timed set on a connected treadmill, bike or rower takes the distance it covered (James, 15 Dec).
         set.distanceM = distanceM ?? (set.isTimed && MachineLink.shared.isConnected ? MachineLink.shared.distanceSinceMark() : nil)
+        if set.isRide {
+            if let ride = RideLog(set.rideRaw), let durationS {
+                // Averages over the section; the changes themselves stay in rideRaw for the chart.
+                set.resistanceLevel = ride.averageLevel(duration: durationS) ?? set.nowLevel
+                set.cadenceRpm = ride.averageRpm(duration: durationS) ?? set.cadenceRpm
+            } else {
+                set.resistanceLevel = set.nowLevel
+            }
         // A connected bike or rower's level and cadence too (Claude, 20 Dec: compare indoor Zone 2 over time).
-        if set.isTimed, MachineLink.shared.isConnected, let r = MachineLink.shared.reading {
+        } else if set.isTimed, MachineLink.shared.isConnected, let r = MachineLink.shared.reading {
             set.resistanceLevel = r.resistance ?? set.resistanceLevel
             set.cadenceRpm = r.cadence ?? set.cadenceRpm
         }
@@ -301,12 +315,15 @@ enum Session {
         var weightKg: Double?, weightKgRight: Double?
         var durationS: Double?, distanceM: Double?
         var startedAt: Date?
+        var level: Double?, rpm: Double?
+        var ride: String?
         var timer: Countdown.Saved?
 
         @MainActor init(_ s: WorkoutSet, in workout: Workout) {
             set = s.uid; restEnds = workout.restEndsAt; firstSideAt = s.firstSideAt
             reps = s.reps; repsRight = s.repsRight; weightKg = s.weightKg; weightKgRight = s.weightKgRight
             durationS = s.durationS; distanceM = s.distanceM; startedAt = s.startedAt
+            level = s.resistanceLevel; rpm = s.cadenceRpm; ride = s.rideRaw
             timer = Countdown.shared.setID == s.uid ? Countdown.shared.saved : nil
         }
     }
@@ -320,6 +337,10 @@ enum Session {
         set.statusRaw = SetStatus.planned.rawValue
         set.loggedAt = nil
         var timed = false
+        // The next section of a ride started by itself: stop it, as this one isn't done after all.
+        if set.isRide, let on = Countdown.shared.running(in: workout), on !== set, on.workoutExercise === set.workoutExercise {
+            Countdown.shared.discard()
+        }
         if let p = undoPoint, p.set == set.uid {
             undoPoint = nil
             set.firstSideAt = p.firstSideAt
@@ -327,6 +348,7 @@ enum Session {
             set.weightKg = p.weightKg; set.weightKgRight = p.weightKgRight
             set.durationS = p.durationS; set.distanceM = p.distanceM
             set.startedAt = p.startedAt
+            set.resistanceLevel = p.level; set.cadenceRpm = p.rpm; set.rideRaw = p.ride
             startRest(seconds: Int((p.restEnds ?? .distantPast).timeIntervalSinceNow.rounded(.up)), workout)
             // A timer only carries on straight after a slip; undone minutes later, the set starts again.
             if let t = p.timer, Date.now.timeIntervalSince(p.at) < 60 {
@@ -334,6 +356,7 @@ enum Session {
             }
         } else {
             set.firstSideAt = nil
+            set.unride()
             startRest(seconds: 0, workout)
         }
         save(context)
@@ -473,7 +496,7 @@ final class Countdown {
     private(set) var seconds: Double = 0
 
     /// After a 3, 2, 1 lead-in (tap it to skip: startNow).
-    func start(_ set: WorkoutSet, seconds: Double, leadIn: Double = 3, in workout: Workout, _ context: ModelContext) {
+    func start(_ set: WorkoutSet, seconds: Double, leadIn: Double = 3, following: Bool = false, in workout: Workout, _ context: ModelContext) {
         cancel()
         guard seconds > 0 else { return }
         let id = set.uid
@@ -483,8 +506,13 @@ final class Countdown {
         ends = Date.now.addingTimeInterval(leadIn + seconds)
         MachineLink.shared.mark()   // a connected machine's distance for this set counts from here
         pending = (set, workout, context)
+        if set.isRide {
+            set.resistanceLevel = set.nowLevel
+            set.rideRaw = RideLog([.init(at: 0, level: set.resistanceLevel, rpm: set.cadenceRpm)]).text
+        }
         Session.skipRest(workout, context)
-        run(leadIn: leadIn)
+        // The section before has just buzzed for its end: no start buzz on top of it.
+        run(leadIn: leadIn, resumed: following)
     }
 
     /// A running timer's place, to go back to after a set logged by accident.
@@ -514,6 +542,42 @@ final class Countdown {
         return true
     }
 
+    /// Seconds done of the set being timed; nil when it isn't this one.
+    func elapsed(of set: WorkoutSet) -> Double? {
+        guard setID == set.uid, let started else { return nil }
+        return max(0, (heldAt ?? .now).timeIntervalSince(started))
+    }
+
+    /// A longer or shorter section, while it runs (James, 26 Dec). It never cuts below the next 5 s.
+    func extend(by change: Double) {
+        guard pending != nil, let ends, let started else { return }
+        let now = heldAt ?? .now
+        let to = min(max(ends.addingTimeInterval(change), max(now, started).addingTimeInterval(5)), started.addingTimeInterval(Double(Limits.durationS)))
+        seconds += to.timeIntervalSince(ends)
+        self.ends = to
+        guard heldAt == nil else { return }
+        stopClock()
+        run(leadIn: max(0, started.timeIntervalSinceNow).rounded(.up), resumed: true)
+    }
+
+    /// Stopped and thrown away: a ride's section goes back to the level it began at.
+    func discard() {
+        let set = pending?.set
+        set?.unride()
+        cancel()
+    }
+
+    /// A connected bike's own level and cadence, noted as they change.
+    func machine(_ r: MachineReading) {
+        guard let pending, pending.set.isRide, heldAt == nil, let started, started <= .now else { return }
+        let last = RideLog(pending.set.rideRaw)?.points.last
+        let level = r.resistance.flatMap { $0 == last?.level ? nil : $0 }
+        // A cadence wanders all the time: noted when it has moved by 3 or more, 5 s after the last.
+        var rpm: Double?
+        if let c = r.cadence, last?.rpm.map({ abs($0 - c) >= 3 }) ?? true, (elapsed(of: pending.set) ?? 0) - (last?.at ?? 0) >= 5 { rpm = c.rounded() }
+        if level != nil || rpm != nil { Session.changeRide(pending.set, level: level, rpm: rpm, pending.context) }
+    }
+
     /// Pausing the workout holds the timer, as it does the rest: it must not run out and log a set while paused.
     func hold() {
         guard pending != nil, heldAt == nil else { return }
@@ -537,6 +601,12 @@ final class Countdown {
         let content = UNMutableNotificationContent()
         content.title = "Time"
         content.body = "\(pending.set.workoutExercise?.exerciseName ?? "Set") done"
+        // Riding on with the phone locked: what to change to.
+        if pending.set.isRide, let next = pending.workout.executionOrder.drop(while: { $0 !== pending.set }).dropFirst().first(where: { $0.status == .planned }),
+           next.workoutExercise === pending.set.workoutExercise {
+            content.title = "Next section"
+            content.body = SetRow.target(next)
+        }
         content.sound = .default
         UNUserNotificationCenter.current().add(UNNotificationRequest(
             identifier: "countdown", content: content,
@@ -573,6 +643,7 @@ final class Countdown {
 
     func finish(_ id: UUID? = nil) {
         guard let pending, let started, let ends, id == nil || id == setID else { return }
+        let late = id == nil || heldAt != nil ? 0 : max(0, Date.now.timeIntervalSince(ends))
         // Log during the 3, 2, 1 logs it as planned, at its full time; it used to log nothing (James, 18 Dec).
         let inLeadIn = started > (heldAt ?? .now)
         let seconds = inLeadIn ? self.seconds.rounded() : max(0, min(heldAt ?? .now, ends).timeIntervalSince(started)).rounded()
@@ -592,6 +663,7 @@ final class Countdown {
         // Logging stops the timer, once it has noted where it was in case the log is undone.
         Session.log(pending.set, reps: nil, weightKg: pending.set.weightKg ?? pending.set.targetWeightKg, durationS: seconds,
                     distanceM: nil, in: pending.workout, pending.context)
+        Session.rideOn(after: pending.set, late: late, in: pending.workout, pending.context)
     }
 
     /// Time left on the set itself: the full length during the 3, 2, 1, so a row never shows 3 s more than

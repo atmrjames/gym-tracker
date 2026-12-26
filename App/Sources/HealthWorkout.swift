@@ -44,18 +44,19 @@ enum HealthWorkout {
             let hk: HKWorkout
             // `??` takes an autoclosure, which can't await: look the two up in turn.
             var found = try await find(uid: w.uid)
-            if found == nil { found = try await overlappingStrengthWorkout(start: start, end: end) }
+            if found == nil { found = try await overlappingWorkout(w.isWholeRide ? [.cycling] : [.traditionalStrengthTraining, .functionalStrengthTraining], start: start, end: end) }
             if let existing = found {
                 hk = existing   // already saved, or recorded by a Watch: one Health workout per session
             } else if WatchLink.shared.recorded(w.uid) {
                 return          // the Watch saves it; it reaches the iPhone's Health a little later, so try again then
             } else {
                 let configuration = HKWorkoutConfiguration()
-                configuration.activityType = .functionalStrengthTraining
+                configuration.activityType = w.isWholeRide ? .cycling : .functionalStrengthTraining
                 configuration.locationType = .indoor
                 let builder = HKWorkoutBuilder(healthStore: store, configuration: configuration, device: .local())
                 try await builder.beginCollection(at: start)
-                var metadata: [String: Any] = [HKMetadataKeyExternalUUID: w.uid.uuidString, HKMetadataKeyWorkoutBrandName: w.title]
+                var metadata: [String: Any] = [HKMetadataKeyExternalUUID: w.uid.uuidString, HKMetadataKeyWorkoutBrandName: w.title,
+                                               HKMetadataKeyIndoorWorkout: true]
                 if let t = w.temperatureC { metadata[HKMetadataKeyWeatherTemperature] = HKQuantity(unit: .degreeCelsius(), doubleValue: t) }
                 if let h = w.humidity { metadata[HKMetadataKeyWeatherHumidity] = HKQuantity(unit: .percent(), doubleValue: h * 100) }
                 try await builder.addMetadata(metadata)
@@ -360,13 +361,13 @@ enum HealthWorkout {
             .result(for: store).first
     }
 
-    /// A strength workout from another app (say the Watch's Workout app) covering most of this one.
-    private static func overlappingStrengthWorkout(start: Date, end: Date) async throws -> HKWorkout? {
+    /// A workout of the same sort from another app (say the Watch's Workout app) covering most of this one.
+    private static func overlappingWorkout(_ types: [HKWorkoutActivityType], start: Date, end: Date) async throws -> HKWorkout? {
         let window = HKQuery.predicateForSamples(withStart: start.addingTimeInterval(-3600), end: end.addingTimeInterval(3600))
         let candidates = try await HKSampleQueryDescriptor(predicates: [.workout(window)], sortDescriptors: []).result(for: store)
         let length = max(end.timeIntervalSince(start), 1)
         return candidates.first { hk in
-            [.traditionalStrengthTraining, .functionalStrengthTraining].contains(hk.workoutActivityType)
+            types.contains(hk.workoutActivityType)
                 && (min(hk.endDate, end).timeIntervalSince(max(hk.startDate, start))) / length > 0.5
         }
     }

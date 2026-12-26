@@ -34,6 +34,14 @@ enum WorkoutEdit {
         s.targetWeightKg = last?.targetWeightKg
         s.targetDurationS = last?.targetDurationS
         s.targetRIR = last?.targetRIR
+        s.targetLevel = last?.nowLevel
+        s.targetCadenceRpm = last?.targetCadenceRpm
+        s.targetCadenceMaxRpm = last?.targetCadenceMaxRpm
+        // A ride's first section: 5 min at last time's level.
+        if last == nil, entry.isRide {
+            s.targetDurationS = 300
+            s.targetLevel = entry.lastTime(excluding: entry.block?.workout).sets.first?.resistanceLevel?.rounded()
+        }
         s.restS = last?.restS
         // After the last set of its kind; a first ramp or warm-up goes before everything else.
         let k = s.kindRaw
@@ -476,6 +484,11 @@ struct SetEditor: View {
                         NumberField(label: "Reps (high)", digits: 0, value: int(\.targetRepsMax))
                         NumberField(label: "Weight (kg)", digits: 2, value: $set.targetWeightKg)
                         DurationField(label: "Time", value: $set.targetDurationS)
+                        if set.isRide {
+                            NumberField(label: "Level", digits: 1, value: $set.targetLevel)
+                            NumberField(label: "RPM (low)", digits: 0, value: $set.targetCadenceRpm)
+                            NumberField(label: "RPM (high)", digits: 0, value: $set.targetCadenceMaxRpm)
+                        }
                         NumberField(label: "RIR", digits: 0, value: int(\.targetRIR))
                     }
                 } else {
@@ -704,7 +717,7 @@ struct WorkoutEditForm: View {
                     WorkoutEdit.save(context, workout)
                 }
             }
-            Button("Add set", systemImage: "plus") { WorkoutEdit.addSet(to: entry, kind: .working, context) }
+            Button(entry.isRide ? "Add section" : "Add set", systemImage: "plus") { WorkoutEdit.addSet(to: entry, kind: .working, context) }
     }
 
     private func menu(_ entry: WorkoutExercise, grouped: Bool) -> some View {

@@ -82,6 +82,9 @@ public struct SyncSet: Codable, Equatable, Sendable {
     public var cadenceRpm: Double? = nil
     public var targetLevel: Double? = nil
     public var targetCadenceRpm: Double? = nil
+    public var targetCadenceMaxRpm: Double? = nil
+    /// A bike section's level and cadence changes, "seconds:level:rpm,…".
+    public var ride: String? = nil
 
     public init(_ s: SetRecord, order: Int, timeZone: TimeZone = .current) {
         uid = s.id.uuidString; self.order = order; roundNo = s.roundNo; kind = s.kind.rawValue; status = s.status.rawValue
@@ -91,6 +94,7 @@ public struct SyncSet: Codable, Equatable, Sendable {
         note = s.note; loggedAt = SyncDate.string(s.loggedAt, timeZone: timeZone); avgHR = s.avgHR; maxHR = s.maxHR
         resistanceLevel = s.resistanceLevel; cadenceRpm = s.cadenceRpm
         targetLevel = s.targetLevel; targetCadenceRpm = s.targetCadenceRpm
+        targetCadenceMaxRpm = s.targetCadenceMaxRpm; ride = s.ride
     }
 
     public var record: SetRecord {
@@ -103,6 +107,7 @@ public struct SyncSet: Codable, Equatable, Sendable {
         r.repsRight = repsRight; r.weightKgRight = weightKgRight
         r.resistanceLevel = resistanceLevel; r.cadenceRpm = cadenceRpm
         r.targetLevel = targetLevel; r.targetCadenceRpm = targetCadenceRpm
+        r.targetCadenceMaxRpm = targetCadenceMaxRpm; r.ride = ride
         return r
     }
 }

@@ -85,10 +85,14 @@ public extension GymStore {
                 case "weightKgRight": set.weightKgRight = v.double
                 case "durationS": set.durationS = v.double
                 case "distanceM": set.distanceM = v.double
-                case "resistanceLevel": set.resistanceLevel = v.double
-                case "cadenceRpm": set.cadenceRpm = v.double
+                case "resistanceLevel": set.resistanceLevel = v.double; set.rideRaw = nil   // corrected: its changes no longer add up to it
+                case "cadenceRpm": set.cadenceRpm = v.double; set.rideRaw = nil
                 case "targetLevel": set.targetLevel = v.double
-                case "targetCadenceRpm": set.targetCadenceRpm = v.double
+                case "targetCadenceRpm":
+                    set.targetCadenceRpm = v.double
+                    // A single cadence replaces a range, unless the change gives its top too.
+                    if after["targetCadenceMaxRpm"] == nil { set.targetCadenceMaxRpm = nil }
+                case "targetCadenceMaxRpm": set.targetCadenceMaxRpm = v.double
                 case "note": set.note = v.string
                 case "status": if let s = v.string, SetStatus(rawValue: s) != nil { set.statusRaw = s }
                 case "kind": if let s = v.string, SetType(rawValue: s) != nil { set.kindRaw = s }

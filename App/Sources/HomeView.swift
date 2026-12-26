@@ -466,7 +466,8 @@ struct WorkoutRow: View {
         let title = kind != .gym && km > 0 ? String(format: "%.1f km", km) : name
         let avgHR = workout.avgHeartRate ?? info?.avgHR ?? health?.avgHR
         // A run is tagged and shaded by its intensity (James, 14 Dec), FitBod's copy of it too.
-        let style = kind == .run && avgHR != nil ? DayPlan.run(avgHR: avgHR).style : ActivityStyle(kind: kind, name: name)
+        let style = kind == .run && avgHR != nil ? DayPlan.run(avgHR: avgHR).style
+            : ActivityStyle(kind: kind, name: kind == .other ? "Cycling" : name)   // the only other an app workout can be
         ActivityRowLayout(style: style, title: title, date: workout.displayDate,
                           plannedFor: workout.plannedFor, detail: minutes.map { "\(Int($0.rounded())) min" } ?? "",
                           effort: workout.sessionRPE ?? health?.effort,

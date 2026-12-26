@@ -41,7 +41,7 @@ extension WorkoutSet {
         else if let weightKg { parts.append(Fmt.kg(weightKg) + hand) }
         if let distanceM, distanceM > 0 { parts.append(Fmt.km(distanceM)) }
         if let durationS, durationS > 0 { parts.append(Fmt.duration(durationS)) }
-        if let resistanceLevel { parts.append("level \(PlanParser.format(resistanceLevel))") }
+        if let levelText { parts.append(levelText) }
         if let cadenceRpm { parts.append("\(Int(cadenceRpm.rounded())) rpm") }
         if parts.isEmpty, let min = targetRepsMin {
             parts.append("target \(min == (targetRepsMax ?? min) ? "\(min)" : "\(min)-\(targetRepsMax!)")"

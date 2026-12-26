@@ -170,7 +170,8 @@ public enum HistoryCSV {
                         firstRow(w, bi, ei, s) ? num(w.temperatureC.map { ($0 * 10).rounded() / 10 }) : "",
                         firstRow(w, bi, ei, s) ? num(w.humidity.map { ($0 * 100).rounded() }) : "",
                         firstRow(w, bi, ei, s) ? (w.weatherCondition ?? "") : "",
-                        num(s.cadenceRpm), num(s.targetLevel), num(s.targetCadenceRpm),
+                        num(s.cadenceRpm), num(s.targetLevel),
+                        s.targetCadenceMaxRpm.map { num(s.targetCadenceRpm) + "-" + num($0) } ?? num(s.targetCadenceRpm),
                         lastOfExercise ? (e.painScore.map(String.init) ?? "") : "",
                         lastOfExercise ? (e.painNextDay.map(String.init) ?? "") : "",
                     ])
@@ -354,7 +355,7 @@ public enum ContextPack {
             for e in w.blocks.flatMap(\.exercises) {
                 guard let ref = input.library.match(e.exercise), ExerciseClass(ref).region == .cardio else { continue }
                 for s in e.sets where s.status == .completed && (s.durationS ?? 0) > 0 {
-                    let parts = [Optional("\(Int((s.durationS! / 60).rounded())) min"), s.resistanceLevel.map { "level \(PlanParser.format($0))" },
+                    let parts = [Optional("\(Int((s.durationS! / 60).rounded())) min"), RideLog(s.ride)?.levelText(duration: s.durationS!) ?? s.resistanceLevel.map { "level \(PlanParser.format($0))" },
                                  s.cadenceRpm.map { "\(Int($0.rounded())) rpm" }, s.distanceM.map { String(format: "%.2f km", $0 / 1000) },
                                  s.avgHR.map { "avg HR \(Int($0.rounded()))" }].compactMap { $0 }
                     machine.append("- \(HistoryCSV.day(w.startedAt)) \(ref.name)" + (e.equipment.map { " (\($0))" } ?? "") + ": " + parts.joined(separator: ", "))

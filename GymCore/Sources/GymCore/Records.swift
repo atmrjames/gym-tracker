@@ -33,6 +33,9 @@ public struct SetRecord: Equatable, Codable, Sendable {
     /// The plan's level and cadence to aim for.
     public var targetLevel: Double? = nil
     public var targetCadenceRpm: Double? = nil
+    public var targetCadenceMaxRpm: Double? = nil
+    /// A bike section's level and cadence through it (RideLog.text).
+    public var ride: String? = nil
     // Filled from the store for exports; imports leave them unset.
     public var loggedAt: Date? = nil
     public var avgHR: Double? = nil
@@ -186,6 +189,7 @@ public extension WorkoutRecord {
                                 status: .planned, note: row.planNote)
             set.targetLevel = row.targetLevel
             set.targetCadenceRpm = row.targetCadenceRpm
+            set.targetCadenceMaxRpm = row.targetCadenceMaxRpm
             entry.sets.append(set)
             blocks[b].exercises[e] = entry
         }

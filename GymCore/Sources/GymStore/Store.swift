@@ -794,6 +794,8 @@ public struct GymStore {
         if let v = s.cadenceRpm { update(\.cadenceRpm, v) }
         update(\.targetLevel, s.targetLevel)
         update(\.targetCadenceRpm, s.targetCadenceRpm)
+        update(\.targetCadenceMaxRpm, s.targetCadenceMaxRpm)
+        if let v = s.ride { update(\.rideRaw, v) }
         return changed
     }
 

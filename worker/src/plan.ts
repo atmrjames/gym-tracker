@@ -170,10 +170,14 @@ export function checkPlan(input: string, knownExercises: Set<string> = new Set()
     }
     const reps = r.TargetReps ?? "";
     if (reps && !/^\d+(\s*-\s*\d+)?$/.test(reps)) errors.push(`${line}: TargetReps must be a number or range like 10-12, not "${reps}".`);
-    for (const c of ["TargetWeightKg", "TargetDurationS", "RestS", "SideRestS", "TargetLevel", "TargetCadenceRpm"]) {
+    for (const c of ["TargetWeightKg", "TargetDurationS", "RestS", "SideRestS", "TargetLevel"]) {
       const v = r[c] ?? "";
       if (v && !(Number(v) >= 0)) errors.push(`${line}: ${c} must be a number of 0 or more, not "${v}".`);
     }
+    // A cadence or a range to stay in (James, 26 Dec: 85-95).
+    const rpm = r.TargetCadenceRpm ?? "";
+    const range = /^(\d+)\s*-\s*(\d+)$/.exec(rpm);
+    if (rpm && !(range ? Number(range[1]) <= Number(range[2]) : Number(rpm) >= 0)) errors.push(`${line}: TargetCadenceRpm must be a number or range like 85-95, not "${rpm}".`);
     const rir = r.TargetRIR ?? "";
     if (rir && !/^[0-4]$/.test(rir)) errors.push(`${line}: TargetRIR must be 0-4, not "${rir}".`);
     if (r.BlockType === "single" && (r.RoundNo !== "1" || r.Order !== "1")) errors.push(`${line}: single blocks use RoundNo 1 and Order 1.`);

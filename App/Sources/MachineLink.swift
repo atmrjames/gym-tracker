@@ -83,6 +83,7 @@ import GymStore
         let new = FitnessMachine.parse(bytes, kind: kind)
         reading = FitnessMachine.merge(reading, new)
         if markDistance == nil { markDistance = reading?.distanceM }
+        if let reading { Countdown.shared.machine(reading) }
     }
 
     fileprivate func lost(_ id: UUID) {

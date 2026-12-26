@@ -40,7 +40,7 @@ final class WatchLink: NSObject {
         Task {
             guard await HealthWorkout.authorise() else { return }
             let configuration = HKWorkoutConfiguration()
-            configuration.activityType = .functionalStrengthTraining
+            configuration.activityType = workout.isWholeRide ? .cycling : .functionalStrengthTraining
             configuration.locationType = .indoor
             try? await HealthWorkout.store.startWatchApp(toHandle: configuration)
         }
@@ -156,7 +156,7 @@ final class WatchLink: NSObject {
                 Countdown.shared.start(s, seconds: s.durationS ?? s.targetDurationS ?? 60, in: workout, context)
             }
         case let .stopCountdown(log):
-            if log { Countdown.shared.finish() } else { Countdown.shared.cancel() }
+            if log { Countdown.shared.finish() } else { Countdown.shared.discard() }
             update(workout)
         case let .rir(id, value):
             if let entry = set(id)?.workoutExercise { Session.setEffort(rir: value, right: false, entry, context) }
@@ -183,13 +183,11 @@ final class WatchLink: NSObject {
         }
         let sets = order.map { s -> WatchSet in
             let entry = s.workoutExercise
-            let siblings = entry?.orderedSets ?? []
             let timed = s.isTimed
             let loads = Set((entry?.exercise?.equipment ?? []).flatMap(\.availableKg)).sorted()
             var out = WatchSet(
                 id: s.uid, exercise: entry?.exerciseName ?? "",
-                label: (s.marker.isEmpty ? "Set" : s.kind.rawValue.capitalized + " set")
-                    + " \((siblings.firstIndex { $0 === s } ?? 0) + 1) of \(siblings.count)"
+                label: s.setLabel
                     + (s.status == .planned && s.firstSideAt != nil ? " · Side 2" : ""),
                 target: SetRow.target(s), timed: timed,
                 reps: s.reps ?? s.targetRepsTop ?? (s.status == .planned ? last(entry)?.reps : nil),
@@ -199,6 +197,7 @@ final class WatchLink: NSObject {
                 precaution: entry?.exercise?.precautions, loads: loads,
                 symbol: entry?.exercise?.exerciseClass.symbol(name: entry?.exerciseName ?? ""))
             out.countdown = s.hasCountdown
+            if s.isRide { out.level = [s.nowLevel.map { "Level " + PlanParser.format($0) }, s.cadenceTarget].compactMap { $0 }.joined(separator: " · ") }
             return out
         }
         return WatchSnapshot(workoutID: w.uid, name: w.title, startedAt: w.startedAt ?? .now, restEnds: w.restEndsAt,
