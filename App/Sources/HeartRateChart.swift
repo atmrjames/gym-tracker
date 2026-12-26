@@ -22,6 +22,10 @@ struct HeartRateChart: View {
     @State private var link = WatchLink.shared
     @State private var spans: [BlockTimes.Span] = []
     @State private var selected: Date?
+    /// A ride's levels and cadence (James, 26 Dec), and which of them are switched off.
+    @State private var ride: [RideStep] = []
+    @AppStorage("ride.chart.noLevel") private var noLevel = false
+    @AppStorage("ride.chart.noRpm") private var noRpm = false
     /// What's switched on beside a swim's heart rate, kept for the next swim.
     @AppStorage("swim.chart.measures") private var measuresOn = ""
 
@@ -109,7 +113,7 @@ struct HeartRateChart: View {
     private func load() async {
         guard let start else { points = []; return }
         let end = self.end ?? start.addingTimeInterval(3600)
-        if let workout { spans = BlockTimes.spans(workout.orderedBlocks, start: start) }
+        if let workout { spans = BlockTimes.spans(workout.orderedBlocks, start: start); ride = RideStep.steps(workout) }
         // Each set's average first (at its start and its end), so there's a chart at once; Health's samples
         // replace it when they arrive.
         let perSet = (workout?.orderedBlocks ?? []).flatMap(\.orderedExercises).flatMap(\.orderedSets).flatMap { s -> [HeartRate.Reading] in
@@ -222,6 +226,9 @@ struct HeartRateChart: View {
                             .font(.caption).foregroundStyle(.secondary).lineLimit(3)
                             .fixedSize(horizontal: false, vertical: true)   // wraps, not "…" (James, 15 Dec)
                         if let t = selected, let text = traceText(t, traces) { Text(text).font(.caption.weight(.semibold).monospacedDigit()) }
+                        if let t = selected, let step = ride.first(where: { $0.start <= t && t <= $0.end }), !step.text.isEmpty {
+                            Text(step.text).font(.caption.weight(.semibold).monospacedDigit())
+                        }
                     }
                 } else {
                     stat("Average", avg)
@@ -241,6 +248,7 @@ struct HeartRateChart: View {
             zoneBar(counted.count > 2 ? counted : points)
 
             if swim != nil { measurePicker }
+            if !ride.isEmpty { ridePicker }
 
             Chart {
                 ForEach(spans) { s in
@@ -248,7 +256,7 @@ struct HeartRateChart: View {
                                   yStart: .value("Low", lo), yEnd: .value("High", hi))
                         .foregroundStyle(s.colour.opacity(span?.id == s.id ? 0.28 : 0.12))
                 }
-                swimShading(bands, picked: band?.id, lo: lo, hi: hi)
+                sections(bands, picked: band?.id, lo: lo, hi: hi, total: max(1, (points.last?.date ?? .now).timeIntervalSince(points.first?.date ?? .now)))
                 // Each timed set's countdown as a band along the foot of the chart (James, 15 Dec).
                 ForEach(spans) { s in
                     ForEach(s.marks.filter { $0.timerStart != nil }) { m in
@@ -412,6 +420,73 @@ struct HeartRateChart: View {
             }
         }
         .sensoryFeedback(.selection, trigger: measuresOn)
+    }
+
+    /// What's drawn behind the heart rate: a swim's sections, or a ride's levels and cadence.
+    @ChartContentBuilder
+    private func sections(_ bands: [SwimBand], picked: UUID?, lo: Double, hi: Double, total: Double) -> some ChartContent {
+        swimShading(bands, picked: picked, lo: lo, hi: hi)
+        if !noLevel { rideLevels(lo: lo, hi: hi, total: total) }
+        if !noRpm { rideCadence(lo: lo, hi: hi) }
+    }
+
+    /// Bars standing on the foot of the chart, as tall as the level is hard, each numbered where there's room.
+    @ChartContentBuilder
+    private func rideLevels(lo: Double, hi: Double, total: Double) -> some ChartContent {
+        let top = max(10, ride.compactMap(\.level).max() ?? 10)
+        ForEach(ride.filter { $0.level != nil }) { s in
+            let y = lo + 0.5 * (hi - lo) * s.level! / top
+            RectangleMark(xStart: .value("Start", s.start), xEnd: .value("End", s.end), yStart: .value("Low", lo), yEnd: .value("Level", y))
+                .foregroundStyle(RideStep.levelColour.opacity(0.35))
+            PointMark(x: .value("Level", s.start.addingTimeInterval(s.end.timeIntervalSince(s.start) / 2)), y: .value("bpm", y))
+                .symbolSize(0)
+                .annotation(position: .top, spacing: 1) {
+                    if s.end.timeIntervalSince(s.start) / total > 0.03 {
+                        Text(PlanParser.format(s.level!)).font(.caption2.bold().monospacedDigit()).foregroundStyle(RideStep.levelColour)
+                    }
+                }
+        }
+    }
+
+    /// The cadence logged as a line, over a faint band for the range aimed for. 50 to 110 rpm fills the chart.
+    @ChartContentBuilder
+    private func rideCadence(lo: Double, hi: Double) -> some ChartContent {
+        ForEach(ride) { s in
+            if let a = s.low, let b = s.high {
+                RectangleMark(xStart: .value("Start", s.start), xEnd: .value("End", s.end),
+                              yStart: .value("From", Self.rpmHeight(a, lo, hi) - (a == b ? 0.5 : 0)), yEnd: .value("To", Self.rpmHeight(b, lo, hi) + (a == b ? 0.5 : 0)))
+                    .foregroundStyle(RideStep.rpmColour.opacity(0.2))
+            }
+            if let rpm = s.rpm {
+                RuleMark(xStart: .value("Start", s.start), xEnd: .value("End", s.end), y: .value("rpm", Self.rpmHeight(rpm, lo, hi)))
+                    .foregroundStyle(RideStep.rpmColour).lineStyle(StrokeStyle(lineWidth: 2.5, lineCap: .round))
+            }
+        }
+    }
+
+    private static func rpmHeight(_ rpm: Double, _ lo: Double, _ hi: Double) -> Double {
+        height(min(1, max(0, (rpm - 50) / 60)), lo, hi)
+    }
+
+    private var ridePicker: some View {
+        HStack(spacing: 8) {
+            ridePill("Level", RideStep.levelColour, on: !noLevel) { noLevel.toggle() }
+            ridePill("RPM", RideStep.rpmColour, on: !noRpm) { noRpm.toggle() }
+        }
+    }
+
+    private func ridePill(_ label: String, _ colour: Color, on: Bool, toggle: @escaping () -> Void) -> some View {
+        Button(action: toggle) {
+            HStack(spacing: 5) {
+                RoundedRectangle(cornerRadius: 2).fill(colour).frame(width: 12, height: 8)
+                Text(label)
+            }
+            .font(.caption.weight(.semibold)).foregroundStyle(on ? .primary : .secondary)
+            .padding(.horizontal, 10).padding(.vertical, 6)
+            .background(on ? AnyShapeStyle(colour.opacity(0.22)) : AnyShapeStyle(.quaternary.opacity(0.5)), in: .capsule)
+            .contentShape(.capsule)
+        }
+        .buttonStyle(.plain).accessibilityAddTraits(on ? .isSelected : [])
     }
 
     private struct Line: Shape {

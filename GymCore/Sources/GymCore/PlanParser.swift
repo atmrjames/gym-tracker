@@ -107,6 +107,13 @@ public enum PlanParser {
             if let rir, rir > 4 { error(line, "TargetRIR is 0 to 4 (4 means 4 or more), not \(rir).") }
             let weight = double("TargetWeightKg")
             let duration = double("TargetDurationS")
+            // One cadence, or a range to stay in, 85-95 (James, 26 Dec).
+            var cadence: RepRange?
+            var exactCadence: Double?
+            if v("TargetCadenceRpm").contains("-") {
+                cadence = RepRange(v("TargetCadenceRpm"))
+                if cadence == nil { error(line, "TargetCadenceRpm \"\(v("TargetCadenceRpm"))\" should look like 85-95 or 90.") }
+            } else { exactCadence = double("TargetCadenceRpm") }
             let rest = int("RestS", required: false)
             let sideRest = int("SideRestS", required: false)
             let weightMode = choice("WeightMode", WeightMode.self, required: false)
@@ -121,7 +128,8 @@ public enum PlanParser {
                                 weightMode: weightMode, sideMode: sideMode, setType: setType, setNo: setNo,
                                 targetReps: reps, targetWeightKg: weight, targetDurationS: duration, targetRIR: rir,
                                 restS: rest, cue: text("Cue"), progression: text("Progression"), planNote: text("PlanNote"),
-                                sideRestS: sideRest, targetLevel: double("TargetLevel"), targetCadenceRpm: double("TargetCadenceRpm")))
+                                sideRestS: sideRest, targetLevel: double("TargetLevel"), targetCadenceRpm: cadence.map { Double($0.min) } ?? exactCadence,
+                                targetCadenceMaxRpm: cadence.flatMap { $0.max > $0.min ? Double($0.max) : nil }))
         }
         guard rows.count == table.rows.count else { return PlanImport(plan: nil, issues: issues) }
 

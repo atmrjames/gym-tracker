@@ -96,4 +96,6 @@ struct WatchSet: Codable, Equatable, Identifiable, Sendable {
     var symbol: String? = nil
     /// False for a stretch: ticked off with no countdown (James, 18 Dec). Nil from an older phone: as timed.
     var countdown: Bool? = nil
+    /// "Level 5 · 85-95 rpm" for a bike section, under its countdown (James, 26 Dec).
+    var level: String? = nil
 }

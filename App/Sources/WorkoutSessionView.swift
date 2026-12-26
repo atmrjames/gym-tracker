@@ -320,7 +320,7 @@ struct WorkoutSessionView: View {
         let left = workout.executionOrder.filter { $0.status == .planned }.count
         let noRIR = workout.orderedBlocks.flatMap(\.orderedExercises).filter { e in
             e.orderedSets.contains { $0.status == .completed && $0.kind == .working }
-                && (e.effortRPE == nil || e.logsEachSide && e.effortRPERight == nil)
+                && !e.isRide && (e.effortRPE == nil || e.logsEachSide && e.effortRPERight == nil)
         }.map(\.exerciseName)
         var lines: [String] = []
         if left > 0 { lines.append("\(left) set\(left == 1 ? "" : "s") not logged will be marked skipped.") }
@@ -554,7 +554,7 @@ struct WorkoutBar: View {
                             .opacity(resting ? 0.9 : 1)
                             // The RIR target smaller than the reps, weight or time (James, 16 Dec).
                             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                                Text(SetRow.target(next, rir: false, hand: false))
+                                Text(SetRow.target(next, rir: false, hand: false, cadence: false))
                                     .font(resting ? .title2.weight(.bold) : .system(size: 32, weight: .heavy, design: .rounded))
                                     .lineLimit(1).minimumScaleFactor(0.6).layoutPriority(1)
                                 if let rir = next.targetRIR {
@@ -564,7 +564,7 @@ struct WorkoutBar: View {
                             .monospacedDigit()
                             // When it should finish at his usual pace (James, 15 Dec: predict the session's length).
                             // "Per hand" down here, so the numbers keep their room (James, 18 Dec).
-                            Text([next.setLabel, next.perHand && (next.weightKg ?? next.targetWeightKg) != nil ? "per hand" : nil, state.finish.map { "done ~" + $0.formatted(date: .omitted, time: .shortened) }]
+                            Text([next.setLabel, next.cadenceTarget, next.perHand && (next.weightKg ?? next.targetWeightKg) != nil ? "per hand" : nil, state.finish.map { "done ~" + $0.formatted(date: .omitted, time: .shortened) }]
                                 .compactMap { $0 }.joined(separator: " · "))
                                 .font(.caption.bold()).opacity(0.8)
                         }
@@ -757,6 +757,7 @@ struct CountdownBanner: View {
                 .contentShape(.rect)
                 .onTapGesture { countdown.startNow() }
             } else {
+            VStack(spacing: 10) {
             HStack(alignment: .center) {
                 VStack(alignment: .leading, spacing: 0) {
                     Text(set.workoutExercise?.exerciseName.uppercased() ?? "TIMED SET").font(.caption.bold()).opacity(0.85).lineLimit(1)
@@ -764,10 +765,12 @@ struct CountdownBanner: View {
                         .font(.system(size: 44, weight: .bold, design: .rounded).monospacedDigit())
                 }
                 Spacer()
-                Button { countdown.cancel(); LiveWorkout.update(workout) } label: { Text("Discard").font(.headline).padding(.horizontal, 4) }
+                Button { countdown.discard(); LiveWorkout.update(workout) } label: { Text("Discard").font(.headline).padding(.horizontal, 4) }
                     .buttonStyle(.bordered).tint(.white)
                 Button { countdown.finish() } label: { Text("Log").font(.headline).padding(.horizontal, 4) }
                     .buttonStyle(.bordered).tint(.white)
+            }
+            if set.isRide { RideBarLevel(set: set) }
             }
             .foregroundStyle(.white)
             .padding(14)
@@ -882,7 +885,7 @@ struct ExerciseRows: View {
         let kg = s.weightKg ?? s.targetWeightKg
         let secs = s.durationS ?? s.targetDurationS
         var what = ""
-        if let secs, secs > 0 { what = Fmt.duration(secs) } else if let reps { what = (kg ?? 0) > 0 ? "\(reps)" : "\(reps) reps" }
+        if let secs, secs > 0 { what = Fmt.duration(secs) + (s.isRide ? s.nowLevel.map { " level " + PlanParser.format($0) } ?? "" : "") } else if let reps { what = (kg ?? 0) > 0 ? "\(reps)" : "\(reps) reps" }
         if let kg, kg > 0 { what += (what.isEmpty ? "" : " × ") + Fmt.kg(kg) }
         return what
     }
@@ -992,7 +995,7 @@ struct ExerciseHeader: View {
                 .accessibilityLabel("About this exercise")
                 Menu {
                     Button("Add ramp set", systemImage: "stairs") { WorkoutEdit.addSet(to: entry, kind: .ramp, context); LiveWorkout.update(workout) }
-                    Button("Add set", systemImage: "plus") { WorkoutEdit.addSet(to: entry, kind: .working, context); LiveWorkout.update(workout) }
+                    Button(entry.isRide ? "Add section" : "Add set", systemImage: "plus") { WorkoutEdit.addSet(to: entry, kind: .working, context); LiveWorkout.update(workout) }
                     // A note for this exercise, shown under it and gathered in the summary (James, 15 Dec).
                     Button(entry.notes == nil ? "Add note" : "Edit note", systemImage: "note.text") { NotePrompt.ask(entry, context) }
                     // How he sets it up, with photos: kept with the exercise, not this workout (James, 24 Dec).
@@ -1328,7 +1331,12 @@ struct SetRow: View {
             if self.set.status == .planned, active || workout.status == .planned, timed, !self.set.isStretch, isCardio {
                 HStack(spacing: 8) {
                     NumberEntry(unit: "level", text: $level, decimals: true, editing: $editing)
-                    NumberEntry(unit: "rpm", text: $rpm, decimals: false, editing: $editing)
+                    if self.set.isRide {
+                        // The cadence to aim for; what he rode at is noted on full screen, or on the logged section.
+                        CadenceTargetMenu(set: self.set).font(.subheadline.weight(.semibold))
+                    } else {
+                        NumberEntry(unit: "rpm", text: $rpm, decimals: false, editing: $editing)
+                    }
                 }
                 .padding(.leading, 22)
             }
@@ -1368,7 +1376,7 @@ struct SetRow: View {
         }
         .onChange(of: self.set.statusRaw) { editing = nil }
         // Another set's change reached this one (change one, change all): show it, unless it's being typed in.
-        .onChange(of: [self.set.reps.map(Double.init), self.set.weightKg, self.set.durationS]) { _, _ in
+        .onChange(of: [self.set.reps.map(Double.init), self.set.weightKg, self.set.durationS, self.set.resistanceLevel]) { _, _ in
             prefill()
         }
         // Outermost: further in, the list drew the plain cell instead.
@@ -1418,7 +1426,9 @@ struct SetRow: View {
             for t in later where (t.weightKg ?? t.targetWeightKg) == (s.weightKg ?? s.targetWeightKg) { t.weightKg = kg }
             s.weightKg = kg
         }
-        if isCardio {
+        if s.isRide {
+            if let l = number(level), l != s.nowLevel { Session.changeRide(s, level: l, context) }
+        } else if isCardio {
             if let l = number(level), l != s.resistanceLevel { s.resistanceLevel = l }
             if let r = number(rpm), r != s.cadenceRpm { s.cadenceRpm = r }
         }
@@ -1515,15 +1525,15 @@ struct SetRow: View {
 
     /// What a set is to be done at: the plan's numbers, or what they've been changed to (James, 24 Dec: the floating bar
     /// kept the planned reps). The bar, Watch, Lock Screen and AirPods voice all say this.
-    static func target(_ s: WorkoutSet, rir: Bool = true, hand: Bool = true) -> String {
+    static func target(_ s: WorkoutSet, rir: Bool = true, hand: Bool = true, cadence: Bool = true) -> String {
         var parts: [String] = []
         if let now = s.reps, now != s.targetRepsTop { parts.append("\(now) reps") }
         else if let lo = s.targetRepsMin { parts.append(lo == (s.targetRepsMax ?? lo) ? "\(lo) reps" : "\(lo)-\(s.targetRepsMax!) reps") }
         if let kg = s.weightKg ?? s.targetWeightKg { parts.append(Fmt.kg(kg) + (s.perHand && hand ? " per hand" : "")) }
         // A stretch is a hold, not a timer (James, 20 Dec): "Hold 30 s", not a clock.
         if let d = s.isTimed ? s.durationS ?? s.targetDurationS : s.targetDurationS { parts.append(s.isStretch ? "Hold \(Int(d.rounded())) s" : Fmt.duration(d)) }
-        if let l = s.targetLevel { parts.append("level " + PlanParser.format(l)) }
-        if let c = s.targetCadenceRpm { parts.append("\(Int(c.rounded())) rpm") }
+        if let l = s.nowLevel { parts.append("level " + PlanParser.format(l)) }
+        if cadence, let c = s.cadenceTarget { parts.append(c) }
         if rir, let r = s.targetRIR { parts.append("RIR \(r)") }
         return parts.isEmpty ? s.summary : parts.joined(separator: " · ")
     }
@@ -1795,8 +1805,9 @@ struct LoggedSetEditor: View {
         if changed { for t in twins { t.follow(set) } }
         if cardio {
             let l = number(level), r = number(rpm), d = number(km).map { $0 * 1000 }
-            if l != set.resistanceLevel { set.resistanceLevel = l; changed = true }
-            if r != set.cadenceRpm { set.cadenceRpm = r; changed = true }
+            // Corrected by hand: the changes noted while riding no longer add up to it.
+            if l != set.resistanceLevel { set.resistanceLevel = l; set.rideRaw = nil; changed = true }
+            if r != set.cadenceRpm { set.cadenceRpm = r; set.rideRaw = nil; changed = true }
             if d != set.distanceM { set.distanceM = d; changed = true }
         }
         guard changed else { return }

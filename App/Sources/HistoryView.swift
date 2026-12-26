@@ -219,7 +219,10 @@ private struct WorkoutListRows: View {
             let start = w.startedAt ?? .distantPast
             let end = w.endedAt ?? start.addingTimeInterval(3600)
             var extra: Activity?
-            if k != .gym, let i = others.firstIndex(where: { $0.kind == k && Self.sameSession(start, end, $0.date, $0.end) }) {
+            // Its own copy in Health, when that isn't strength training (an indoor cycle): one row, not two.
+            if let id = w.healthKitWorkoutID, let i = others.firstIndex(where: { $0.healthID == id }) {
+                extra = others.remove(at: i)
+            } else if k != .gym, let i = others.firstIndex(where: { $0.kind == k && Self.sameSession(start, end, $0.date, $0.end) }) {
                 extra = others.remove(at: i)
             }
             list.append(.workout(w, k, extra))
@@ -948,7 +951,7 @@ enum BlockTimes {
                     if ramp { ramps += 1 } else { working += 1 }
                     let who = entries.count > 1 ? (s.workoutExercise?.exerciseName ?? "") + " · " : ""
                     let timer = (s.durationS ?? 0) > 0 ? s.loggedAt!.addingTimeInterval(-s.durationS!) : nil
-                    return Mark(id: s.uid, time: s.loggedAt!, ramp: ramp, label: who + (ramp ? "Ramp \(ramps)" : "Set \(working)"),
+                    return Mark(id: s.uid, time: s.loggedAt!, ramp: ramp, label: who + (s.isRide ? s.setLabel : ramp ? "Ramp \(ramps)" : "Set \(working)"),
                                 timerStart: timer)
                 }
                 out.append(Span(id: b.persistentModelID, name: entries.map(\.exerciseName).joined(separator: " + "),

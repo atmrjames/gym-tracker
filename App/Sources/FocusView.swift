@@ -286,7 +286,9 @@ struct FocusView: View {
     @ViewBuilder private func numbers(_ s: WorkoutSet, right: Bool, size: CGFloat, stacked: Bool = true) -> some View {
         let layout = stacked ? AnyLayout(VStackLayout(spacing: 4)) : AnyLayout(HStackLayout(spacing: 10))
         layout {
-            if s.isTimed {
+            if s.isRide {
+                RideSetup(set: s, small: size < 60)
+            } else if s.isTimed {
                 stepper(Fmt.duration(s.nowSeconds), "", size) { Session.change(s, seconds: max(5, s.nowSeconds + 5 * Double($0)), context) }
             } else {
                 let reps = s.nowReps(right: right)
@@ -324,9 +326,11 @@ struct FocusView: View {
         TimelineView(.periodic(from: .now, by: 0.25)) { _ in
             let leadIn = (countdown.started ?? .distantPast).timeIntervalSince(countdown.heldAt ?? .now)
             VStack(spacing: 6) {
-                name(s)
+                name(s, beside: s.isRide)   // a ride needs the height
                 which(s)
-                if leadIn > 0 {
+                if s.isRide, leadIn <= 0 {
+                    RidePanel(set: s, workout: workout)
+                } else if leadIn > 0 {
                     Text("\(Int(leadIn.rounded(.up)))").font(.system(size: 130, weight: .heavy, design: .rounded).monospacedDigit())
                         .contentShape(.rect).onTapGesture { if workout.pausedAt == nil { countdown.startNow() } }
                 } else {
@@ -381,8 +385,8 @@ struct FocusView: View {
             main("Resume", "play.fill", tint) { Session.resume(workout, context) }
         } else if timing != nil {
             HStack(spacing: 12) {
-                side("Discard") { countdown.cancel(); LiveWorkout.update(workout) }.frame(width: 110)
-                main("Log", "checkmark", tint) { countdown.finish() }
+                side("Discard") { countdown.discard(); LiveWorkout.update(workout) }.frame(width: 110)
+                main(timing.map { $0.isRide && !$0.isLastSection } ?? false ? "Next section" : "Log", "checkmark", tint) { countdown.finish() }
             }
         } else {
             if rest(.now) > 0 {
@@ -441,7 +445,8 @@ extension WorkoutSet {
     var nowText: String {
         // The plan's range until the reps are changed from it (James, 24 Dec).
         let range = reps == nil || reps == targetRepsTop ? repRange : nil
-        return [isTimed ? Fmt.duration(nowSeconds) : range.map { "\($0) reps" } ?? nowReps(right: false).map { "\($0) reps" }, nowKg(right: false).map { Fmt.kg($0) }]
+        return [isTimed ? Fmt.duration(nowSeconds) : range.map { "\($0) reps" } ?? nowReps(right: false).map { "\($0) reps" }, nowKg(right: false).map { Fmt.kg($0) },
+                isRide ? nowLevel.map { "level " + PlanParser.format($0) } : nil]
             .compactMap { $0 }.joined(separator: " · ")
     }
     /// "10-12", for a planned range.

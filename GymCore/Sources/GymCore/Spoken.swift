@@ -86,7 +86,9 @@ public enum Spoken {
         if let t = s.durationS ?? s.targetDurationS, t > 0 { parts.append((parts.isEmpty ? "" : "for ") + duration(t)) }
         if let kg = s.weightKg ?? s.targetWeightKg, kg > 0 { parts.append((parts.isEmpty ? "" : "at ") + kilos(kg, perHand: perHand)) }
         if let l = s.targetLevel { parts.append((parts.isEmpty ? "" : "at ") + "level \(PlanParser.format(l))") }
-        return parts.joined(separator: " ")
+        let said = parts.joined(separator: " ")
+        guard let rpm = Ride.rpm(s.targetCadenceRpm, s.targetCadenceMaxRpm)?.replacingOccurrences(of: "-", with: " to ") else { return said }
+        return said.isEmpty ? rpm : said + ", " + rpm
     }
 
     /// "Lat Pulldown, set 2 of 3: 10 to 12 reps at 65 kilos." `number` counts sets of the same sort (ramps and

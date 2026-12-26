@@ -299,6 +299,10 @@ import GymCore
     /// The plan's level and cadence to aim for (Claude, 20 Dec).
     public var targetLevel: Double?
     public var targetCadenceRpm: Double?
+    /// The top of a cadence range such as 85-95 (James, 26 Dec).
+    public var targetCadenceMaxRpm: Double?
+    /// A bike section's level and cadence as they were changed through it (RideLog.text).
+    public var rideRaw: String?
     /// When the Watch's motion says the set was actually being done (RestDetector), filled after the workout.
     public var motionStart: Date?
     public var motionEnd: Date?
@@ -345,6 +349,8 @@ public extension WorkoutSet {
         r.cadenceRpm = cadenceRpm
         r.targetLevel = targetLevel
         r.targetCadenceRpm = targetCadenceRpm
+        r.targetCadenceMaxRpm = targetCadenceMaxRpm
+        r.ride = rideRaw
         r.repsRight = repsRight
         r.weightKgRight = weightKgRight
         r.motionStart = motionStart

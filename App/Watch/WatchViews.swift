@@ -125,7 +125,8 @@ struct SetPage: View {
                     .tint(.green).handGestureShortcut(.primaryAction)
             }
         } else if let c = snapshot.countdown, c.ends > now, snapshot.next?.id == c.set {
-            CountdownPage(workout: workout, countdown: c, name: snapshot.next?.exercise ?? "")
+            CountdownPage(workout: workout, countdown: c, name: snapshot.next?.exercise ?? "",
+                          level: snapshot.next?.level)
         } else if let r = snapshot.rir {
             RIRPage(workout: workout, rir: r, restEnds: snapshot.restEnds)
         } else if let r = snapshot.rated, workout.ratedHere == r.set, snapshot.restEnds.map({ $0 > now }) ?? true {
@@ -333,6 +334,8 @@ struct CountdownPage: View {
     let workout: WatchWorkout
     let countdown: WatchCountdown
     let name: String
+    /// A bike section's level and cadence to aim for (James, 26 Dec).
+    var level: String? = nil
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 0.25)) { context in
@@ -357,6 +360,7 @@ struct CountdownPage: View {
                 .foregroundStyle(.orange)
                 .frame(maxWidth: .infinity, minHeight: 56)
                 .contentTransition(.identity)
+                if let level { Text(level).font(.footnote.bold().monospacedDigit()).lineLimit(1).minimumScaleFactor(0.8) }
                 HStack {
                     Button("Discard") { workout.stopCountdown(log: false) }
                     Button("Log") { workout.stopCountdown(log: true) }.tint(.green).handGestureShortcut(.primaryAction)

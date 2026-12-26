@@ -35,6 +35,13 @@ describe("plan check", () => {
     expect(c.errors.join("\n")).toMatch(/FormatVersion differs/);
   });
 
+  it("takes a cadence range for a bike section", () => {
+    const csv = (rpm: string) => `FormatVersion,PlanID,WorkoutName,Block,BlockType,RoundNo,Order,Exercise,SetType,SetNo,TargetDurationS,RestS,TargetLevel,TargetCadenceRpm
+1,R-1,Ride,1,single,1,1,Cycling,warmup,1,120,0,5,${rpm}`;
+    for (const good of ["85-95", "90", ""]) expect(checkPlan(csv(good)).errors).toEqual([]);
+    for (const bad of ["95-85", "fast"]) expect(checkPlan(csv(bad)).errors.join()).toMatch(/TargetCadenceRpm must be/);
+  });
+
   it("refuses missing columns and warns on unknown exercises", () => {
     expect(checkPlan("PlanID,Exercise\nA,B").errors[0]).toMatch(/Missing required columns/);
     const c = checkPlan(EXAMPLE, new Set(["machine bench press", "Lat Pulldown"]));
