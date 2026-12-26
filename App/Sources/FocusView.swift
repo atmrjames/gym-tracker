@@ -26,6 +26,12 @@ struct FocusView: View {
     /// Rest after each set, worked out once per set.
     @State private var rests: [UUID: Int] = [:]
     @State private var pull: CGFloat = 0
+    /// The now playing page, to the left of the set: swipe right for it, left to come back (James, 26 Dec).
+    @State private var music = false
+    /// How far the finger has moved the pages across.
+    @State private var slide: CGFloat = 0
+    /// Which way this drag goes, settled as it starts: down to leave, or across to the other page.
+    @State private var across: Bool?
     @State private var confirmEnd = false
     /// The RIR being asked for and the finish time, as the bar has them.
     @State private var state = BarState.shared
@@ -48,10 +54,15 @@ struct FocusView: View {
                 // Pulled down, it follows the finger a little way back towards the bar.
                 let p = min(1, max(0, pull / 600))
                 let rect = open ? CGRect(x: 16 * p, y: pull, width: full.width - 32 * p, height: full.height - pull) : from
+                let x = min(full.width, max(0, (music ? full.width : 0) + slide))
                 ZStack(alignment: .top) {
-                    content(now: t.date)
-                        .padding(.top, 62).padding(.bottom, 34).padding(.horizontal, 16)
-                        .frame(width: full.width, height: full.height)
+                    ZStack {
+                        page(full) { content(now: t.date) }.offset(x: x).accessibilityHidden(music)
+                        if x > 0 {
+                            page(full) { musicPage(now: t.date) }.offset(x: x - full.width).transition(.move(edge: .leading))
+                        }
+                    }
+                        .overlay(alignment: .bottom) { pageDots.padding(.bottom, 12) }
                         .scaleEffect(shown ? 1 : 0.94, anchor: .top)
                         .opacity(shown ? 1 - p : 0)
                         .frame(width: rect.width, height: rect.height, alignment: .top)
@@ -72,8 +83,16 @@ struct FocusView: View {
         }
         .foregroundStyle(.white)
         .statusBarHidden(open)
-        .gesture(DragGesture(minimumDistance: 20).onChanged { v in pull = max(0, v.translation.height) }.onEnded { v in
-            if v.translation.height > 120 || v.predictedEndTranslation.height > 350 { shrink() }
+        .gesture(DragGesture(minimumDistance: 20).onChanged { v in
+            if across == nil { across = abs(v.translation.width) > abs(v.translation.height) }
+            if across == true { slide = v.translation.width } else { pull = max(0, v.translation.height) }
+        }.onEnded { v in
+            let sideways = across == true
+            across = nil
+            if sideways {
+                let w = v.translation.width, going = v.predictedEndTranslation.width
+                turn(to: music ? !(w < -100 || going < -250) : w > 100 || going > 250)
+            } else if v.translation.height > 120 || v.predictedEndTranslation.height > 350 { shrink() }
             else { withAnimation(.smooth(duration: 0.3)) { pull = 0 } }
         })
         .onAppear(perform: grow)
@@ -106,6 +125,64 @@ struct FocusView: View {
         }
     }
 
+    private func turn(to music: Bool) { withAnimation(.smooth(duration: 0.3)) { self.music = music; slide = 0 } }
+
+    private func page(_ full: CGRect, @ViewBuilder _ content: () -> some View) -> some View {
+        content()
+            .padding(.top, 62).padding(.bottom, 34).padding(.horizontal, 16)
+            .frame(width: full.width, height: full.height)
+    }
+
+    /// Which page is up; tap to change it without the swipe.
+    private var pageDots: some View {
+        Button { turn(to: !music) } label: {
+            HStack(spacing: 7) {
+                ForEach([true, false], id: \.self) { m in Circle().fill(.white.opacity(m == music ? 0.95 : 0.4)).frame(width: 6, height: 6) }
+            }
+            .frame(width: 80, height: 20).contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(music ? "Back to the set" : "Now playing")
+    }
+
+    /// The Music app's track and its controls, with the workout's time, heart rate and what's under way still in view.
+    private func musicPage(now: Date) -> some View {
+        VStack(spacing: 12) {
+            handle
+            stats
+            Spacer(minLength: 0)
+            NowPlayingPanel()
+            Spacer(minLength: 0)
+            if let line = underWay(now) {
+                Button { turn(to: false) } label: {
+                    Text(line).font(.title3.bold().monospacedDigit()).lineLimit(1).minimumScaleFactor(0.7)
+                        .frame(maxWidth: .infinity, minHeight: 56).background(.white.opacity(0.14), in: .rect(cornerRadius: 22))
+                }
+                .buttonStyle(.plain)
+                .accessibilityHint("Goes back to the set")
+            }
+        }
+    }
+
+    /// "Rest 0:45", a timed set's time left, or the set that's next.
+    private func underWay(_ now: Date) -> String? {
+        if workout.pausedAt != nil { return "Paused" }
+        if let set = countdown.running(in: workout) {
+            return (set.workoutExercise?.exerciseName ?? "Set") + " " + Fmt.duration((countdown.remaining(at: now) ?? 0).rounded(.up))
+        }
+        if rest(now) > 0 { return "Rest " + Fmt.duration(rest(now).rounded(.up)) }
+        return workout.nextSet.map { ($0.workoutExercise?.exerciseName ?? "Next") + " · " + $0.setLabel }
+    }
+
+    /// Centred at the top, as on a sheet (James, 18 Dec). The bar's own handle, not a bright chevron (James, 24 Dec).
+    private var handle: some View {
+        Button(action: shrink) {
+            Capsule().fill(.white.opacity(0.5)).frame(width: 36, height: 5).frame(width: 80, height: 30).contentShape(.rect)
+        }
+        .accessibilityLabel("Leave full screen")
+        .padding(.top, -14)
+    }
+
     private func rest(_ now: Date) -> Double { (workout.restEndsAt ?? .distantPast).timeIntervalSince(now) }
 
     private func colour(_ now: Date) -> Color {
@@ -120,13 +197,7 @@ struct FocusView: View {
         let resting = rest(now) > 0
         // Each piece of information in a card of its own (James, 18 Dec).
         VStack(spacing: 12) {
-            // Centred at the top, as on a sheet (James, 18 Dec).
-            Button(action: shrink) {
-                // The bar's own handle, not a bright chevron (James, 24 Dec).
-                Capsule().fill(.white.opacity(0.5)).frame(width: 36, height: 5).frame(width: 80, height: 30).contentShape(.rect)
-            }
-            .accessibilityLabel("Leave full screen")
-            .padding(.top, -14)
+            handle
             stats
             Spacer(minLength: 0)
             if let since = workout.pausedAt {

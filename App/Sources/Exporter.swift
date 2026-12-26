@@ -37,6 +37,7 @@ enum ExportBuilder {
             .backup: try { var b = Backup(exportedAt: exportedAt, library: library.exercises, workouts: records)
                 b.equipment = try store.equipmentList()
                 b.dayEdits = PlanStore.loadEdits().mapValues(\.rawValue)
+                b.dayMains = PlanStore.loadMains().mapValues(\.rawValue)
                 b.swims = SwimStore.load()
                 return try b.json() }(),
             .legacy: FitBod.legacyExport(records, library: library),

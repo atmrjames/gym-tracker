@@ -61,10 +61,12 @@ final class ActivityLog {
         let edits = PlanStore.loadEdits()
         days = DayEdits.apply(edits, to: all)
         status = CycleStatus.compute(days)
-        marks = ActivityCalendar.marks(days)
+        let mains = PlanStore.loadMains()
+        marks = ActivityCalendar.marks(days, picks: mains)
         lightDays = Set(days.filter { !$0.counts }.map { Calendar.current.startOfDay(for: $0.date) })
-        dayStyles = Self.styles(days)
-        lightStyles = Self.styles(days, counting: false)
+        // The day's main activity: the most calories, or the one he picked (James, 26 Dec; it was gym, then the longest).
+        dayStyles = MainActivity.byDay(days, picks: mains).filter { $0.value.kind != .gym }.mapValues { ActivityStyle(activity: $0) }
+        lightStyles = MainActivity.byDay(days.filter { !$0.counts }, picks: mains).mapValues { ActivityStyle(activity: $0) }
         // A run set by hand shows the intensity he picked, whatever its heart rate says.
         for (key, plan) in edits where plan.isRun {
             if let day = DayPlan.date(fromKey: key) { dayStyles[day] = plan.style }
@@ -76,16 +78,6 @@ final class ActivityLog {
 
     /// A new day: the same workouts, one day further back.
     func dayChanged() { recompute() }
-
-    /// The longest counting non-gym activity of each day.
-    private static func styles(_ all: [Activity], counting: Bool = true) -> [Date: ActivityStyle] {
-        var best: [Date: Activity] = [:]
-        for a in all where a.counts == counting && a.kind != .gym {
-            let day = Calendar.current.startOfDay(for: a.date)
-            if a.minutes > (best[day]?.minutes ?? -1) { best[day] = a }
-        }
-        return best.mapValues { ActivityStyle(activity: $0) }
-    }
 
     /// The last gym and Health days, kept on disk so the calendar and streak open as they were instead of filling
     /// in over the first few seconds while the background build and Health catch up.
@@ -254,7 +246,9 @@ enum ActivityBuilder {
         latest.fetchLimit = 1
         let sets = try modelContext.fetchCount(FetchDescriptor<WorkoutSet>())
         let edited = UserDefaults.standard.integer(forKey: "workouts.edits")
-        return "\(try modelContext.fetchCount(FetchDescriptor(predicate: done)))|\(sets)|\(edited)|"
+        // Calories can arrive from Health after the workout is saved, and they decide the day's main activity.
+        let calories = try modelContext.fetchCount(FetchDescriptor<Workout>(predicate: #Predicate { $0.activeCalories != nil }))
+        return "\(try modelContext.fetchCount(FetchDescriptor(predicate: done)))|\(sets)|\(edited)|\(calories)|"
             + "\(try modelContext.fetch(latest).first?.endedAt?.timeIntervalSince1970 ?? 0)"
     }
 
@@ -283,7 +277,9 @@ enum ActivityBuilder {
         let days = workouts.compactMap { w -> Activity? in
             guard let date = w.startedAt, let d = done[w.persistentModelID] else { return nil }
             let minutes = w.endedAt.map { $0.timeIntervalSince(date) / 60 } ?? d.seconds / 60
-            return Activity.workout(date: date, name: w.name, exercises: Array(d.names), minutes: minutes, km: d.km)
+            var a = Activity.workout(date: date, name: w.name, exercises: Array(d.names), minutes: minutes, km: d.km)
+            a.calories = w.activeCalories
+            return a
         }.sorted { $0.date < $1.date }
 
         var usage: [PersistentIdentifier: ExerciseUsage] = [:]

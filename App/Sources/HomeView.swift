@@ -9,6 +9,7 @@ struct HomeView: View {
     @State private var countdown = Countdown.shared
     @Environment(AppRouter.self) private var router
     @Environment(\.modelContext) private var context
+    @Environment(\.scenePhase) private var phase
     @State private var pickingFile = false
     // A NavigationPath, not [Workout]: a typed path silently ignores links of any other type, so Health rows (Activity) never opened.
     @State private var path = NavigationPath()
@@ -24,6 +25,7 @@ struct HomeView: View {
     var body: some View {
         NavigationStack(path: $path) {
             List {
+                RingsSection()
                 PainCheckIn()
                 NextPlanSection(planned: planned, live: inProgress.first)
                 NextSwimSection()
@@ -56,7 +58,8 @@ struct HomeView: View {
             .navigationTitle("")
             .navigationBarTitleDisplayMode(.inline)
             .task { await activity.refresh(context.container) }
-            .refreshable { await activity.loadHealth() }
+            .task(id: phase) { if phase == .active { await ActivityRings.shared.follow() } }
+            .refreshable { await activity.loadHealth(); await ActivityRings.shared.load() }
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     HStack(spacing: 10) {
@@ -322,7 +325,11 @@ struct CycleSection: View {
                 }
                 .frame(maxWidth: .infinity)
                 // A past day's tile is a menu to say what he did that day (James, 23 Dec), as the next days' plan theirs.
-                if isToday {
+                if isToday, log.types(on: date).count > 1 {
+                    Menu { MainActivityItems(day: date) } label: { tile }
+                        .accessibilityLabel("Today: \(log.style(on: date)?.tag ?? "") · \(status.summary)")
+                        .accessibilityHint("Picks today's main activity")
+                } else if isToday {
                     tile.accessibilityElement(children: .ignore).accessibilityLabel("Today: \(status.summary)")
                 } else {
                     Menu { DayPlanMenuItems(day: date) } label: { tile }
@@ -525,6 +532,10 @@ struct DayPlanMenuItems: View {
     @State private var store = PlanStore.shared
 
     var body: some View {
+        if ActivityLog.shared.types(on: day).count > 1 {
+            MainActivityItems(day: day)
+            Divider()
+        }
         // Runs and rides in their own submenus, so the list stays short (James, 18 Dec).
         ForEach(DayPlan.offered.filter { !$0.isRun && !$0.isRide }, id: \.self) { p in
             if p == .swim {

@@ -185,17 +185,13 @@ public struct CycleStatus: Equatable, Sendable {
 public enum ActivityCalendar {
     public enum Mark: Equatable, Sendable { case gym, other, notCounted }
 
-    public static func marks(_ activities: [Activity], calendar: Calendar = .current) -> [Date: Mark] {
-        var result: [Date: Mark] = [:]
-        for a in activities {
-            let day = calendar.startOfDay(for: a.date)
-            let mark: Mark = !a.counts ? .notCounted : a.kind == .gym ? .gym : .other
-            switch (result[day], mark) {
-            case (.gym, _): continue
-            case (.other, .notCounted): continue
-            default: result[day] = mark
-            }
-        }
-        return result
+    /// By each day's main activity (MainActivity): gym, or something else that counts. A day whose main one was picked
+    /// by hand and is light still counts if anything else that day does.
+    public static func marks(_ activities: [Activity], picks: [String: DayPlan] = [:], calendar: Calendar = .current) -> [Date: Mark] {
+        let active = Set(activities.filter(\.counts).map { calendar.startOfDay(for: $0.date) })
+        let main = MainActivity.byDay(activities, picks: picks, calendar: calendar)
+        return Dictionary(uniqueKeysWithValues: main.map { day, a in
+            (day, !active.contains(day) ? .notCounted : a.kind == .gym ? .gym : .other)
+        })
     }
 }

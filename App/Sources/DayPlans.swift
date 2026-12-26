@@ -70,9 +70,49 @@ final class PlanStore {
     func choice(for day: Date) -> DayPlan? { Self.isPast(day) ? edits[DayPlan.key(day)] : plan(for: day) }
 
     func choose(_ plan: DayPlan?, for day: Date) {
-        guard Self.isPast(day) else { set(plan, for: day); return }
+        guard Self.isPast(day) else {
+            set(plan, for: day)
+            // Already done today: it's the day's main activity too. It only changed the plan, so today stayed as it was
+            // (James, 26 Dec).
+            if plan == nil || ActivityLog.shared.types(on: day).contains(where: { $0.sameType(as: plan!) }) { setMain(plan, for: day) }
+            return
+        }
         edits[DayPlan.key(day)] = plan
+        mains[DayPlan.key(day)] = nil
+        saveMains()
         saveEdits()
+    }
+
+    // Which of a day's activities is its main one, picked by hand (James, 26 Dec); the most calories otherwise. Unlike an
+    // edit, everything logged that day still counts.
+    nonisolated private static let mainsKey = "days.main"
+    private(set) var mains: [String: DayPlan] = PlanStore.loadMains()
+
+    nonisolated static func loadMains() -> [String: DayPlan] {
+        guard let data = defaults?.data(forKey: mainsKey), let raw = try? JSONDecoder().decode([String: String].self, from: data) else { return [:] }
+        return raw.compactMapValues(DayPlan.init(rawValue:))
+    }
+
+    /// Nil goes back to the most calories.
+    func setMain(_ plan: DayPlan?, for day: Date) {
+        let key = DayPlan.key(day)
+        guard mains[key] != plan || edits[key] != nil else { return }
+        mains[key] = plan
+        saveMains()
+        if plan != nil { edits[key] = nil }   // the day was set to something else before: back to its log
+        saveEdits()
+    }
+
+    func restoreMains(_ saved: [String: String]) {
+        let missing = saved.compactMapValues(DayPlan.init(rawValue:)).filter { mains[$0.key] == nil && edits[$0.key] == nil }
+        guard !missing.isEmpty else { return }
+        mains.merge(missing) { mine, _ in mine }
+        saveMains()
+        ActivityLog.shared.daysEdited()
+    }
+
+    private func saveMains() {
+        if let data = try? JSONEncoder().encode(mains.mapValues(\.rawValue)) { Self.defaults?.set(data, forKey: Self.mainsKey) }
     }
 
     /// A backup's days, except any already set here.
@@ -187,7 +227,7 @@ struct DayEditRow: View {
             HStack(spacing: 12) {
                 ActivityBadge(style: style ?? .rest)
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(edit != nil ? "Set by you" : style != nil ? "From your log" : "Nothing logged").font(.caption).foregroundStyle(.secondary)
+                    Text(edit != nil || store.mains[DayPlan.key(day)] != nil ? "Set by you" : style != nil ? "From your log" : "Nothing logged").font(.caption).foregroundStyle(.secondary)
                     Text(edit?.label ?? style?.tag ?? "Rest").font(.body.weight(.semibold)).foregroundStyle(.primary)
                 }
                 Spacer()
@@ -200,7 +240,55 @@ struct DayEditRow: View {
     }
 }
 
+/// Today with more than one type of activity logged: its main one, picked from a menu (James, 26 Dec).
+struct MainActivityRow: View {
+    let day: Date
+    @State private var log = ActivityLog.shared
+    @State private var store = PlanStore.shared
+
+    var body: some View {
+        let style = log.style(on: day) ?? .other
+        Menu { MainActivityItems(day: day) } label: {
+            HStack(spacing: 12) {
+                ActivityBadge(style: style)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(store.mains[DayPlan.key(day)] == nil ? "Main activity · most calories" : "Main activity · set by you")
+                        .font(.caption).foregroundStyle(.secondary)
+                    Text(style.tag).font(.body.weight(.semibold)).foregroundStyle(.primary)
+                }
+                Spacer()
+                Text("Change").font(.subheadline).foregroundStyle(.tint)
+                Image(systemName: "chevron.up.chevron.down").font(.footnote).foregroundStyle(.tertiary)
+            }
+        }
+        .sensoryFeedback(.selection, trigger: store.mains)
+    }
+}
+
+/// What was logged that day, to pick its main activity from.
+struct MainActivityItems: View {
+    let day: Date
+    @State private var log = ActivityLog.shared
+    @State private var store = PlanStore.shared
+
+    var body: some View {
+        let picked = store.mains[DayPlan.key(day)]
+        Section("Main activity") {
+            ForEach(log.types(on: day), id: \.self) { t in
+                let on = picked.map { $0.sameType(as: t) } ?? false
+                Button { withAnimation { store.setMain(t, for: day) } } label: { Label(t.label, systemImage: on ? "checkmark" : t.style.symbol) }
+            }
+            if picked != nil {
+                Button("Most calories", systemImage: "flame") { withAnimation { store.setMain(nil, for: day) } }
+            }
+        }
+    }
+}
+
 extension ActivityLog {
+    /// The different types logged on a day, before any change by hand.
+    func types(on day: Date) -> [DayPlan] { MainActivity.types(on: day, in: all) }
+
     /// A day's main activity as the calendar shows it, a light one included; nil when there was nothing.
     func style(on day: Date) -> ActivityStyle? {
         switch marks[day] {
